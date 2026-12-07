@@ -596,17 +596,47 @@ def _build_handoff_report_markdown(report: dict[str, Any]) -> str:
         f"- Success count: {report.get('success_count')}",
         f"- Failure count: {report.get('failure_count')}",
         f"- Attention Label: {report.get('attention_label')}",
-        "",
-        "## Recovery",
-        f"- Reason: {report.get('recovery_reason')}",
-        (
-            f"- Command: `{report.get('recovery_command')}`"
-            if report.get("recovery_command")
-            else "- Command: n/a"
-        ),
-        "",
-        "## Do Now",
     ]
+    attention = report.get("research_run_attention")
+    if attention is not None:
+        lines.extend(["", "## Research Runs Needing Attention"])
+        items = attention["items"]
+        if not items:
+            lines.append(
+                "- No pending steps in the repositories checked."
+                if attention["unavailable_repository_indexes"]
+                else "- No pending research run steps."
+            )
+        for item in items[:8]:
+            goal = " / ".join(item["goal_path"]) or item["step_id"]
+            details = [
+                f"repository #{item['repository_index']}",
+                f"status={item['status']}",
+                f"receipt `{item['run_step_ref']}`",
+            ]
+            if item["error_code"]:
+                details.append(f"reason=`{item['error_code']}`")
+            if item["next_action"]:
+                details.append(f"next=`{item['next_action']}`")
+            lines.append(f"- `{item['run_id']}` · {goal} | " + " | ".join(details))
+        if len(items) > 8:
+            lines.append(f"- {len(items) - 8} more in the JSON handoff report.")
+        for index in attention["unavailable_repository_indexes"]:
+            lines.append(f"- Could not read research runs from repository #{index}.")
+    lines.extend(
+        [
+            "",
+            "## Recovery",
+            f"- Reason: {report.get('recovery_reason')}",
+            (
+                f"- Command: `{report.get('recovery_command')}`"
+                if report.get("recovery_command")
+                else "- Command: n/a"
+            ),
+            "",
+            "## Do Now",
+        ]
+    )
     if report.get("do_now_actions"):
         for item in report.get("do_now_actions", [])[:3]:
             if item.get("command"):

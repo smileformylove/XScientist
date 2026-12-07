@@ -22,7 +22,7 @@ except ModuleNotFoundError:
         _toml_loader = None
 
 PATH_KEYS = {"research_dir", "source_config", "topic", "ideas"}
-PATH_LIST_KEYS = {"topic_files", "ideas_files"}
+PATH_LIST_KEYS = {"topic_files", "ideas_files", "research_run_repos"}
 
 SCALAR_FLAGS = {
     "research_dir": "--research-dir",
@@ -138,6 +138,7 @@ BOOL_FLAGS = {
 LIST_FLAGS = {
     "topic_files": "--topic-files",
     "ideas_files": "--ideas-files",
+    "research_run_repos": "--research-run-repos",
 }
 
 BOOLEAN_SWITCHES = {

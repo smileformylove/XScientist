@@ -78,6 +78,28 @@ bash run_stable_daemon.sh report-trends
 bash run_stable_daemon.sh source-plan
 ```
 
+### Research run attention
+
+Pass repository roots with `--research-run-repos` before the daemon's
+generator arguments. The stable profile launcher also accepts a
+`research_run_repos` array in a local profile or overlay.
+
+```bash
+xscientist daemon --topic examples/example_topic.md \
+  --research-run-repos ./study-a ./study-b
+```
+
+The latest Markdown and JSON handoff reports refresh at daemon startup and
+on the existing summary cadence. They show the most recent unresolved state
+of each tracked step, including the goal, next action, and Research Object ID
+of its run receipt. Repository numbers use the configured list order. Use
+`xscientist research objects OBJECT_ID --repo REPO` to inspect the receipt.
+Completed steps drop out of the next handoff refresh. A repository that
+cannot be read is identified separately.
+
+The handoff adopts the source-linked, deduplicated work list from
+[LocalMuse Tracking](https://github.com/krewbot-organization/LocalMuse/blob/549a2b5399a4bd0ae24b99af430ca0ae727e051b/docs/localmuse/feed-design.md#1-content-and-the-boundary).
+
 ---
 
 ## Monitoring & Health Checks

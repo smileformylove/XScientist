@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash
@@ -20,8 +21,16 @@ from ai_scientist.protocol.research_vcs import (
     RESEARCH_RELATION_TYPES,
     research_payload_issues,
 )
+from ai_scientist.utils.privacy import redact_sensitive_text
 
-from .research_git import ResearchGitError, _repository_lock
+from .research_git import (
+    ReproductionBlocked,
+    ResearchGitError,
+    _repository_lock,
+    list_research_objects,
+    reproduce_checkpoint,
+    show_checkpoint,
+)
 from .research_vcs import ResearchRepository
 
 RUN_PROTOCOL = "xscientist.research-run.v1"
@@ -181,13 +190,7 @@ class ResearchRunLedger:
             if (item.get("payload") or {}).get("protocol_kind") == RUN_PROTOCOL
             and (item.get("payload") or {}).get("run_id") == normalized
         ]
-        rows.sort(key=lambda item: int((item.get("payload") or {}).get("sequence", -1)))
-        for expected, item in enumerate(rows):
-            payload = item.get("payload") or {}
-            if payload.get("sequence") != expected:
-                raise ResearchGitError("research run sequence is not contiguous")
-            _validate_payload(payload)
-        return rows
+        return _validated_run_history(rows)
 
     def append(
         self,
@@ -285,8 +288,51 @@ class ResearchRunLedger:
             return self.repository.get(result.object_id)
 
 
-def list_research_run(repo: str | ResearchRepository, run_id: str) -> list[dict[str, Any]]:
+def list_research_run(
+    repo: str | ResearchRepository, run_id: str
+) -> list[dict[str, Any]]:
     return ResearchRunLedger(repo).history(run_id)
+
+
+def _validated_run_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows.sort(key=lambda item: item["payload"]["sequence"])
+    for expected, item in enumerate(rows):
+        payload = item["payload"]
+        if payload["sequence"] != expected:
+            raise ResearchGitError("research run sequence is not contiguous")
+        _validate_payload(payload)
+    return rows
+
+
+def _run_histories(
+    repo: str | Path | ResearchRepository,
+) -> dict[str, list[dict[str, Any]]]:
+    path = repo.path if isinstance(repo, ResearchRepository) else repo
+    histories: dict[str, list[dict[str, Any]]] = {}
+    for item in list_research_objects(path, kind="research_run"):
+        payload = item["payload"]
+        if payload["protocol_kind"] == RUN_PROTOCOL:
+            histories.setdefault(payload["run_id"], []).append(item)
+    if len(histories) > _MAX_RUNS:
+        raise ResearchGitError("research run index exceeds its safety limit")
+    return histories
+
+
+def _attention_steps(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    latest_by_step = {row["payload"]["step_id"]: row for row in rows}
+    pending = [
+        row
+        for row in latest_by_step.values()
+        if row["payload"]["requires_human"]
+        or row["payload"]["status"] in _ATTENTION_STATUSES
+    ]
+    return sorted(
+        pending,
+        key=lambda row: (
+            not row["payload"]["requires_human"],
+            row["payload"]["sequence"],
+        ),
+    )
 
 
 def summarize_research_run(
@@ -298,32 +344,27 @@ def summarize_research_run(
     rows = list_research_run(repo, run_id)
     if not rows:
         raise ResearchGitError(f"no research run found for {run_id}")
-    latest_by_step: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        payload = row["payload"]
-        latest_by_step[str(payload["step_id"])] = row
+    return _summarize_run_history(rows)
+
+
+def _summarize_run_history(rows: list[dict[str, Any]]) -> dict[str, Any]:
     latest = rows[-1]["payload"]
-    attention = []
-    for row in latest_by_step.values():
-        payload = row["payload"]
-        if payload["requires_human"] or payload["status"] in _ATTENTION_STATUSES:
-            attention.append(
-                {
-                    "sequence": payload["sequence"],
-                    "step_id": payload["step_id"],
-                    "step_type": payload["step_type"],
-                    "status": payload["status"],
-                    "requires_human": payload["requires_human"],
-                    "next_action": payload["next_action"],
-                }
-            )
-    attention.sort(key=lambda item: (not item["requires_human"], item["sequence"]))
-    context_refs = sorted(
+    attention = [
         {
-            ref
-            for row in rows
-            for ref in row["payload"].get("context_refs") or []
+            key: row["payload"][key]
+            for key in (
+                "sequence",
+                "step_id",
+                "step_type",
+                "status",
+                "requires_human",
+                "next_action",
+            )
         }
+        for row in _attention_steps(rows)
+    ]
+    context_refs = sorted(
+        {ref for row in rows for ref in row["payload"].get("context_refs") or []}
     )
     action_refs = sorted(
         {
@@ -417,17 +458,110 @@ def build_research_run_goal_view(
 
 
 def list_research_runs(repo: str | ResearchRepository) -> list[dict[str, Any]]:
-    repository = repo if isinstance(repo, ResearchRepository) else ResearchRepository(repo)
-    run_ids = sorted(
-        {
-            str((item.get("payload") or {}).get("run_id"))
-            for item in repository.objects(kind="research_run")
-            if (item.get("payload") or {}).get("protocol_kind") == RUN_PROTOCOL
-        }
-    )
-    if len(run_ids) > _MAX_RUNS:
-        raise ResearchGitError("research run index exceeds its safety limit")
-    return [summarize_research_run(repository, run_id) for run_id in run_ids]
+    return [
+        _summarize_run_history(_validated_run_history(rows))
+        for _, rows in sorted(_run_histories(repo).items())
+    ]
+
+
+def list_research_run_attention(repo: str | Path) -> list[dict[str, Any]]:
+    """List unresolved run steps and the exact objects behind them."""
+
+    items = []
+    for run_id, rows in sorted(_run_histories(repo).items()):
+        for row in _attention_steps(_validated_run_history(rows)):
+            step = row["payload"]
+            items.append(
+                {
+                    "run_id": run_id,
+                    "step_id": step["step_id"],
+                    "status": step["status"],
+                    "goal_path": step.get("goal_path", []),
+                    "requires_human": step["requires_human"],
+                    "next_action": step["next_action"],
+                    "error_code": step.get("error_code"),
+                    "run_step_ref": row["object_id"],
+                    "action_ref": step["action_ref"],
+                    "context_refs": step["context_refs"],
+                }
+            )
+    return items
+
+
+def reproduce_tracked_run(
+    repo: str | Path,
+    *,
+    run_id: str,
+    commit: str,
+    destination: str | Path,
+    timeout_seconds: int,
+    environment_policy: str | None,
+) -> dict[str, Any]:
+    """Index the outcome of an explicit computational rerun."""
+
+    run_id = _name(run_id, label="run_id")
+    if redact_sensitive_text(run_id) != run_id:
+        raise ResearchGitError("run_id must be a public identifier")
+    repository = ResearchRepository(repo)
+    ledger = ResearchRunLedger(repository)
+    source = show_checkpoint(repository.path, commit)
+    input_binding = {
+        "commit": source["commit"],
+        "checkpoint_hash": source["checkpoint"].get("content_hash"),
+        "environment_policy": environment_policy or "strict",
+        "timeout_seconds": timeout_seconds,
+    }
+
+    def record(
+        status: str,
+        error_code: str | None,
+        receipt_hash: str | None = None,
+        *,
+        next_action: str = "reproduction.inspect",
+    ) -> dict[str, Any]:
+        return ledger.append(
+            run_id,
+            "reproduce-checkpoint",
+            "execute",
+            status,
+            input_binding,
+            output_value=receipt_hash,
+            goal_path=("reproduce", "rerun-checkpoint"),
+            requires_human=error_code is not None,
+            next_action=next_action if error_code else None,
+            error_code=error_code,
+        )
+
+    try:
+        result = reproduce_checkpoint(
+            repository.path,
+            commit=source["commit"],
+            destination=destination,
+            execute=True,
+            timeout_seconds=timeout_seconds,
+            environment_policy=environment_policy,
+        )
+    except ReproductionBlocked as exc:
+        record("blocked", exc.code, next_action=exc.next_action)
+        raise
+    except (ResearchGitError, OSError):
+        record("blocked", "reproduction_blocked")
+        raise
+    except KeyboardInterrupt:
+        record("interrupted", "reproduction_interrupted")
+        raise
+    receipt = result["receipt"]
+    if receipt["timed_out"]:
+        status, error_code = "timed_out", "reproduction_timed_out"
+    elif receipt["verdict"] == "passed":
+        status, error_code = "completed", None
+    elif receipt["verdict"] == "warning":
+        status, error_code = "waiting", "reproduction_environment_drift"
+    else:
+        status, error_code = "failed", "reproduction_command_failed"
+    step = record(status, error_code, receipt["content_hash"])
+    result["tracked_run"] = {"run_id": run_id, "run_step_ref": step["object_id"]}
+    return result
 
 
 __all__ = [
@@ -437,6 +571,8 @@ __all__ = [
     "ResearchRunLedger",
     "build_research_run_goal_view",
     "list_research_run",
+    "list_research_run_attention",
     "list_research_runs",
+    "reproduce_tracked_run",
     "summarize_research_run",
 ]

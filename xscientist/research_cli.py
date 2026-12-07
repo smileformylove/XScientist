@@ -74,6 +74,7 @@ from .research_run import (
     build_research_run_goal_view,
     list_research_run,
     list_research_runs,
+    reproduce_tracked_run,
     summarize_research_run,
 )
 from .research_vcs import ResearchRepository
@@ -2129,6 +2130,11 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     reproduce_parser.add_argument("--repo", default=".")
     reproduce_parser.add_argument("--dest")
     reproduce_parser.add_argument("--execute", action="store_true")
+    reproduce_parser.add_argument(
+        "--track-run",
+        metavar="RUN_ID",
+        help="Index this execution in the research run ledger. Reuse the ID for retries.",
+    )
     reproduce_parser.add_argument(
         "--record",
         action="store_true",
@@ -4843,14 +4849,26 @@ def main(
                 )
             if args.verified and not str(args.verifier or "").strip():
                 raise ResearchGitError("--verified requires --verifier")
-            payload = reproduce_checkpoint(
-                args.repo,
-                commit=args.commit,
-                destination=args.dest,
-                execute=args.execute,
-                timeout_seconds=args.timeout,
-                environment_policy=args.environment_policy,
-            )
+            if args.track_run is not None:
+                if not args.execute or not args.dest:
+                    raise ResearchGitError("--track-run requires --execute and --dest")
+                payload = reproduce_tracked_run(
+                    args.repo,
+                    run_id=args.track_run,
+                    commit=args.commit,
+                    destination=args.dest,
+                    timeout_seconds=args.timeout,
+                    environment_policy=args.environment_policy,
+                )
+            else:
+                payload = reproduce_checkpoint(
+                    args.repo,
+                    commit=args.commit,
+                    destination=args.dest,
+                    execute=args.execute,
+                    timeout_seconds=args.timeout,
+                    environment_policy=args.environment_policy,
+                )
             if args.record:
                 from .research_lifecycle import ResearchLifecycle
 
@@ -4920,6 +4938,10 @@ def main(
                 print(f"Receipt:          {payload['receipt']['receipt_id']}")
                 if payload.get("receipt_path"):
                     print(f"Receipt path:     {payload['receipt_path']}")
+                if tracked := payload.get("tracked_run"):
+                    print(
+                        f"Tracked run:      {tracked['run_id']} ({tracked['run_step_ref']})"
+                    )
                 if payload.get("recorded_reproduction"):
                     print(
                         "Recorded object:   "

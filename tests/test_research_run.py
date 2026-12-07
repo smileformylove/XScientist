@@ -14,7 +14,7 @@ from ai_scientist.protocol.schemas import load_schema
 from xscientist import build_research_run_goal_view
 from xscientist.research_actions import ResearchActionLedger
 from xscientist.research_cli import main
-from xscientist.research_git import ResearchGitError
+from xscientist.research_git import ResearchGitError, create_checkpoint
 from xscientist.research_run import (
     ResearchRunLedger,
     list_research_runs,
@@ -247,3 +247,110 @@ def test_concurrent_goal_steps_keep_one_contiguous_history(tmp_path: Path) -> No
     rows = ResearchRunLedger(repo).history("shared-run")
     assert [row["payload"]["sequence"] for row in rows] == [0, 1]
     assert {row["payload"]["step_id"] for row in rows} == {"observations", "baseline"}
+
+
+def test_tracked_reproduction_reaches_handoff_and_clears_after_retry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ai_scientist.apps.daemon import _write_handoff_report
+
+    repo = _repo(tmp_path)
+    side_repo = _repo(tmp_path / "other")
+    ResearchRunLedger(side_repo).append("review", "inspect", "inspect", "waiting", {})
+    daemon_dir = tmp_path / "daemon"
+    run_id = "confirm-baseline"
+    probe = repo.path / "probe.py"
+
+    def reproduce(name: str, expected: int) -> dict:
+        result = main(
+            [
+                "reproduce",
+                "HEAD",
+                "--repo",
+                str(repo.path),
+                "--execute",
+                "--dest",
+                str(tmp_path / name),
+                "--track-run",
+                run_id,
+                "--json",
+            ]
+        )
+        assert result == expected
+        return json.loads(capsys.readouterr().out)
+
+    def handoff() -> dict:
+        report = _write_handoff_report(
+            {},
+            daemon_dir,
+            {},
+            {},
+            {},
+            research_run_repos=[
+                repo.path,
+                repo.path,
+                side_repo.path,
+                tmp_path / "missing",
+            ],
+            archive=False,
+        )
+        assert (
+            json.loads((daemon_dir / "latest_handoff_report.json").read_text())
+            == report
+        )
+        return report["research_run_attention"]
+
+    rejected = reproduce("preflight", 2)
+    assert "does not declare a reproduction command" in rejected["error"]["message"]
+    assert not (tmp_path / "preflight").exists()
+    blocked = handoff()["items"][0]
+    assert blocked["error_code"] == "reproduction_command_missing"
+    assert blocked["next_action"] == "reproduction.record-command"
+
+    probe.write_text('print("private rerun output")\nraise SystemExit(7)\n')
+    create_checkpoint(
+        repo.path,
+        stage="review",
+        subject="record failing check",
+        reproduce_command="python3 probe.py",
+        include=["probe.py"],
+    )
+    first = reproduce("attempt-one", 7)
+    repeat = reproduce("attempt-two", 7)
+    report = handoff()
+    pending, waiting = report["items"]
+    assert pending["run_id"] == run_id
+    assert pending["goal_path"] == ["reproduce", "rerun-checkpoint"]
+    assert pending["status"] == "failed"
+    assert pending["error_code"] == "reproduction_command_failed"
+    assert pending["run_step_ref"] == repeat["tracked_run"]["run_step_ref"]
+    assert waiting["run_id"] == "review"
+    assert waiting["repository_index"] == 3
+    assert report["unavailable_repository_indexes"] == [4]
+    markdown = (daemon_dir / "latest_handoff_report.md").read_text()
+    assert pending["run_step_ref"] in markdown
+    assert "next=`reproduction.inspect`" in markdown
+    assert "private rerun output" not in markdown
+    assert str(repo.path) not in str(report)
+    assert not (daemon_dir / "reports").exists()
+
+    probe.write_text('print("reproduced")\n')
+    create_checkpoint(
+        repo.path,
+        stage="review",
+        subject="repair check",
+        reproduce_command="python3 probe.py",
+        include=["probe.py"],
+    )
+    passed = reproduce("attempt-three", 0)
+    assert [item["run_id"] for item in handoff()["items"]] == ["review"]
+    history = ResearchRunLedger(repo).history(run_id)
+    assert [row["payload"]["status"] for row in history] == [
+        "blocked",
+        "failed",
+        "failed",
+        "completed",
+    ]
+    assert history[1]["payload"]["output_hash"] == first["receipt"]["content_hash"]
+    assert history[-1]["object_id"] == passed["tracked_run"]["run_step_ref"]
+    assert "private rerun output" not in str(history)

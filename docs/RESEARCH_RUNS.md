@@ -64,6 +64,27 @@ xscientist research run show video-followup-01 --repo ./study --json
 to a handoff or dashboard. The run index does not replace experiment admission,
 evidence verification, or rollout audits; those gates remain authoritative.
 
+## Track a checkpoint reproduction
+
+Pass `--track-run` when executing a recorded reproduction command. Use a
+public run ID and reuse it on subsequent attempts, with a fresh destination:
+
+```bash
+xscientist research reproduce HEAD --repo ./study --execute \
+  --dest ./baseline-rerun-1 --track-run baseline-rerun
+xscientist research run show baseline-rerun --repo ./study --goals
+```
+
+The ledger stores reproduction outcomes under one logical step. It binds
+the resolved checkpoint and, when available, the reproduction receipt by
+hash. A successful rerun clears that step from attention. Earlier attempts
+remain available in the goal view. Reuse the run ID with a new checkpoint
+when a repair changes the source. Scientific reproduction records and
+verification use the existing `--record` and authority checks.
+
+Read the [daemon handoff guide](LONG_RUNNING_GUIDE.md#research-run-attention)
+to surface outstanding steps across repositories.
+
 ## Review a run by goal
 
 Use `--goal-path` when recording a step and `--goals` when reading the run.

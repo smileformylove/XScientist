@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -18,6 +19,7 @@ from typing import Any
 
 from ai_scientist.config.paths import PRIMARY_OUTPUT_ENV_VAR, resolve_output_path
 from ai_scientist.config.venues import TARGET_VENUES, TARGET_VENUE_SET
+from ai_scientist.utils.atomic_io import atomic_write_json, atomic_write_text
 from ai_scientist.utils.high_quality_pipeline import (
     QUALITY_PRESETS,
     run_high_quality_pass,
@@ -4829,13 +4831,22 @@ def _write_handoff_report(
     brief: dict[str, Any],
     cycle_summary: dict[str, Any],
     daily_summary: dict[str, Any],
+    *,
+    research_run_repos: Sequence[str | Path] = (),
+    archive: bool = True,
 ) -> dict[str, Any]:
     report = _build_handoff_report(
         status, brief, cycle_summary, daily_summary, daemon_dir
     )
-    _safe_write_json(daemon_dir / "latest_handoff_report.json", report)
+    if research_run_repos:
+        report["research_run_attention"] = _collect_research_run_attention(
+            research_run_repos
+        )
     markdown = _build_handoff_report_markdown(report)
-    (daemon_dir / "latest_handoff_report.md").write_text(markdown, encoding="utf-8")
+    atomic_write_json(daemon_dir / "latest_handoff_report.json", report)
+    atomic_write_text(daemon_dir / "latest_handoff_report.md", markdown)
+    if not archive:
+        return report
     reports_dir = daemon_dir / "reports" / "handoff"
     reports_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
@@ -4843,6 +4854,27 @@ def _write_handoff_report(
     (reports_dir / f"{stamp}.md").write_text(markdown, encoding="utf-8")
     _write_report_archive_index(daemon_dir)
     return report
+
+
+def _collect_research_run_attention(repos: Sequence[str | Path]) -> dict[str, Any]:
+    from xscientist.research_git import _repository_root
+    from xscientist.research_run import list_research_run_attention
+
+    items = []
+    unavailable = []
+    seen: set[Path] = set()
+    for index, repo in enumerate(repos, start=1):
+        try:
+            path = _repository_root(repo)
+            if path in seen:
+                continue
+            seen.add(path)
+            for item in list_research_run_attention(path):
+                items.append({"repository_index": index, **item})
+        except (OSError, RuntimeError):
+            unavailable.append(index)
+    items.sort(key=lambda item: (not item["requires_human"], item["repository_index"]))
+    return {"items": items, "unavailable_repository_indexes": unavailable}
 
 
 def _build_primary_action_queue_payload(
@@ -6127,6 +6159,13 @@ Example:
         help="Stable daemon run name",
     )
     parser.add_argument(
+        "--research-run-repos",
+        nargs="+",
+        default=[],
+        metavar="REPO",
+        help="Research repository roots to include in the handoff report.",
+    )
+    parser.add_argument(
         "--topic",
         type=str,
         help="Topic markdown file passed to continuous_paper_generator.py",
@@ -6876,6 +6915,17 @@ def main() -> int:
     _safe_write_json(status_path, status)
     _append_log(heartbeat_log, f"daemon initialized: {args.daemon_name}")
 
+    if args.research_run_repos and not args.dry_run:
+        _write_handoff_report(
+            status,
+            daemon_dir,
+            {},
+            {},
+            {},
+            research_run_repos=args.research_run_repos,
+            archive=False,
+        )
+
     if args.dry_run:
         status["state"] = "dry_run"
         _run_cycle(args, status, daemon_dir)
@@ -6888,7 +6938,12 @@ def main() -> int:
         _write_autonomy_program(daemon_dir, status, args)
         brief = _write_operator_brief(status, daemon_dir, None, args)
         handoff_report = _write_handoff_report(
-            status, daemon_dir, brief, cycle_summary, daily_summary
+            status,
+            daemon_dir,
+            brief,
+            cycle_summary,
+            daily_summary,
+            research_run_repos=args.research_run_repos,
         )
         _write_daily_report(status, daemon_dir, brief, daily_summary, handoff_report)
         _write_live_dashboard(status, daemon_dir)
@@ -7001,13 +7056,23 @@ def main() -> int:
             daemon_dir / "latest_cycle_summary.json"
         )
         if status.get("cycle", 0) % max(1, args.summary_every_cycles) == 0:
-            _write_cycle_summary(status, daemon_dir)
+            cycle_summary = _write_cycle_summary(status, daemon_dir)
             status["last_cycle_summary_at"] = _now_iso()
             _append_autonomous_experiment_ledger(
                 daemon_dir, status, previous_cycle_summary
             )
             _write_autonomy_program(daemon_dir, status, args)
-            _write_operator_brief(status, daemon_dir, manager_for_brief, args)
+            brief = _write_operator_brief(status, daemon_dir, manager_for_brief, args)
+            if args.research_run_repos:
+                _write_handoff_report(
+                    status,
+                    daemon_dir,
+                    brief,
+                    cycle_summary,
+                    _safe_read_json(daemon_dir / "latest_daily_summary.json"),
+                    research_run_repos=args.research_run_repos,
+                    archive=False,
+                )
             _write_live_dashboard(status, daemon_dir)
             status["last_operator_brief_at"] = _now_iso()
         if status.get("cycle", 0) % max(1, args.daily_summary_every_cycles) == 0:
@@ -7055,7 +7120,12 @@ def main() -> int:
         status, daemon_dir, ResearchManager(args.research_dir), args
     )
     handoff_report = _write_handoff_report(
-        status, daemon_dir, brief, cycle_summary, daily_summary
+        status,
+        daemon_dir,
+        brief,
+        cycle_summary,
+        daily_summary,
+        research_run_repos=args.research_run_repos,
     )
     _write_daily_report(status, daemon_dir, brief, daily_summary, handoff_report)
     _write_live_dashboard(status, daemon_dir)

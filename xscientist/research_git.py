@@ -457,6 +457,15 @@ class ResearchGitError(RuntimeError):
     """A safe local-repository operation could not be completed."""
 
 
+class ReproductionBlocked(ResearchGitError):
+    """A reproduction prerequisite with a portable reason and recovery hint."""
+
+    def __init__(self, message: str, *, code: str, next_action: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.next_action = next_action
+
+
 _EXPERIMENT_ADMISSION_INTERNAL = object()
 _PROCESS_REPOSITORY_LOCKS: dict[str, threading.RLock] = {}
 _PROCESS_REPOSITORY_LOCKS_GUARD = threading.Lock()
@@ -11422,9 +11431,11 @@ def reproduce_checkpoint(
         return result
 
     if environment_policy == "strict" and environment["mismatches"]:
-        raise ResearchGitError(
+        raise ReproductionBlocked(
             "reproduction environment mismatch: "
-            + ", ".join(item["field"] for item in environment["mismatches"])
+            + ", ".join(item["field"] for item in environment["mismatches"]),
+            code="reproduction_environment_mismatch",
+            next_action="reproduction.match-environment",
         )
     if destination is None:
         if execute:
@@ -11436,17 +11447,27 @@ def reproduce_checkpoint(
         raise ResearchGitError("reproduction timeout must be at least one second")
     if missing or damaged:
         detail = [*missing, *damaged]
-        raise ResearchGitError(
+        raise ReproductionBlocked(
             "cannot materialize reproduction; missing or damaged objects: "
-            + ", ".join(detail)
+            + ", ".join(detail),
+            code="reproduction_objects_unavailable",
+            next_action="reproduction.restore-objects",
         )
     worktree = Path(destination).expanduser().resolve()
     if worktree.exists():
-        raise ResearchGitError(f"reproduction destination already exists: {worktree}")
+        raise ReproductionBlocked(
+            f"reproduction destination already exists: {worktree}",
+            code="reproduction_destination_exists",
+            next_action="reproduction.choose-fresh-destination",
+        )
     argv: list[str] = []
     if execute:
         if not command:
-            raise ResearchGitError("checkpoint does not declare a reproduction command")
+            raise ReproductionBlocked(
+                "checkpoint does not declare a reproduction command",
+                code="reproduction_command_missing",
+                next_action="reproduction.record-command",
+            )
         argv = _parse_reproduction_command(command)
     worktree.parent.mkdir(parents=True, exist_ok=True)
     worktree_attempted = False
@@ -11483,9 +11504,11 @@ def reproduce_checkpoint(
             environment["recorded"] and not environment["mismatches"]
         )
         if environment_policy == "strict" and dependency_mismatches:
-            raise ResearchGitError(
+            raise ReproductionBlocked(
                 "reproduction dependency lock mismatch: "
-                + ", ".join(item["field"] for item in dependency_mismatches)
+                + ", ".join(item["field"] for item in dependency_mismatches),
+                code="reproduction_dependency_lock_mismatch",
+                next_action="reproduction.match-dependency-locks",
             )
         result["worktree"] = str(worktree)
         if execute:
