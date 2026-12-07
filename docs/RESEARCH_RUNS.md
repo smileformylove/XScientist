@@ -64,6 +64,52 @@ xscientist research run show video-followup-01 --repo ./study --json
 to a handoff or dashboard. The run index does not replace experiment admission,
 evidence verification, or rollout audits; those gates remain authoritative.
 
+## Review a run by goal
+
+Use `--goal-path` when recording a step and `--goals` when reading the run.
+Executors can pass the same ordered goal IDs as `goal_path` to
+`ResearchRunLedger.append()`. Use public identifiers such as
+`collect-evidence/sample-frames`. Steps for the same subgoal can be recorded
+at different points in the run, with each step retaining its original sequence.
+
+```bash
+xscientist research run step video-followup-01 inspect-02 \
+  --type inspect --status failed --input-hash sha256:... \
+  --goal-path collect-evidence/sample-frames --error-code decode_failed \
+  --action-ref rso-ACTION_ID --context-ref rso-EVIDENCE_ID --repo ./study
+
+xscientist research run show video-followup-01 --repo ./study --goals
+xscientist research run show video-followup-01 --repo ./study --goals --json
+```
+
+The terminal view highlights failures, interruptions, and requests for attention.
+The JSON view (also available via `build_research_run_goal_view()`) includes
+all steps with their run-step, action, and context references. A successful
+repair leaves the earlier failed receipt visible. Steps without a goal path
+remain in the unassigned group. The goal view is read-only, and `view_hash`
+identifies the exact projection. The design draws on [TraceMetis's goal
+tree](https://arxiv.org/html/2612.05953v1#S3) and its proposal to label goals
+at execution time.
+
+## Record the use of a skill version
+
+Add `--skill-id`, `--skill-artifact-hash`, and `--skill-use` together to
+record one skill trial on a step. The Python API takes the equivalent
+`skill_trial` mapping with `skill_id`, `skill_artifact_hash`, and `use`.
+Use `retrieved` for a suggested skill, `selected` for a decision to try it,
+and `activated` when the executor reports that the procedure ran.
+`activated` requires an existing action receipt. The goal view includes the
+exact artifact hash and the step outcome, including failures.
+
+These are observations supplied by the recording executor. Measure utility
+with paired runs under the same task, budget, and evaluator, and use the
+[harness audit](EVOLUTION_RUNTIME.md#0-audit-the-evolution-harness) for skill
+validation and the [evolution gate](EVOLUTION_GATE.md) for later production
+changes. This follows the distinction between skill usage and utility in the
+[Dynamic Agent Skills survey](https://arxiv.org/html/2607.10113v1#S8).
+
+## Design origin
+
 The lifecycle shape follows the useful part of DeepSeek's
 [dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype):
 explicit work states, resumable steps, structured attention, and context that

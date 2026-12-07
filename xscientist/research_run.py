@@ -14,20 +14,19 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from jsonschema import ValidationError, validate as validate_json
-
 from ai_scientist.protocol.canonical_json import canonical_content_hash
 from ai_scientist.protocol.research_vcs import (
     BUILTIN_RESEARCH_PROFILES,
     RESEARCH_RELATION_TYPES,
+    research_payload_issues,
 )
-from ai_scientist.protocol.schemas import load_schema
 
-from .research_git import ResearchGitError
+from .research_git import ResearchGitError, _repository_lock
 from .research_vcs import ResearchRepository
 
 RUN_PROTOCOL = "xscientist.research-run.v1"
 RUN_SUMMARY_PROTOCOL = "xscientist.research-run-summary.v1"
+RUN_GOAL_VIEW_PROTOCOL = "xscientist.research-run-goal-view.v1"
 RUN_STEP_TYPES = ("plan", "delegate", "execute", "inspect", "repair", "judge", "stop")
 RUN_STEP_STATUSES = (
     "proposed",
@@ -45,6 +44,10 @@ _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 _HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _OBJECT_RE = re.compile(r"^rso-[0-9a-f]{16}$")
 _MAX_RUNS = 512
+_ATTENTION_STATUSES = {"waiting", "blocked"}
+_GOAL_EXCEPTION_STATUSES = _ATTENTION_STATUSES | {
+    "failed", "timed_out", "cancelled", "interrupted",
+}
 _RUN_SEMANTIC_PROFILE = BUILTIN_RESEARCH_PROFILES.get(
     "https://xscientist.io/profiles/research-run/v1"
 )
@@ -106,10 +109,9 @@ def _refs(
 
 
 def _validate_payload(payload: Mapping[str, Any]) -> None:
-    try:
-        validate_json(dict(payload), load_schema("research_run"))
-    except ValidationError as exc:
-        raise ResearchGitError(f"research run step is invalid: {exc.message}") from exc
+    issues = research_payload_issues("research_run", payload, _RUN_SEMANTIC_PROFILE)
+    if issues:
+        raise ResearchGitError("; ".join(issues))
 
 
 def _object_state(status: str) -> str:
@@ -132,6 +134,8 @@ def _step_payload(
     requires_human: bool,
     next_action: str | None,
     error_code: str | None,
+    goal_path: Sequence[str],
+    skill_trial: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "protocol_kind": RUN_PROTOCOL,
@@ -151,7 +155,11 @@ def _step_payload(
     }
     if error_code is not None:
         payload["error_code"] = _name(error_code, label="error_code")
-    payload["step_hash"] = canonical_content_hash(payload)
+    if goal_path:
+        payload["goal_path"] = list(goal_path)
+    if skill_trial is not None:
+        payload["skill_trial"] = dict(skill_trial)
+    payload["step_hash"] = _hash(payload, label="run step")
     return payload
 
 
@@ -195,6 +203,8 @@ class ResearchRunLedger:
         requires_human: bool = False,
         next_action: str | None = None,
         error_code: str | None = None,
+        goal_path: Sequence[str] = (),
+        skill_trial: Mapping[str, Any] | None = None,
         sequence: int | None = None,
         actor_id: str = "agent:xscientist",
     ) -> dict[str, Any]:
@@ -210,61 +220,69 @@ class ResearchRunLedger:
             raise ResearchGitError("status is invalid")
         if type(requires_human) is not bool:
             raise ResearchGitError("requires_human must be a boolean")
+        if not isinstance(goal_path, Sequence) or isinstance(goal_path, (str, bytes)):
+            raise ResearchGitError("goal_path must be a sequence of goal IDs")
+        if skill_trial is not None and not isinstance(skill_trial, Mapping):
+            raise ResearchGitError("skill_trial must be a mapping")
         if next_action is not None:
             next_action = _name(next_action, label="next_action")
         normalized_actor = _name(actor_id, label="actor_id")
-        rows = self.history(normalized_run)
-        expected_sequence = len(rows)
-        actual_sequence = expected_sequence if sequence is None else sequence
-        if type(actual_sequence) is not int or actual_sequence < 0:
+        if sequence is not None and (type(sequence) is not int or sequence < 0):
             raise ResearchGitError("sequence must be a non-negative integer")
         input_hash = _hash(input_value, label="input")
         output_hash = _hash(output_value, label="output", allow_none=True)
-        action = None
-        if action_ref is not None:
-            try:
-                action = self.repository.resolve(action_ref, kind="research_action")
-            except (ResearchGitError, TypeError, ValueError) as exc:
-                raise ResearchGitError("action_ref must resolve to a research_action") from exc
-        contexts = _refs(self.repository, context_refs, label="context_refs")
-        payload = _step_payload(
-            run_id=normalized_run,
-            sequence=actual_sequence,
-            step_id=normalized_step,
-            step_type=normalized_type,
-            status=normalized_status,
-            input_hash=str(input_hash),
-            output_hash=output_hash,
-            action_ref=action,
-            context_refs=contexts,
-            requires_human=requires_human,
-            next_action=next_action,
-            error_code=error_code,
-        )
-        if actual_sequence != expected_sequence:
-            if 0 <= actual_sequence < expected_sequence:
-                existing = rows[actual_sequence]
-                if (existing.get("payload") or {}).get("step_hash") == payload["step_hash"]:
-                    return existing
-            raise ResearchGitError("research run sequence must advance by one")
-        relations: list[dict[str, str]] = []
-        if rows:
-            relations.append({"type": "supersedes", "target": rows[-1]["object_id"]})
-        if action is not None:
-            relations.append({"type": "consumes", "target": action, "role": "action"})
-        relations.extend(
-            {"type": "consumes", "target": ref, "role": "context_only"}
-            for ref in contexts
-        )
-        result = self.repository.record(
-            "research_run",
-            payload,
-            state=_object_state(normalized_status),
-            relations=relations,
-            actor={"actor_id": normalized_actor, "authority": "research_agent"},
-            semantic_profile=_RUN_SEMANTIC_PROFILE,
-        )
-        return self.repository.get(result.object_id)
+
+        with _repository_lock(self.repository.path):
+            rows = self.history(normalized_run)
+            expected_sequence = len(rows)
+            actual_sequence = expected_sequence if sequence is None else sequence
+            action = None
+            if action_ref is not None:
+                try:
+                    action = self.repository.resolve(action_ref, kind="research_action")
+                except (ResearchGitError, TypeError, ValueError) as exc:
+                    raise ResearchGitError("action_ref must resolve to a research_action") from exc
+            contexts = _refs(self.repository, context_refs, label="context_refs")
+            payload = _step_payload(
+                run_id=normalized_run,
+                sequence=actual_sequence,
+                step_id=normalized_step,
+                step_type=normalized_type,
+                status=normalized_status,
+                input_hash=str(input_hash),
+                output_hash=output_hash,
+                action_ref=action,
+                context_refs=contexts,
+                requires_human=requires_human,
+                next_action=next_action,
+                error_code=error_code,
+                goal_path=goal_path,
+                skill_trial=skill_trial,
+            )
+            if actual_sequence != expected_sequence:
+                if 0 <= actual_sequence < expected_sequence:
+                    existing = rows[actual_sequence]
+                    if (existing.get("payload") or {}).get("step_hash") == payload["step_hash"]:
+                        return existing
+                raise ResearchGitError("research run sequence must advance by one")
+            relations: list[dict[str, str]] = []
+            if rows:
+                relations.append({"type": "supersedes", "target": rows[-1]["object_id"]})
+            if action is not None:
+                relations.append({"type": "consumes", "target": action, "role": "action"})
+            relations.extend(
+                {"type": "consumes", "target": ref, "role": "context_only"}
+                for ref in contexts
+            )
+            result = self.repository.record(
+                "research_run",
+                payload,
+                state=_object_state(normalized_status),
+                relations=relations,
+                actor={"actor_id": normalized_actor, "authority": "research_agent"},
+                semantic_profile=_RUN_SEMANTIC_PROFILE,
+            )
+            return self.repository.get(result.object_id)
 
 
 def list_research_run(repo: str | ResearchRepository, run_id: str) -> list[dict[str, Any]]:
@@ -288,7 +306,7 @@ def summarize_research_run(
     attention = []
     for row in latest_by_step.values():
         payload = row["payload"]
-        if payload["requires_human"] or payload["status"] in {"waiting", "blocked"}:
+        if payload["requires_human"] or payload["status"] in _ATTENTION_STATUSES:
             attention.append(
                 {
                     "sequence": payload["sequence"],
@@ -334,6 +352,70 @@ def summarize_research_run(
     return {**core, "summary_hash": canonical_content_hash(core)}
 
 
+def build_research_run_goal_view(
+    repo: str | ResearchRepository,
+    run_id: str,
+) -> dict[str, Any]:
+    """Project explicit run goals and all their step receipts into a read-only tree."""
+
+    rows = list_research_run(repo, run_id)
+    if not rows:
+        raise ResearchGitError(f"no research run found for {run_id}")
+
+    goals: list[dict[str, Any]] = []
+    unassigned_steps: list[dict[str, Any]] = []
+    nodes: dict[tuple[str, ...], dict[str, Any]] = {}
+    for row in rows:
+        payload = row["payload"]
+        goal_path = tuple(payload.get("goal_path", ()))
+        children = goals
+        steps = unassigned_steps
+        for depth, goal_id in enumerate(goal_path, start=1):
+            prefix = goal_path[:depth]
+            node = nodes.get(prefix)
+            if node is None:
+                node = {
+                    "goal_id": goal_id,
+                    "step_count": 0,
+                    "steps": [],
+                    "children": [],
+                }
+                nodes[prefix] = node
+                children.append(node)
+            node["step_count"] += 1
+            children = node["children"]
+            steps = node["steps"]
+        steps.append(
+            {
+                "run_step_ref": row["object_id"],
+                "sequence": payload["sequence"],
+                "step_id": payload["step_id"],
+                "step_type": payload["step_type"],
+                "status": payload["status"],
+                "exception": bool(
+                    payload["requires_human"]
+                    or payload.get("error_code")
+                    or payload["status"] in _GOAL_EXCEPTION_STATUSES
+                ),
+                "requires_human": payload["requires_human"],
+                "next_action": payload["next_action"],
+                "error_code": payload.get("error_code"),
+                "action_ref": payload["action_ref"],
+                "context_refs": payload["context_refs"],
+                "skill_trial": payload.get("skill_trial"),
+            }
+        )
+    core = {
+        "protocol_kind": RUN_GOAL_VIEW_PROTOCOL,
+        "run_id": rows[-1]["payload"]["run_id"],
+        "step_count": len(rows),
+        "goals": goals,
+        "unassigned_steps": unassigned_steps,
+        "raw_content_included": False,
+    }
+    return {**core, "view_hash": canonical_content_hash(core)}
+
+
 def list_research_runs(repo: str | ResearchRepository) -> list[dict[str, Any]]:
     repository = repo if isinstance(repo, ResearchRepository) else ResearchRepository(repo)
     run_ids = sorted(
@@ -353,6 +435,7 @@ __all__ = [
     "RUN_STEP_STATUSES",
     "RUN_STEP_TYPES",
     "ResearchRunLedger",
+    "build_research_run_goal_view",
     "list_research_run",
     "list_research_runs",
     "summarize_research_run",

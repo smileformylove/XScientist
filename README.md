@@ -249,15 +249,18 @@ For a run that spans several actions, inspections, or follow-up experiments,
 the privacy-safe `research_run` index records one ordered lifecycle envelope.
 Its steps (`plan`, `delegate`, `execute`, `inspect`, `repair`, `judge`, and
 `stop`) link existing action receipts and prior evidence as context-only
-inputs. It stores hashes and object IDs only, surfaces `waiting`/`blocked`
-steps that need a person, and rejects skipped or conflicting sequences:
+inputs. It represents private inputs with hashes and object IDs, surfaces
+`waiting`/`blocked` steps that need a person, and rejects skipped or
+conflicting sequences:
 
 ```bash
 xscientist research run step video-followup-01 inspect-01 \
   --type inspect --status waiting --input-hash sha256:... \
   --context-ref rso-EVIDENCE_ID --requires-human \
+  --goal-path collect-evidence/sample-frames \
   --next-action video.inspect --repo ./my-study
 xscientist research run show video-followup-01 --repo ./my-study --json
+xscientist research run show video-followup-01 --repo ./my-study --goals
 ```
 
 This is the coordination layer for existing action, video, evidence, and

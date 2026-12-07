@@ -1714,6 +1714,15 @@ def research_payload_issues(
             validate_json(dict(payload), load_schema("research_rollout"))
         except ValidationError as exc:
             issues.append(f"research_rollout schema invalid: {exc.message}")
+    if normalized_kind in RUN_RESEARCH_OBJECT_KINDS:
+        try:
+            validate_json(dict(payload), load_schema("research_run"))
+        except ValidationError as exc:
+            issues.append(f"research run step is invalid at {exc.json_path}")
+        else:
+            core = {key: value for key, value in payload.items() if key != "step_hash"}
+            if payload["step_hash"] != canonical_content_hash(core):
+                issues.append("research run step_hash mismatch")
     video_protocol = payload.get("protocol_kind")
     if isinstance(video_protocol, str) and video_protocol.startswith(
         "xscientist.video-"

@@ -71,6 +71,7 @@ from .research_run import (
     RUN_STEP_STATUSES,
     RUN_STEP_TYPES,
     ResearchRunLedger,
+    build_research_run_goal_view,
     list_research_run,
     list_research_runs,
     summarize_research_run,
@@ -95,6 +96,41 @@ def _display_path(value: Any) -> str:
 
 def _display_text(value: Any) -> str:
     return redact_sensitive_text(str(value))
+
+
+def _print_run_goal_view(view: Mapping[str, Any]) -> None:
+    def print_steps(steps: Sequence[Mapping[str, Any]], indent: str) -> None:
+        for step in steps:
+            trial = step["skill_trial"]
+            if not step["exception"] and trial is None:
+                continue
+            details = [str(step["run_step_ref"])]
+            if step["error_code"]:
+                details.append(f"error={step['error_code']}")
+            if step["next_action"]:
+                details.append(f"next={step['next_action']}")
+            if step["requires_human"]:
+                details.append("requires-human")
+            if trial:
+                details.append(f"skill={trial['skill_id']} ({trial['use']})")
+            print(
+                _display_text(
+                    f"{indent}{step['status']} {step['step_id']} {' '.join(details)}"
+                )
+            )
+
+    def print_goal(goal: Mapping[str, Any], indent: str) -> None:
+        print(_display_text(f"{indent}{goal['goal_id']} ({goal['step_count']} steps)"))
+        print_steps(goal["steps"], indent + "  ")
+        for child in goal["children"]:
+            print_goal(child, indent + "  ")
+
+    print(_display_text(f"Run {view['run_id']} ({view['step_count']} steps)"))
+    for goal in view["goals"]:
+        print_goal(goal, "  ")
+    if view["unassigned_steps"]:
+        print(f"  Unassigned ({len(view['unassigned_steps'])} steps)")
+        print_steps(view["unassigned_steps"], "    ")
 
 
 def _read_question(args: argparse.Namespace) -> str | None:
@@ -1828,6 +1864,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     run_step.add_argument("--requires-human", action="store_true")
     run_step.add_argument("--next-action")
     run_step.add_argument("--error-code")
+    run_step.add_argument("--goal-path", help="Public goal IDs separated by slashes.")
+    run_step.add_argument("--skill-id")
+    run_step.add_argument("--skill-artifact-hash")
+    run_step.add_argument("--skill-use", choices=("retrieved", "selected", "activated"))
     run_step.add_argument("--sequence", type=int)
     run_step.add_argument("--actor", default="agent:xscientist")
     run_step.add_argument("--repo", default=".")
@@ -1838,6 +1878,7 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     run_show = run_subparsers.add_parser("show", help="Show one run summary and steps.")
     run_show.add_argument("run_id")
     run_show.add_argument("--repo", default=".")
+    run_show.add_argument("--goals", action="store_true", help="Group receipts by goal.")
     run_show.add_argument("--json", action="store_true", dest="as_json")
 
     objects_parser = subparsers.add_parser(
@@ -4251,6 +4292,19 @@ def main(
                     raise ResearchGitError(
                         "run step --status completed requires --output-hash"
                     )
+                skill_trial = None
+                skill_values = (args.skill_id, args.skill_artifact_hash, args.skill_use)
+                if any(value is not None for value in skill_values):
+                    if not all(skill_values):
+                        raise ResearchGitError(
+                            "--skill-id, --skill-artifact-hash, and --skill-use "
+                            "must be provided together"
+                        )
+                    skill_trial = {
+                        "skill_id": args.skill_id,
+                        "skill_artifact_hash": args.skill_artifact_hash,
+                        "use": args.skill_use,
+                    }
                 result = ResearchRunLedger(args.repo).append(
                     args.run_id,
                     args.step_id,
@@ -4263,6 +4317,10 @@ def main(
                     requires_human=args.requires_human,
                     next_action=args.next_action,
                     error_code=args.error_code,
+                    goal_path=(
+                        () if args.goal_path is None else args.goal_path.split("/")
+                    ),
+                    skill_trial=skill_trial,
                     sequence=args.sequence,
                     actor_id=args.actor,
                 )
@@ -4286,6 +4344,13 @@ def main(
                             f"{item['run_id']}  {item['status']}  "
                             f"steps={item['step_count']}{attention}"
                         )
+                return 0
+            if args.goals:
+                view = build_research_run_goal_view(args.repo, args.run_id)
+                if args.as_json:
+                    _print_json(view)
+                else:
+                    _print_run_goal_view(view)
                 return 0
             summary = summarize_research_run(args.repo, args.run_id)
             if args.as_json:

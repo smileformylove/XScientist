@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from jsonschema import validate
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash
 from ai_scientist.protocol.schemas import load_schema
+from xscientist import build_research_run_goal_view
 from xscientist.research_actions import ResearchActionLedger
 from xscientist.research_cli import main
 from xscientist.research_git import ResearchGitError
@@ -106,3 +110,140 @@ def test_cli_show_json_returns_after_rendering(tmp_path: Path, capsys: pytest.Ca
     assert main(["run", "show", "run-cli", "--repo", str(repo.path), "--json"]) == 0
     output = capsys.readouterr().out
     assert '"run_id": "run-cli"' in output
+
+
+def test_goal_view_groups_interleaved_receipts_and_keeps_failures(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path)
+    ledger = ResearchRunLedger(repo)
+    run_id = "video-review"
+    legacy = ledger.append(
+        run_id, "plan", "plan", "running", {"question": "private question"}
+    )
+    asset = repo.record("evidence", {"summary": "private observation"})
+    action = ResearchActionLedger(repo).begin(
+        "sample-frames", "video.inspect", {"hint": "private sampling hint"}
+    )
+    action = ResearchActionLedger(repo).finish(
+        "sample-frames", "failed", error_code="decode_failed"
+    )
+    artifact_hash = canonical_content_hash({"procedure": "fixed-interval-sampling"})
+    cli_step = [
+        "run",
+        "step",
+        run_id,
+        "sample",
+        "--repo",
+        str(repo.path),
+        "--type",
+        "inspect",
+        "--status",
+        "failed",
+        "--input-hash",
+        artifact_hash,
+        "--goal-path",
+        "collect-evidence/sample-frames",
+        "--action-ref",
+        action["object_id"],
+        "--context-ref",
+        asset.object_id,
+        "--skill-id",
+        "fixed-interval",
+        "--skill-artifact-hash",
+        artifact_hash,
+        "--skill-use",
+        "activated",
+        "--error-code",
+        "decode_failed",
+        "--json",
+    ]
+    assert main(cli_step) == 0
+    failed = json.loads(capsys.readouterr().out)
+
+    ledger.append(
+        run_id, "judge", "judge", "waiting", {}, goal_path=("review-evidence",)
+    )
+    repair = ledger.append(
+        run_id,
+        "repair",
+        "repair",
+        "completed",
+        {},
+        goal_path=("collect-evidence", "sample-frames"),
+        skill_trial={
+            "skill_id": "fixed-interval",
+            "skill_artifact_hash": canonical_content_hash({"procedure": "v2"}),
+            "use": "selected",
+        },
+    )
+    assert main([*cli_step, "--sequence", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["object_id"] == failed["object_id"]
+
+    assert (
+        main(["run", "show", run_id, "--repo", str(repo.path), "--goals", "--json"])
+        == 0
+    )
+    rendered = capsys.readouterr().out
+    assert "private " not in rendered
+    view = json.loads(rendered)
+    assert view == build_research_run_goal_view(repo, run_id)
+    assert view["raw_content_included"] is False
+    assert view["unassigned_steps"][0]["run_step_ref"] == legacy["object_id"]
+    collect, review = view["goals"]
+    assert (collect["goal_id"], collect["step_count"]) == ("collect-evidence", 2)
+    assert review["steps"][0]["status"] == "waiting"
+    sample = collect["children"][0]
+    first, last = sample["steps"]
+    assert [first["sequence"], last["sequence"]] == [1, 3]
+    assert first["run_step_ref"] == failed["object_id"]
+    assert first["action_ref"] == action["object_id"]
+    assert first["context_refs"] == [asset.object_id]
+    assert first["exception"] is True
+    assert first["skill_trial"]["skill_artifact_hash"] == artifact_hash
+    assert first["skill_trial"]["use"] == "activated"
+    assert last["run_step_ref"] == repair["object_id"]
+    assert last["exception"] is False
+    assert last["skill_trial"]["skill_artifact_hash"] != artifact_hash
+
+    assert main(["run", "show", run_id, "--repo", str(repo.path), "--goals"]) == 0
+    assert "failed sample" in capsys.readouterr().out
+
+
+def test_invalid_goal_and_unbound_activation_leave_no_step(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    ledger = ResearchRunLedger(repo)
+    with pytest.raises(ResearchGitError, match="goal_path") as invalid_goal:
+        ledger.append("r", "plan", "plan", "running", {}, goal_path=("private note",))
+    assert "private note" not in str(invalid_goal.value)
+    with pytest.raises(ResearchGitError, match="action_ref"):
+        ledger.append(
+            "r",
+            "execute",
+            "execute",
+            "running",
+            {},
+            skill_trial={
+                "skill_id": "procedure",
+                "skill_artifact_hash": canonical_content_hash({"version": 1}),
+                "use": "activated",
+            },
+        )
+    assert ledger.history("r") == []
+
+
+def test_concurrent_goal_steps_keep_one_contiguous_history(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    barrier = Barrier(2)
+
+    def append(goal: str) -> None:
+        ledger = ResearchRunLedger(repo)
+        barrier.wait(timeout=10)
+        ledger.append("shared-run", goal, "inspect", "running", {}, goal_path=(goal,))
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        list(workers.map(append, ("observations", "baseline")))
+
+    rows = ResearchRunLedger(repo).history("shared-run")
+    assert [row["payload"]["sequence"] for row in rows] == [0, 1]
+    assert {row["payload"]["step_id"] for row in rows} == {"observations", "baseline"}
