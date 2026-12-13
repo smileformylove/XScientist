@@ -31,18 +31,67 @@ outputs, and verified receipts in the current scope. JSON Schema validates
 structure. The harness validates reachability, content hashes, authority, and
 the legal state transition.
 
-| Role | Payload to add beyond v1 |
-| --- | --- |
-| Coordinator | A transition request with the next assignment or wait condition, the prior receipts it used, and a short decision reason. A plan revision refers to the plan it supersedes. |
-| Planner | Subtask IDs, dependency IDs, expected artifact kinds, and criteria with verification methods. |
-| Inspector | Each finding carries a criterion ID, source object and locator or tool receipt, and the finding's status as an observation, inference, or open question. Report contradictory and unavailable evidence. |
-| Repair Planner | A proposed change references the failed step, observed failure, affected assets, and a verification step. Applying a change is a separate authorized action with its own result. |
-| Judge | Each acceptance criterion has `pass`, `fail`, or `insufficient`, with evidence and unresolved conflicts. The harness checks that all required criteria were assessed and that claimed outputs exist. The judgment remains advisory for scientific promotion. |
+## Role catalog and routing
 
-For example, an inspection can return `partial` because it read the calibration
-table but the required repeat is absent. Its handoff identifies the criterion
-and the reusable table inspection receipt. The coordinator can delegate a
-search for the missing repeat, then ask the judge to assess both assets.
+Define roles around a distinct deliverable, context policy, or authority
+boundary. A role definition pins its `role_id`, schema and prompt versions,
+context policy, eligible input and output kinds, and allowed effect classes.
+The harness runs each invocation with its own grants and prior-receipt scope.
+Roles may share a model or worker process. Where independent review is required,
+the harness checks producer and evaluator provenance under the existing policy.
+
+| Role | Input and context | Required output | Default effect |
+| --- | --- | --- | --- |
+| `coordinator` | Overall goal, user scope, plan revision, prior results, open criteria and budget | Next transition, scoped assignment or wait condition, and the receipts and reason behind it | Workflow state and delegation |
+| `planner` | Research goal, target assets, knowledge gaps and constraints | Subtask and dependency IDs, expected deliverables, acceptance criteria and verification methods | Plan proposal |
+| `evidence_scout` | Specific question, authorized index or corpus, asset selectors, search budget | Ranked candidate refs and locators, coverage, and gaps. Each candidate states which criterion it may address. | Search and retrieval |
+| `asset_curator` | Located assets, versions, duplicates and existing Research Object relations | A proposed asset change set with exact object versions, duplicate groups, lineage edges and unresolved conflicts | Asset change proposal |
+| `source_auditor` | Candidate sources, cited sections, source history and related provenance | Per-source result with verified object/version and locator, provenance or retraction issues, and the usable evidence refs | Provenance and source audit |
+| `evidence_analyst` | Question and criteria, scoped source views, audit findings and applicable method | Criterion-level observations, inferences and uncertainties with provenance refs. Include competing evidence and evidence gaps. | Analysis proposal |
+| `experiment_designer` | Hypothesis, existing observations, feasible datasets and compute constraints | Experiment proposal with baseline, controls, metrics, environment and stopping conditions, plus the inputs for admission | Experiment proposal |
+| `experiment_operator` | Admitted attempt, locked configuration and inputs, executor grants and deadline | Attempt and action receipts, output refs, metrics or a typed failure with partial artifacts | Run an admitted experiment through the existing executor |
+| `reproduction_reviewer` | Pinned checkpoint and attempt, manifest, original outputs and comparison tolerances | Replay request or independently produced replay receipt, material diffs and reproducibility verdict | Request replay and assess its result |
+| `repair_planner` | Failed step or unmet criterion, observed diagnostics, affected assets and prior attempts | Proposed changes, inputs to preserve, retry conditions and a verification step | Repair proposal |
+| `criteria_judge` | Pinned rubric, original evidence, candidate output and provenance or replay receipts | `pass`, `fail`, or `insufficient` for each required criterion, supported by refs and unresolved conflicts | Workflow assessment |
+| `report_writer` | Accepted findings, judging receipts, evidence and output format | Report draft with finding-to-source citations and unresolved limitations | Report draft |
+
+The v2 asset workflow splits the v1 `inspector` job across search, source
+auditing, and analysis. The Curator handles proposed changes to the asset graph
+when the task needs them. The v1 contracts keep their existing message shapes.
+Scientific validation, experiment admission, and publication use the existing
+authority rules. A proposed asset edit, repair, or report can be handed to an
+authorized adapter after the applicable checks.
+[Research integrity](RESEARCH_INTEGRITY.md)
+
+The coordinator selects roles on demand using the open criterion, missing
+deliverable, and latest validated receipt. The harness filters the role catalog
+by required inputs, available grants, and budget. Each decision records the
+selected role and the evidence behind the transition. An existing compatible
+output can satisfy a prerequisite when its inputs, version, and scope still
+match. If no eligible role can produce a required output, the coordinator
+returns a handoff describing the missing asset or capability.
+
+| Asset handoff | Data passed to the next role |
+| --- | --- |
+| Scout to Source Auditor | Candidate locator, target criterion ID, and the exact retrieved asset version when one is available |
+| Source Auditor to Analyst | Audit receipt and usable source refs with object IDs, hashes and checked locators, plus unresolved provenance findings |
+| Analyst to Criteria Judge | Finding refs linked to criterion IDs, original source refs and audit receipts, plus limitations and competing evidence |
+| Criteria Judge to Coordinator | Per-criterion verdicts, evidence refs, unresolved conditions and the missing deliverable or observation for each `insufficient` verdict |
+
+For example, checking a calibration result starts with the existing measurement
+and repeat, if available. A missing repeat goes to Evidence Scout. A located
+repeat with an ambiguous version goes to Source Auditor, with Asset Curator
+available to propose a version or lineage correction. Evidence Analyst compares
+the measurements, then Criteria Judge checks the specific acceptance criteria.
+If a new run is required, the coordinator can request an Experiment Designer
+proposal and dispatch an Experiment Operator after admission. A finished study
+can request a separate Reproduction Reviewer or Report Writer when the task
+requires those deliverables.
+
+Skills specialize a role for a method or medium. A video frame search can be a
+skill of Evidence Scout and a statistical comparison can be a skill of Evidence
+Analyst. Both use their role's input and result schemas. Add a role when callers
+need a new handoff, a distinct context policy, or a different effect boundary.
 
 ## System prompts and context
 
@@ -56,20 +105,19 @@ system authority. External sources and tool results are supplied as data. The
 output schema is provided out of band to models that support schema-constrained
 responses and in the prompt for other models. The harness validates both paths.
 
-For example, the Inspector role prompt can be expanded to the following
-procedure, with the required criteria and specific tool grants supplied at run
-time.
+For example, the Evidence Analyst role prompt follows the procedure below. The
+harness supplies the required criteria and specific tool grants at run time.
 
 ```text
-Inspect the assigned assets against the acceptance criteria.
+Analyze the assigned evidence against the acceptance criteria.
 For every finding, attach the criterion ID and a visible source and locator,
 or a tool receipt returned by the harness. Mark observations, inferences,
 and open questions explicitly. Report conflicting evidence and gaps even
 when the available evidence appears to meet a criterion.
 If the supplied context cannot settle a criterion, request a granted read
-tool or return a partial result with the missing input. Use only tools and
-skills granted to this invocation. Finish with the inspection payload once
-each assigned criterion has a finding or a documented gap.
+tool or return a partial result with the missing input and the kind of handoff
+needed. Use only tools and skills granted to this invocation. Finish with the
+analysis payload once each assigned criterion has a finding or a documented gap.
 ```
 
 Coordinator prompts ask for one legal transition and its supporting receipts.
@@ -167,16 +215,20 @@ inputs, environment, and a tool that supports replay.
 
 ## First implementation slice
 
-Implement the v2 assignment and outcome envelopes first. Connect one explicitly
-selected local `SKILL.md` package and two native read tools for Research Object
-metadata and bounded evidence excerpts. Test the path from installing and
-pinning the skill through Inspector findings, criterion-level Judge results, and
-the resulting Research VCS receipts. Then connect one configured read-only MCP
-tool through the same dispatcher. Add write and execution adapters behind their
-existing gates after receipt-based recovery works.
+Implement the v2 assignment and outcome envelopes with Coordinator, Evidence
+Scout, Source Auditor, Evidence Analyst, and Criteria Judge. Connect one
+explicitly selected local `SKILL.md` package and two native read tools for
+Research Object metadata and bounded evidence excerpts. Test skill pinning and
+the path from source audit to analysis, criterion-level judgment, and Research
+VCS receipts. Then connect Asset Curator proposals and one configured read-only
+MCP tool through the same dispatcher. Add experiment execution and replay behind
+their existing gates after receipt-based recovery works.
 
 The first slice passes when a saved invocation can reproduce the contract,
 prompt, context, skill digest, tool identity, and referenced outputs, and when
 tests reject forged refs, out-of-scope calls, changed tool schemas, and duplicate
 external effects. Cover a missing-evidence handoff, a tool timeout, and a skill
-update that leaves already-pinned runs reproducible.
+update that leaves already-pinned runs reproducible. Include routing cases where
+existing evidence lets the coordinator reuse a receipt, a missing source routes
+back to Scout, and an Analyst invocation lacks authority to attest to source
+provenance or satisfy an independent review criterion.
