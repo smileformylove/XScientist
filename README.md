@@ -35,11 +35,11 @@
 
 ## Start in three commands
 
-Published `0.1.5` needs Python 3.10+ and Git. This first path uses no model,
+Published `0.1.6` needs Python 3.10+ and Git. This first path uses no model,
 API key, Docker, or paid service:
 
 ```bash
-python -m pip install "xscientist==0.1.5"
+python -m pip install "xscientist==0.1.6"
 xscientist explore ./my-study
 xscientist status ./my-study
 ```
@@ -47,11 +47,11 @@ xscientist status ./my-study
 `explore` asks plain-language questions and saves only what you provide;
 `status` shows the single highest-priority next action.
 
-> **Version boundary:** Sections explicitly labeled **Published 0.1.5** use the
+> **Version boundary:** Sections explicitly labeled **Published 0.1.6** use the
 > PyPI wheel. The rest of this `main` README also documents unreleased protocol
 > work and requires a source install:
 > `python -m pip install "xscientist @ git+https://github.com/smileformylove/XScientist.git@main"`.
-> Development builds identify as later development versions, so they cannot reuse a `0.1.5`
+> Development builds identify as later development versions, so they cannot reuse a `0.1.6`
 > executor image by mistake. Pin a source commit instead of `main` for
 > repeatable research.
 
@@ -60,7 +60,7 @@ xscientist status ./my-study
 > isolated executor. Machine-generated claims remain unverified until their
 > evidence and independent review gates are complete.
 
-## Choose the shortest path — Published 0.1.5
+## Choose the shortest path — Published 0.1.6
 
 | Your starting point | Run first | Provider or cost | Immediate result |
 | --- | --- | --- | --- |
@@ -179,7 +179,7 @@ placeholders remain, `input_binding.required=true` and
 `executable_after_binding=false`; automation must not execute that template
 until those values have been supplied by a person.
 
-## Search the web and use video evidence — Published 0.1.5
+## Search the web and use video evidence — Published 0.1.6
 
 XScientist can search the public web and video indexes as a bounded discovery
 step, then turn selected sources and local media into auditable research inputs.
@@ -272,7 +272,7 @@ verification. See [Research run index](docs/RESEARCH_RUNS.md).
 This section describes unreleased protocol work on `main`; install the source
 build shown in the version note above before running its commands. From this
 heading onward, command examples target the source build unless a block is
-explicitly labeled **Published 0.1.5**.
+explicitly labeled **Published 0.1.6**.
 
 After you run the comparison proposed by `explore`, one guided command records
 what ran, its terminal status, the observed result, and any result file or
@@ -1572,7 +1572,7 @@ workflow in `ai_scientist/`, and versioned schemas in
 
 | Channel | Command |
 | --- | --- |
-| Published 0.1.5 | `python -m pip install "xscientist==0.1.5"` |
+| Published 0.1.6 | `python -m pip install "xscientist==0.1.6"` |
 | Development `main` | `python -m pip install "xscientist @ git+https://github.com/smileformylove/XScientist.git@main"` |
 | Contributor | `python -m pip install -e ".[research,openai,dev]" -c requirements/constraints-ci.txt` |
 

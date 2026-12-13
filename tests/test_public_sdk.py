@@ -21,6 +21,7 @@ from ai_scientist.resources import (
     resolve_bfts_config_path,
 )
 from xscientist import ProjectRequest, ServiceSettings, XScientist
+from xscientist._version import __version__
 from xscientist.cli import main as cli_main
 from xscientist.entrypoints import batch_main, project_main
 from xscientist.service import run_server
@@ -28,7 +29,7 @@ from xscientist.service import run_server
 
 class PublicSdkTests(unittest.TestCase):
     def test_top_level_api_is_stable_and_lightweight(self) -> None:
-        self.assertEqual(xscientist.__version__, "0.1.5")
+        self.assertEqual(xscientist.__version__, __version__)
         self.assertIs(xscientist.XScientist, XScientist)
         self.assertTrue(callable(xscientist.create_app))
         self.assertTrue(callable(xscientist.build_research_dag))

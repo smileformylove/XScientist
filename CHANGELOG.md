@@ -6,6 +6,29 @@ for its Python package; the ARA protocol has its own version in
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-13
+
+### Added
+
+- Record research actions and run steps with hash-bound inputs, outputs and
+  context, and review failures grouped by goal. Daemon handoffs surface tracked
+  reproduction issues.
+- Coordinate bounded asset reviews with role-specific schemas, prompts and
+  context. The coordinator can change assignments after reading results, while
+  the harness checks source citations and delegation scope.
+- Assess local ARAs and unpacked bundles by manifest history, origin, declared
+  capabilities and observed conformance. Compare node content hashes across
+  sources and identify local ID collisions and declared lineage links.
+- Bind follow-up experiments and self-evolution candidates to their input evidence
+  and earlier evaluations.
+
+### Fixed
+
+- Sync research shell completion and support the distribution smoke checks on
+  Windows. Isolate Linux process-identity tests from runner processes.
+- Refresh CI and release actions while retaining the documented Python
+  dependency and version range.
+
 ## [0.1.5] - 2026-10-24
 
 ### Added
@@ -696,7 +719,8 @@ for its Python package; the ARA protocol has its own version in
 - Dependency minimums and CI compatibility windows are explicit and checked.
 - Protocol documentation no longer duplicates a hand-maintained schema count.
 
-[Unreleased]: https://github.com/smileformylove/XScientist/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/smileformylove/XScientist/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/smileformylove/XScientist/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/smileformylove/XScientist/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/smileformylove/XScientist/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/smileformylove/XScientist/compare/v0.1.2...v0.1.3

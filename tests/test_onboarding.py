@@ -18,7 +18,7 @@ from unittest import mock
 import yaml
 
 from xscientist import cli as cli_module
-from xscientist._version import __version__
+from xscientist._version import PUBLISHED_VERSION, __version__
 from xscientist.cli import (
     _interactive_start_inputs,
     _prompt_provider_model,
@@ -52,7 +52,7 @@ class OnboardingTests(unittest.TestCase):
         repository = Path(__file__).resolve().parents[1]
         for relative in ("README.md", "docs/README.zh.md"):
             text = (repository / relative).read_text(encoding="utf-8")
-            install = text.index('python -m pip install "xscientist==0.1.5"')
+            install = text.index(f'python -m pip install "xscientist=={PUBLISHED_VERSION}"')
             explore = text.index("xscientist explore ./my-study", install)
             status = text.index("xscientist status ./my-study", explore)
             development = text.index(
@@ -72,7 +72,7 @@ class OnboardingTests(unittest.TestCase):
             "docs/GETTING_STARTED.zh.md",
         ):
             text = (repository / relative).read_text(encoding="utf-8")
-            install = text.index('python -m pip install "xscientist==0.1.5"')
+            install = text.index(f'python -m pip install "xscientist=={PUBLISHED_VERSION}"')
             explore = text.index("xscientist explore ./my-study", install)
             status = text.index("xscientist status ./my-study", explore)
             prepare = text.index("xscientist start ./my-study --prepare-only")
