@@ -10,12 +10,14 @@ for its Python package; the ARA protocol has its own version in
 
 ### Added
 
+- Coordinate bounded asset reviews with role-specific input and output schemas,
+  system prompts and evidence context. Specialists can return typed handoffs
+  with a requested role, reason and missing inputs. The coordinator can cite
+  prior steps when choosing the next action, and run receipts retain the exact
+  handoffs supplied to each role.
 - Record research actions and run steps with hash-bound inputs, outputs and
   context, and review failures grouped by goal. Daemon handoffs surface tracked
   reproduction issues.
-- Coordinate bounded asset reviews with role-specific schemas, prompts and
-  context. The coordinator can change assignments after reading results, while
-  the harness checks source citations and delegation scope.
 - Assess local ARAs and unpacked bundles by manifest history, origin, declared
   capabilities and observed conformance. Compare node content hashes across
   sources and identify local ID collisions and declared lineage links.

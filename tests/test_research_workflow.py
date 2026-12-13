@@ -76,7 +76,14 @@ def test_cli_replans_with_validated_asset_and_role_handoffs(
         }
         assert outside.object_id not in sources
         if role == "coordinator":
-            return next(routes)
+            choice = next(routes)
+            if request["recent"]:
+                latest = request["recent"][-1]
+                choice["basis_step_refs"] = [latest["step_ref"]]
+                choice.setdefault("reason", "Use the latest handoff.")
+                if latest["role"] == "repair_planner":
+                    assert choice["role"] == latest["result"]["handoff"]["next_role"]
+            return choice
         assert request["target_ids"] == request["available_targets"]
         if role == "planner":
             return {
@@ -91,6 +98,11 @@ def test_cli_replans_with_validated_asset_and_role_handoffs(
                 "summary": "Check the repeat separately.",
                 "repairs": ["Use the alternate recorded repeat."],
                 "source_ids": [baseline.object_id],
+                "handoff": {
+                    "next_role": "inspector",
+                    "reason": "Inspect the repeat in a new assignment.",
+                    "missing_inputs": ["Repeat calibration value"],
+                },
             }
         if role == "inspector" and request["target_ids"] == [baseline.object_id]:
             assert request["recent"][-1]["result"]["success_criteria"]
@@ -159,6 +171,18 @@ def test_cli_replans_with_validated_asset_and_role_handoffs(
     assert report["status"] == "completed"
     assert report["scientific_promotion_allowed"] is False
     assert received[-1][2]["recent"][-1]["result"]["verdict"] == "sufficient"
+    assert report["calls"][-1]["result"]["basis_step_refs"] == [
+        report["calls"][-2]["step_ref"]
+    ]
+    judge_input = received[-2][2]
+    recent = judge_input["recent"][-1]
+    validator = Draft202012Validator(contracts["judge"]["input_schema"])
+    assert not validator.is_valid(
+        {**judge_input, "recent": [{**recent, "role": "planner"}]}
+    )
+    assert not validator.is_valid(
+        {**judge_input, "recent": [{**recent, "status": "failed"}]}
+    )
     assert [
         entry["role"] for entry in report["calls"] if entry["role"] != "coordinator"
     ] == [
@@ -176,11 +200,13 @@ def test_cli_replans_with_validated_asset_and_role_handoffs(
         report["calls"], received, rows[1:-1]
     ):
         receipt = row["payload"]
+        handoff_refs = [entry["step_ref"] for entry in request["recent"]]
         assert receipt["agent_call"] == {
             "role": role,
             "contract_hash": contracts[role]["contract_hash"],
             "prompt_hash": canonical_content_hash(prompt),
             "context_hash": repo.get(call["context_ref"])["payload"]["context_hash"],
+            "handoff_step_refs": handoff_refs,
         }
         assert receipt["input_hash"] == canonical_content_hash(
             {
@@ -188,7 +214,7 @@ def test_cli_replans_with_validated_asset_and_role_handoffs(
                 "request": request,
             }
         )
-        assert receipt["context_refs"] == [call["context_ref"]]
+        assert set(receipt["context_refs"]) == {call["context_ref"], *handoff_refs}
         assert receipt["output_hash"] == (
             canonical_content_hash(call["result"]) if call["result"] else None
         )
@@ -252,3 +278,21 @@ def test_host_guards_target_scope_budget_and_run_reuse(tmp_path):
         repo.get(report["terminal_step_ref"])["payload"]["error_code"]
         == "workflow_dispatch_limit"
     )
+
+
+def test_coordinator_cannot_reference_an_unseen_handoff(tmp_path):
+    repo = _repo(tmp_path)
+    target = repo.record("evidence", {"summary": "A known source."}).object_id
+    report = run_research_workflow(
+        repo.path,
+        run_id="unseen-handoff",
+        task="Check the source.",
+        target_ids=[target],
+        responder=lambda *_: {
+            "action": "wait",
+            "reason": "Request a second measurement.",
+            "basis_step_refs": [target],
+        },
+    )
+    assert report["status"] == "blocked"
+    assert report["calls"][0]["summary"] == "workflow_invalid_response"

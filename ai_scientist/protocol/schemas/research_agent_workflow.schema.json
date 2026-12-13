@@ -18,6 +18,17 @@
     "text": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"},
     "text_list": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/text"}},
     "worker": {"enum": ["planner", "inspector", "repair_planner", "judge"]},
+    "basis_step_refs": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 3},
+    "handoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["next_role", "reason", "missing_inputs"],
+      "properties": {
+        "next_role": {"$ref": "#/$defs/worker"},
+        "reason": {"$ref": "#/$defs/text"},
+        "missing_inputs": {"$ref": "#/$defs/text_list"}
+      }
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,
@@ -77,15 +88,31 @@
               "summary": {"$ref": "#/$defs/text"},
               "step_ref": {"$ref": "#/$defs/id"},
               "target_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
-              "result": {
-                "oneOf": [
-                  {"$ref": "#/$defs/planner"},
-                  {"$ref": "#/$defs/inspector"},
-                  {"$ref": "#/$defs/repair_planner"},
-                  {"$ref": "#/$defs/judge"}
-                ]
+              "result": {"type": "object"}
+            },
+            "allOf": [
+              {
+                "if": {"properties": {"status": {"const": "completed"}}},
+                "then": {"required": ["result"]},
+                "else": {"properties": {"result": false}}
+              },
+              {
+                "if": {"properties": {"role": {"const": "planner"}}},
+                "then": {"properties": {"result": {"$ref": "#/$defs/planner"}}}
+              },
+              {
+                "if": {"properties": {"role": {"const": "inspector"}}},
+                "then": {"properties": {"result": {"$ref": "#/$defs/inspector"}}}
+              },
+              {
+                "if": {"properties": {"role": {"const": "repair_planner"}}},
+                "then": {"properties": {"result": {"$ref": "#/$defs/repair_planner"}}}
+              },
+              {
+                "if": {"properties": {"role": {"const": "judge"}}},
+                "then": {"properties": {"result": {"$ref": "#/$defs/judge"}}}
               }
-            }
+            ]
           }
         },
         "remaining_dispatches": {"type": "integer", "minimum": 0, "maximum": 12}
@@ -96,11 +123,14 @@
         {
           "type": "object", "additionalProperties": false,
           "required": ["action", "role", "assignment", "target_ids"],
+          "dependentRequired": {"basis_step_refs": ["reason"]},
           "properties": {
             "action": {"const": "delegate"},
             "role": {"$ref": "#/$defs/worker"},
             "assignment": {"$ref": "#/$defs/text"},
-            "target_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8}
+            "target_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
+            "reason": {"$ref": "#/$defs/text"},
+            "basis_step_refs": {"$ref": "#/$defs/basis_step_refs"}
           }
         },
         {
@@ -108,7 +138,8 @@
           "required": ["action", "reason"],
           "properties": {
             "action": {"enum": ["stop", "wait"]},
-            "reason": {"$ref": "#/$defs/text"}
+            "reason": {"$ref": "#/$defs/text"},
+            "basis_step_refs": {"$ref": "#/$defs/basis_step_refs"}
           }
         }
       ]
@@ -118,6 +149,7 @@
       "required": ["summary", "steps", "success_criteria"],
       "properties": {
         "summary": {"$ref": "#/$defs/text"},
+        "handoff": {"$ref": "#/$defs/handoff"},
         "steps": {"$ref": "#/$defs/text_list", "minItems": 1},
         "success_criteria": {"$ref": "#/$defs/text"}
       }
@@ -127,6 +159,7 @@
       "required": ["summary", "observations", "gaps"],
       "properties": {
         "summary": {"$ref": "#/$defs/text"},
+        "handoff": {"$ref": "#/$defs/handoff"},
         "observations": {
           "type": "array", "maxItems": 4,
           "items": {
@@ -146,6 +179,7 @@
       "required": ["summary", "repairs", "source_ids"],
       "properties": {
         "summary": {"$ref": "#/$defs/text"},
+        "handoff": {"$ref": "#/$defs/handoff"},
         "repairs": {"$ref": "#/$defs/text_list", "minItems": 1},
         "source_ids": {"$ref": "#/$defs/ids", "maxItems": 8}
       }
@@ -155,6 +189,7 @@
       "required": ["summary", "verdict", "source_ids"],
       "properties": {
         "summary": {"$ref": "#/$defs/text"},
+        "handoff": {"$ref": "#/$defs/handoff"},
         "verdict": {"enum": ["sufficient", "needs_evidence", "needs_repair"]},
         "source_ids": {"$ref": "#/$defs/ids", "maxItems": 8}
       },

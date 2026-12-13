@@ -38,7 +38,8 @@
         "role": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
         "contract_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "prompt_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-        "context_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+        "context_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "handoff_step_refs": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"}}
       }
     },
     "skill_trial": {

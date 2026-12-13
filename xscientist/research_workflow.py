@@ -52,7 +52,9 @@ _ROLES = {
         "Use the latest specialist summary to revise the plan, change roles or "
         "narrow targets. A plan is advice. Stop after the latest specialist returns "
         "a sufficient judgment. Wait with a concrete question when blocked by "
-        "missing inputs. Respect remaining_dispatches.",
+        "missing inputs. Respect remaining_dispatches. When prior results inform "
+        "your choice, provide basis_step_refs from recent and explain the choice "
+        "briefly in reason.",
     ),
     "planner": Role(
         "plan",
@@ -132,8 +134,14 @@ def research_workflow_contracts() -> dict[str, Any]:
             "enum": list(role.history_roles)
         }
         result_schema = _message_schema(name)
+        handoff_instruction = (
+            "If another role needs to act next, provide a handoff with the "
+            "suggested role, reason and missing inputs.\n"
+            if name != "coordinator"
+            else ""
+        )
         prompt = (
-            f"{role.instruction}\n{_COMMON_INSTRUCTION}\n"
+            f"{role.instruction}\n{_COMMON_INSTRUCTION}\n{handoff_instruction}"
             f"Output schema:\n{json.dumps(result_schema, separators=(',', ':'))}"
         )
         body = {
@@ -180,6 +188,10 @@ def _result(
     if role == "coordinator" and value["action"] == "delegate":
         if not set(value["target_ids"]) <= set(request["available_targets"]):
             raise ValueError("delegation targets are outside the run scope")
+    if not set(value.get("basis_step_refs", [])) <= {
+        entry["step_ref"] for entry in request["recent"]
+    }:
+        raise ValueError("response cites a handoff outside the visible run history")
     if not _source_ids(value) <= _visible_source_ids(request["context"]):
         raise ValueError("response cites a source outside the role's visible context")
     canonical_content_hash(value)
@@ -312,11 +324,14 @@ class _Workflow:
         except ResearchGitError:
             error = "workflow_context_unusable"
         else:
+            handoff_refs = [item["step_ref"] for item in request["recent"]]
+            context_refs.extend(handoff_refs)
             agent_call = {
                 "role": role,
                 "contract_hash": contract["contract_hash"],
                 "prompt_hash": contract["prompt_hash"],
                 "context_hash": request["context_hash"],
+                "handoff_step_refs": handoff_refs,
             }
             call_input = {"agent_call": agent_call, "request": request}
             self.actions.begin(

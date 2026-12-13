@@ -185,6 +185,28 @@ execution continue through their existing admission and authority protocols.
 The [Research Agent Harness v2 design](RESEARCH_AGENT_HARNESS.md) proposes
 typed handoffs, versioned skill packages, and a shared tool dispatcher.
 
+## Inspect the role-to-role handoff
+
+A role result becomes another role's input through the request's `recent`
+array. Each row carries `role`, `status`, `summary`, `step_ref`, and
+`target_ids`. A completed row carries the output matching that exact role.
+A failed row carries a diagnostic summary. The harness filters the list by
+role, target scope and visible sources before invoking a specialist.
+
+| Field | Producer | Consumer and check |
+| --- | --- | --- |
+| `result.handoff.next_role` | Specialist | Suggested follow-up role for the coordinator |
+| `result.handoff.reason` and `missing_inputs` | Specialist | Explain the follow-up and the assets or information it needs |
+| `basis_step_refs` and `reason` | Coordinator | Optional explicit basis for a decision. The harness resolves each reference against the coordinator's visible `recent` rows. |
+| `agent_call.handoff_step_refs` | Harness | Ordered prior step refs supplied in the invocation. The run receipt links these alongside the context snapshot. |
+
+For example, an Inspector can return an observation with its source ID and a
+handoff proposing `repair_planner` with the missing comparison. The coordinator
+can delegate that role and bind the decision to the Inspector's step ID. The
+role's output schema, system prompt, and eligible prior roles can be inspected
+with `research workflow contracts --role inspector`. The actual input
+handoffs are visible in the goal view of the run.
+
 ## Design origin
 
 The lifecycle shape follows the useful part of DeepSeek's

@@ -267,6 +267,21 @@ This is the coordination layer for existing action, video, evidence, and
 experiment protocols; it does not bypass experiment admission or evidence
 verification. See [Research run index](docs/RESEARCH_RUNS.md).
 
+## Agent handoffs — Published 0.1.6
+
+The evidence-review workflow gives each role a versioned input schema, output
+schema, system prompt, and asset context. Specialists can suggest a handoff
+with `next_role`, `reason`, and `missing_inputs`. The coordinator can cite
+prior step IDs in `basis_step_refs`. The harness validates the citations and
+records the exact `handoff_step_refs` seen by each invocation.
+
+```bash
+xscientist research workflow contracts --role inspector
+xscientist research run show review-01 --goals --json
+```
+
+[Role protocols and field definitions](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
+
 ## Development main: structured research history
 
 This section describes unreleased protocol work on `main`; install the source

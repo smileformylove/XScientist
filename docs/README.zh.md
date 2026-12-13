@@ -196,6 +196,20 @@ VLM 检查受明确的帧数和 Token 预算限制；返回结果在通过既有
 观察。详见[可审计网页搜索](WEB_SEARCH.md)和[视频资产与证据](VIDEO_EVIDENCE.md)，
 其中包括 Provider 配置、隐私边界、时间采样以及受 Harness2 启发的改进路线。
 
+## Agent 间交接协议 — PyPI 0.1.6
+
+证据审阅为每个角色提供有版本的输入、输出 Schema、系统 prompt 和资产上下文。
+子 Agent 可用 `next_role`、`reason` 和 `missing_inputs` 建议下一步。
+主 Agent 可用 `basis_step_refs` 引用决策所依据的前序步骤。
+Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_refs`。
+
+```bash
+xscientist research workflow contracts --role inspector
+xscientist research run show review-01 --goals --json
+```
+
+[角色协议和字段说明](RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
+
 ## 开发版 main：结构化科研历史
 
 本节描述 `main` 分支尚未发布的协议能力；运行其中命令前，请先按上方版本说明安装
