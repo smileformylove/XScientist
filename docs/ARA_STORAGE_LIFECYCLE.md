@@ -108,6 +108,57 @@ xscientist ara bundle --ara <ara> --dest fork.tar.gz --profile fork --node n17
 xscientist ara bundle --ara <ara> --dest repro.tar.gz --profile reproduce --claim c12
 ```
 
+## Compare ARA sources and fitness for reuse
+
+Assess a local ARA or an unpacked ARA bundle before selecting a continuation
+target or importing evidence. Adding a second directory compares recorded
+content and lineage across producers.
+
+```bash
+xscientist ara assess --ara ./incoming-ara
+xscientist ara assess --ara ./incoming-ara --against ./current-ara
+```
+
+The JSON report uses `xscientist.ara-asset-assessment.v1`. It identifies the
+current manifest and verified history root, the bundle profile and its declared
+source anchor when present, producer-declared capabilities, and measured
+artifact-level conformance for each use. Comparison reports shared and unique
+node content hashes, differently hashed nodes with the same local ID, and
+declared parent or supersession links that match the other asset. Use
+`ara diff` to investigate structural changes after inspecting those bindings.
+
+| Source | Inspect before reuse | Typical operation |
+| --- | --- | --- |
+| Native exploration run | Manifest revision, node identity, negative branches, execution closures | `log`, `diff`, or fork an exact executable node |
+| Derived fork or multi-parent continuation | Parent node hashes, what was inherited, and the local seed | Compare to each relevant parent, then branch or continue with a pinned seed |
+| Manuscript-only or external producer | Producer declarations, missing execution inputs, own authority and immutable source | Inspect, audit, or cite only material with exact evidence and scope |
+| Compacted or migrated asset | Supersession binding and original manifest revision | Preserve the old snapshot and compare before moving local refs |
+| Unpacked bundle | Source-lock match, profile declaration, and actual available material | Inspect an index bundle, or check selected node closure for a fork or reproduce bundle |
+| Research VCS checkpoint containing an ARA | Repository and checkpoint identity, the bound ARA manifest, Research Object relations and authority | Use Research VCS for branching and merging the scientific state |
+
+| Intended use | Evidence required by the consumer |
+| --- | --- |
+| Inspect or compare | Valid index and graph, explicit identities, and visible gaps |
+| Audit | Trace identity, provenance and verification artifacts appropriate to the audit |
+| Continue or fork | A selected parent node, exact seed inputs, environment and execution requirements |
+| Reproduce | Replay inputs and a pinned acceptance rule, with a separate execution and verification receipt |
+| Cite or publish | Claim scope, support and refutation closure, payload disclosure and scientific authority checks |
+
+A source-lock match checks the bundle's manifest anchor. To verify bytes or
+signatures, use the separate hash and signature checks. Conformance here covers
+the visible artifact as a whole. A selective bundle can fall short of whole-graph
+replay while retaining a complete closure for a chosen node. Assess the node
+closure with the existing bundle, fork, or reproduce path before using it.
+Publishing decisions continue through the claim and evidence gates.
+
+For a future Git-like intake operation, retain the origin, immutable source ref
+and manifest, selected nodes or claims, use, checked closure and missing refs in
+one import receipt. Admit selected immutable Research Objects to a branch after
+preview. Record conflicts on identity, version, claim scope or authority as
+typed decisions, and use a revert or supersession for corrections. Blob
+deduplication can share content while retaining each origin and its meaning.
+[Research VCS specification](RESEARCH_VCS_SPEC.md)
+
 ## Storage inspection and pins
 
 ```bash

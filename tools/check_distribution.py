@@ -97,6 +97,8 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "ai_scientist/protocol/schemas/research_action.schema.json",
             "ai_scientist/protocol/schemas/research_run.schema.json",
             "ai_scientist/protocol/schemas/research_agent_workflow.schema.json",
+            "ai_scientist/protocol/schemas/ara_asset_assessment.schema.json",
+            "ai_scientist/utils/ara_assessment.py",
             "ai_scientist/protocol/schemas/belief_context.schema.json",
             "ai_scientist/protocol/schemas/belief_context_audit.schema.json",
         }

@@ -216,6 +216,8 @@ class DistributionBuildTests(unittest.TestCase):
                 "ai_scientist/protocol/schemas/research_rollout_audit.schema.json",
                 "ai_scientist/protocol/schemas/research_run.schema.json",
                 "ai_scientist/protocol/schemas/research_agent_workflow.schema.json",
+                "ai_scientist/protocol/schemas/ara_asset_assessment.schema.json",
+                "ai_scientist/utils/ara_assessment.py",
                 "xscientist/research_workflow.py",
                 "ai_scientist/protocol/schemas/belief_context.schema.json",
                 "ai_scientist/protocol/schemas/belief_context_audit.schema.json",

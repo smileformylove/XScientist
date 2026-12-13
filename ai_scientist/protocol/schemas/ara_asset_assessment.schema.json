@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xscientist.io/protocol/ara-asset-assessment.v1/schema.json",
+  "title": "ARA asset assessment",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "asset"],
+  "dependentRequired": {"against": ["comparison"], "comparison": ["against"]},
+  "properties": {
+    "schema": {"const": "xscientist.ara-asset-assessment.v1"},
+    "asset": {"$ref": "#/$defs/asset"},
+    "against": {"$ref": "#/$defs/asset"},
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "same_manifest", "shared_manifest_history_root", "shared_node_content_hashes",
+        "only_in_asset_node_content_hashes", "only_in_against_node_content_hashes",
+        "same_node_id_different_content", "asset_declares_against_parent_nodes",
+        "against_declares_asset_parent_nodes", "asset_declares_superseding_against",
+        "against_declares_superseding_asset"
+      ],
+      "properties": {
+        "same_manifest": {"type": "boolean"},
+        "shared_manifest_history_root": {"type": "boolean"},
+        "shared_node_content_hashes": {"$ref": "#/$defs/digests"},
+        "only_in_asset_node_content_hashes": {"$ref": "#/$defs/digests"},
+        "only_in_against_node_content_hashes": {"$ref": "#/$defs/digests"},
+        "same_node_id_different_content": {"type": "array", "items": {"$ref": "#/$defs/name"}, "uniqueItems": true},
+        "asset_declares_against_parent_nodes": {"$ref": "#/$defs/digests"},
+        "against_declares_asset_parent_nodes": {"$ref": "#/$defs/digests"},
+        "asset_declares_superseding_against": {"type": "boolean"},
+        "against_declares_superseding_asset": {"type": "boolean"}
+      }
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "nullable_digest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+    "digests": {"type": "array", "items": {"$ref": "#/$defs/digest"}, "uniqueItems": true},
+    "transport": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["kind"], "properties": {"kind": {"const": "directory"}}},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "profile", "declared_complete", "source_manifest_hash", "source_lock_matches"],
+          "properties": {
+            "kind": {"const": "bundle"},
+            "profile": {"enum": ["index", "fork", "reproduce", "audit"]},
+            "declared_complete": {"type": "boolean"},
+            "source_manifest_hash": {"$ref": "#/$defs/nullable_digest"},
+            "source_lock_matches": {"type": "boolean"}
+          }
+        }
+      ]
+    },
+    "use": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "met", "level_blockers"],
+      "properties": {
+        "level": {"enum": ["index", "trace", "replay"]},
+        "met": {"type": "boolean"},
+        "level_blockers": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "declared_producer", "manifest_hash", "base_manifest_hash", "manifest_lock_state", "revision_count",
+        "transport", "provenance", "declared_capabilities", "conformance", "nodes_without_content_hash"
+      ],
+      "properties": {
+        "declared_producer": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+        "manifest_hash": {"$ref": "#/$defs/digest"},
+        "base_manifest_hash": {"$ref": "#/$defs/nullable_digest"},
+        "manifest_lock_state": {"enum": ["clean", "revised", "unlocked", "tampered"]},
+        "revision_count": {"type": "integer", "minimum": 0},
+        "transport": {"$ref": "#/$defs/transport"},
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["declared_parent_node_hashes", "supersedes_manifest_hash"],
+          "properties": {
+            "declared_parent_node_hashes": {"$ref": "#/$defs/digests"},
+            "supersedes_manifest_hash": {"$ref": "#/$defs/nullable_digest"}
+          }
+        },
+        "declared_capabilities": {
+          "type": "object",
+          "propertyNames": {"enum": ["inspect", "audit", "fork", "reproduce", "context"]},
+          "additionalProperties": {"enum": ["complete", "partial", "external", "unavailable"]}
+        },
+        "conformance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["documents_valid", "achieved", "uses"],
+          "properties": {
+            "documents_valid": {"type": "boolean"},
+            "achieved": {"enum": ["none", "index", "trace", "replay", "verify"]},
+            "uses": {
+              "type": "object",
+              "propertyNames": {"enum": ["inspect", "audit", "fork", "reproduce"]},
+              "required": ["inspect", "audit", "fork", "reproduce"],
+              "additionalProperties": {"$ref": "#/$defs/use"}
+            }
+          }
+        },
+        "nodes_without_content_hash": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

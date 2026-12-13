@@ -1672,6 +1672,21 @@ def cmd_describe(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_assess(args: argparse.Namespace) -> int:
+    """Emit a machine-readable assessment of ARA provenance and purpose."""
+    from ai_scientist.utils.ara_assessment import assess_ara
+
+    root = _resolve_ara_root(args.ara)
+    against = _resolve_ara_root(args.against) if args.against else None
+    try:
+        report = assess_ara(root, against=against)
+    except (ValueError, OSError) as exc:
+        print(f"ara assessment failed: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     """Enumerate every ARA under ``<project>/ara/`` with a one-line summary.
 
@@ -3232,6 +3247,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Emit the overview as a JSON object."
     )
     describe_p.set_defaults(func=cmd_describe)
+
+    assess_p = sub.add_parser(
+        "assess", help="Assess ARA origin, supported uses, and optional content comparison."
+    )
+    assess_p.add_argument("--ara", required=True, help="Local ARA or unpacked ARA bundle")
+    assess_p.add_argument("--against", help="Second ARA for a content-based comparison")
+    assess_p.set_defaults(func=cmd_assess)
 
     list_p = sub.add_parser(
         "list",
