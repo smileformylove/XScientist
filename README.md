@@ -280,7 +280,7 @@ xscientist research workflow contracts --role inspector
 xscientist research run show review-01 --goals --json
 ```
 
-[Role protocols and field definitions](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
+[Role protocols and field definitions](https://github.com/smileformylove/XScientist/blob/v0.1.6/docs/RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
 
 ## Development main: structured research history
 

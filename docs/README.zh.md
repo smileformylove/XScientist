@@ -208,7 +208,7 @@ xscientist research workflow contracts --role inspector
 xscientist research run show review-01 --goals --json
 ```
 
-[角色协议和字段说明](RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
+[角色协议和字段说明](https://github.com/smileformylove/XScientist/blob/v0.1.6/docs/RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
 
 ## 开发版 main：结构化科研历史
 
