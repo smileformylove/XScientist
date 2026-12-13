@@ -30,6 +30,17 @@
       "maxItems": 8,
       "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
     },
+    "agent_call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "contract_hash", "prompt_hash", "context_hash"],
+      "properties": {
+        "role": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
+        "contract_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "prompt_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "context_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+      }
+    },
     "skill_trial": {
       "type": "object",
       "additionalProperties": false,

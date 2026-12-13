@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xscientist.io/protocol/research-agent-workflow.v1/schema.json",
+  "title": "Research agent workflow messages",
+  "type": "object",
+  "anyOf": [
+    {"$ref": "#/$defs/request"},
+    {"$ref": "#/$defs/coordinator"},
+    {"$ref": "#/$defs/planner"},
+    {"$ref": "#/$defs/inspector"},
+    {"$ref": "#/$defs/repair_planner"},
+    {"$ref": "#/$defs/judge"}
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
+    "ids": {"type": "array", "maxItems": 256, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"},
+    "text_list": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/text"}},
+    "worker": {"enum": ["planner", "inspector", "repair_planner", "judge"]},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object_id", "content_hash", "kind", "state", "role", "summary"],
+      "properties": {
+        "object_id": {"$ref": "#/$defs/id"},
+        "content_hash": {"$ref": "#/$defs/digest"},
+        "kind": {"type": "string"},
+        "state": {"type": "string"},
+        "role": {"type": "string"},
+        "summary": {"type": "string", "maxLength": 1000},
+        "evidence_slice": {"type": "string", "maxLength": 1000},
+        "evidence_locator": {"type": "string", "maxLength": 1000}
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["intent", "sources", "omitted_sources", "belief_guard"],
+      "properties": {
+        "intent": {"enum": ["decide", "audit", "continue"]},
+        "sources": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"$ref": "#/$defs/source"}},
+        "omitted_sources": {"type": "integer", "minimum": 0},
+        "belief_guard": {
+          "type": "array", "maxItems": 8,
+          "items": {
+            "type": "array", "minItems": 3, "items": false,
+            "prefixItems": [{"$ref": "#/$defs/id"}, {"type": "string"}, {"const": false}]
+          }
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol_kind", "role", "run_id", "task", "assignment", "target_ids", "available_targets", "context_ref", "context_hash", "context", "recent", "remaining_dispatches"],
+      "properties": {
+        "protocol_kind": {"const": "xscientist.research-agent-workflow.v1"},
+        "role": {"enum": ["coordinator", "planner", "inspector", "repair_planner", "judge"]},
+        "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"},
+        "task": {"type": "string", "minLength": 1, "maxLength": 2000, "pattern": "\\S"},
+        "assignment": {"$ref": "#/$defs/text"},
+        "target_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
+        "available_targets": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
+        "context_ref": {"$ref": "#/$defs/id"},
+        "context_hash": {"$ref": "#/$defs/digest"},
+        "context": {"$ref": "#/$defs/context"},
+        "recent": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["role", "status", "summary", "step_ref", "target_ids"],
+            "properties": {
+              "role": {"$ref": "#/$defs/worker"},
+              "status": {"enum": ["completed", "failed"]},
+              "summary": {"$ref": "#/$defs/text"},
+              "step_ref": {"$ref": "#/$defs/id"},
+              "target_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
+              "result": {
+                "oneOf": [
+                  {"$ref": "#/$defs/planner"},
+                  {"$ref": "#/$defs/inspector"},
+                  {"$ref": "#/$defs/repair_planner"},
+                  {"$ref": "#/$defs/judge"}
+                ]
+              }
+            }
+          }
+        },
+        "remaining_dispatches": {"type": "integer", "minimum": 0, "maximum": 12}
+      }
+    },
+    "coordinator": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["action", "role", "assignment", "target_ids"],
+          "properties": {
+            "action": {"const": "delegate"},
+            "role": {"$ref": "#/$defs/worker"},
+            "assignment": {"$ref": "#/$defs/text"},
+            "target_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["action", "reason"],
+          "properties": {
+            "action": {"enum": ["stop", "wait"]},
+            "reason": {"$ref": "#/$defs/text"}
+          }
+        }
+      ]
+    },
+    "planner": {
+      "type": "object", "additionalProperties": false,
+      "required": ["summary", "steps", "success_criteria"],
+      "properties": {
+        "summary": {"$ref": "#/$defs/text"},
+        "steps": {"$ref": "#/$defs/text_list", "minItems": 1},
+        "success_criteria": {"$ref": "#/$defs/text"}
+      }
+    },
+    "inspector": {
+      "type": "object", "additionalProperties": false,
+      "required": ["summary", "observations", "gaps"],
+      "properties": {
+        "summary": {"$ref": "#/$defs/text"},
+        "observations": {
+          "type": "array", "maxItems": 4,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["statement", "source_ids"],
+            "properties": {
+              "statement": {"$ref": "#/$defs/text"},
+              "source_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8}
+            }
+          }
+        },
+        "gaps": {"$ref": "#/$defs/text_list"}
+      }
+    },
+    "repair_planner": {
+      "type": "object", "additionalProperties": false,
+      "required": ["summary", "repairs", "source_ids"],
+      "properties": {
+        "summary": {"$ref": "#/$defs/text"},
+        "repairs": {"$ref": "#/$defs/text_list", "minItems": 1},
+        "source_ids": {"$ref": "#/$defs/ids", "maxItems": 8}
+      }
+    },
+    "judge": {
+      "type": "object", "additionalProperties": false,
+      "required": ["summary", "verdict", "source_ids"],
+      "properties": {
+        "summary": {"$ref": "#/$defs/text"},
+        "verdict": {"enum": ["sufficient", "needs_evidence", "needs_repair"]},
+        "source_ids": {"$ref": "#/$defs/ids", "maxItems": 8}
+      },
+      "if": {"properties": {"verdict": {"const": "sufficient"}}},
+      "then": {"properties": {"source_ids": {"minItems": 1}}}
+    }
+  }
+}

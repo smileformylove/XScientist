@@ -145,6 +145,7 @@ def _step_payload(
     error_code: str | None,
     goal_path: Sequence[str],
     skill_trial: Mapping[str, Any] | None,
+    agent_call: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "protocol_kind": RUN_PROTOCOL,
@@ -168,6 +169,8 @@ def _step_payload(
         payload["goal_path"] = list(goal_path)
     if skill_trial is not None:
         payload["skill_trial"] = dict(skill_trial)
+    if agent_call is not None:
+        payload["agent_call"] = dict(agent_call)
     payload["step_hash"] = _hash(payload, label="run step")
     return payload
 
@@ -208,6 +211,7 @@ class ResearchRunLedger:
         error_code: str | None = None,
         goal_path: Sequence[str] = (),
         skill_trial: Mapping[str, Any] | None = None,
+        agent_call: Mapping[str, Any] | None = None,
         sequence: int | None = None,
         actor_id: str = "agent:xscientist",
     ) -> dict[str, Any]:
@@ -225,8 +229,9 @@ class ResearchRunLedger:
             raise ResearchGitError("requires_human must be a boolean")
         if not isinstance(goal_path, Sequence) or isinstance(goal_path, (str, bytes)):
             raise ResearchGitError("goal_path must be a sequence of goal IDs")
-        if skill_trial is not None and not isinstance(skill_trial, Mapping):
-            raise ResearchGitError("skill_trial must be a mapping")
+        for label, value in (("skill_trial", skill_trial), ("agent_call", agent_call)):
+            if value is not None and not isinstance(value, Mapping):
+                raise ResearchGitError(f"{label} must be a mapping")
         if next_action is not None:
             next_action = _name(next_action, label="next_action")
         normalized_actor = _name(actor_id, label="actor_id")
@@ -261,6 +266,7 @@ class ResearchRunLedger:
                 error_code=error_code,
                 goal_path=goal_path,
                 skill_trial=skill_trial,
+                agent_call=agent_call,
             )
             if actual_sequence != expected_sequence:
                 if 0 <= actual_sequence < expected_sequence:
@@ -444,6 +450,7 @@ def build_research_run_goal_view(
                 "action_ref": payload["action_ref"],
                 "context_refs": payload["context_refs"],
                 "skill_trial": payload.get("skill_trial"),
+                **({"agent_call": payload["agent_call"]} if "agent_call" in payload else {}),
             }
         )
     core = {

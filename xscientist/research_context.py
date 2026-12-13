@@ -444,10 +444,10 @@ def _research_prompt_token_estimate(payload: Mapping[str, Any]) -> int:
     )
 
 
-def render_research_context_for_prompt(
+def build_research_context_prompt_view(
     payload: Mapping[str, Any], *, allow_incomplete: bool = False
-) -> str:
-    """Render only the bounded working memory, rejecting unsafe input by default."""
+) -> dict[str, Any]:
+    """Return the bounded structured working memory after validating its source."""
 
     issues = research_context_issues(payload)
     if issues:
@@ -460,8 +460,15 @@ def render_research_context_for_prompt(
             "research context is incomplete or not decision-usable; inspect JSON instead"
         )
 
+    return _research_prompt_visible_payload(payload)
+
+
+def render_research_context_for_prompt(
+    payload: Mapping[str, Any], *, allow_incomplete: bool = False
+) -> str:
+    """Render only the bounded working memory, rejecting unsafe input by default."""
     return "## Research decision context (bounded, source-bound)\n" + json.dumps(
-        _research_prompt_visible_payload(payload),
+        build_research_context_prompt_view(payload, allow_incomplete=allow_incomplete),
         ensure_ascii=False,
         separators=(",", ":"),
         default=str,
@@ -596,6 +603,7 @@ def build_research_context_snapshot(
     ref: str | None = None,
     budget_tokens: int = 4000,
     belief_as_of: str | None = None,
+    link_prior_context: bool = True,
 ) -> dict[str, Any]:
     """Compile the exact evidence and memory visible to one decision.
 
@@ -700,7 +708,11 @@ def build_research_context_snapshot(
     related_contexts = [
         object_id
         for object_id, item in objects.items()
-        if item.get("kind") == "context_snapshot"
+        if link_prior_context
+        and item.get("kind") == "context_snapshot"
+        and ((item.get("payload") or {}).get("selection_policy") or {}).get(
+            "context_chain_scope"
+        ) != "standalone"
         and set((item.get("payload") or {}).get("source_object_ids") or []) & closure
     ]
     latest_prior_context_id = None
@@ -1038,9 +1050,17 @@ def build_research_context_snapshot(
             "localize evidence-shaped fields only on the discovery frontier",
             "retain one current contradiction or decisive evidence in working memory",
             "budget semantic working views only; never trim audit IDs or hashes",
-            "link only the latest prior context using a hash chain",
+            (
+                "link only the latest prior context using a hash chain"
+                if link_prior_context
+                else "order standalone views through their consumer receipts"
+            ),
         ],
     }
+    if not link_prior_context:
+        # Per-call views are ordered by their run receipts. They do not form
+        # competing frontiers when a coordinator narrows or switches targets.
+        policy["context_chain_scope"] = "standalone"
     source_closure_hash = content_hash({"source_objects": source_objects})
     memory_snapshot_hash = content_hash(
         {"memory_objects": memory_objects, "memory_refs": normalized_memory_refs}
@@ -1422,6 +1442,7 @@ def record_research_context_snapshot(
     budget_tokens: int = 4000,
     belief_as_of: str | None = None,
     actor_id: str = "research-context-recorder",
+    link_prior_context: bool = True,
 ) -> ResearchObjectResult:
     repository = (
         repo if isinstance(repo, ResearchRepository) else ResearchRepository(repo)
@@ -1440,6 +1461,7 @@ def record_research_context_snapshot(
         ref="WORKTREE",
         budget_tokens=budget_tokens,
         belief_as_of=belief_as_of,
+        link_prior_context=link_prior_context,
     )
     issues = research_context_issues(
         payload,
@@ -1482,6 +1504,7 @@ __all__ = [
     "RESEARCH_CONTEXT_INTENTS",
     "RESEARCH_CONTEXT_POLICY_VERSION",
     "build_research_context_snapshot",
+    "build_research_context_prompt_view",
     "record_research_context_snapshot",
     "render_research_context_for_prompt",
     "research_context_issues",

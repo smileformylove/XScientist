@@ -17,7 +17,7 @@ RESEARCH_COMMANDS = (
     "experiment action evidence estimand effect infer ingest review claim init status audit "
     "context decide tree dag adapter fsck checkpoint record objects stage add unstage "
     "commit branch switch restore revert tag blame merge log trajectory show diff object bundle "
-    "export reproduce video web run"
+    "export reproduce video web run workflow"
 )
 
 RESEARCH_SUBCOMMANDS = {
@@ -34,6 +34,7 @@ RESEARCH_SUBCOMMANDS = {
     "video": "add list observe context index-text search plan inspect feedback run",
     "action": "begin finish list",
     "run": "step list show",
+    "workflow": "contracts run",
     "adapter": "list doctor sync",
     "object": "add",
     "bundle": "create verify restore",

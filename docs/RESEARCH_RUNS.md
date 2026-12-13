@@ -129,6 +129,59 @@ validation and the [evolution gate](EVOLUTION_GATE.md) for later production
 changes. This follows the distinction between skill usage and utility in the
 [Dynamic Agent Skills survey](https://arxiv.org/html/2607.10113v1#S8).
 
+## Run a coordinator-led asset review
+
+`research workflow run` starts a new review of existing Research Objects. The
+coordinator chooses one action after every specialist response. It can reorder
+roles, skip a role, narrow the selection, retry with a new assignment, or ask
+for a human decision. The harness checks each handoff against its role schema,
+restricts delegation to the original targets, and verifies source references
+against the specialist's visible context. It enforces the dispatch limit and
+requires a sufficient advisory judgment from the latest specialist before
+marking the workflow complete.
+
+| Role | Input and context | Required output |
+| --- | --- | --- |
+| `coordinator` | Full target set, `decide` snapshot, and up to three specialist results | `delegate` with role, assignment and target IDs, or `wait` or `stop` with a reason |
+| `planner` | Assigned targets, `decide` snapshot, and relevant inspection, repair, or judgment results | Review steps, success criteria, and a summary |
+| `inspector` | Assigned targets, `audit` snapshot, and relevant plan, repair, or judgment results | Observations with source IDs, gaps, and a summary |
+| `repair_planner` | Assigned targets, `continue` snapshot, and relevant inspection or judgment results | Proposed repairs, supporting source IDs when available, and a summary |
+| `judge` | Assigned targets, `audit` snapshot, and relevant plans, observations, or repair proposals | Advisory verdict, source IDs, and a summary |
+
+Every request carries the run and assignment. The harness resolves target
+selectors to Research Object IDs, follows provenance and evidence relations, and
+localizes relevant evidence fields using the assignment as the search objective.
+For example, a linked measurement can become a `context.sources` entry with its
+object ID, content hash, lifecycle state, short summary, bounded field excerpt,
+and field locator. The source object holds the full record. Role context snapshots
+follow the run receipt sequence, so changing the selected assets does not create
+competing branches in the repository's ordinary decision-context chain.
+
+Specialist handoffs are restricted to allowed roles, assigned targets, and
+visible sources. Each role has its own system prompt, token budget for the asset
+snapshot, and JSON Schemas. `contracts` exposes them with their canonical hashes.
+
+```bash
+xscientist research workflow contracts --role inspector
+xscientist research workflow run evidence-review-01 --repo ./study \
+  --target rso-0123456789abcdef --task "Review the evidence for this result" \
+  --model MODEL --max-dispatches 4 --json
+xscientist research run show evidence-review-01 --repo ./study --goals --json
+```
+
+Use the Python API `xscientist.research_workflow.run_research_workflow` to
+provide a custom model responder. The CLI sends the task, bounded context and
+eligible handoffs to the configured model provider. The output report includes
+validated responses. The run and action ledgers retain commitments and object
+references, including the exact prompt, contract, and context hashes for calls
+sent to the model. They also keep the delegation chain and any failed calls.
+Context snapshots preserve the evidence-search objective and bounded source
+views. Use a fresh run ID for another review of the same assets.
+
+This workflow reads evidence summaries and records review receipts. Repairs
+are proposals, judgments are advisory, and scientific writes and computational
+execution continue through their existing admission and authority protocols.
+
 ## Design origin
 
 The lifecycle shape follows the useful part of DeepSeek's

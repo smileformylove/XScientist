@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import shlex
 import sys
@@ -78,6 +79,12 @@ from .research_run import (
     summarize_research_run,
 )
 from .research_vcs import ResearchRepository
+from .research_workflow import (
+    WORKFLOW_ROLES,
+    Responder,
+    research_workflow_contracts,
+    run_research_workflow,
+)
 
 
 def _print_json(payload: Any) -> None:
@@ -99,6 +106,36 @@ def _display_text(value: Any) -> str:
     return redact_sensitive_text(str(value))
 
 
+def _workflow_model_responder(model: str) -> Responder:
+    try:
+        from ai_scientist.llm import create_client, get_response_from_llm
+    except ImportError as exc:
+        raise ResearchGitError(
+            "workflow requires the configured model provider dependencies"
+        ) from exc
+
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            client, model = create_client(model)
+    except Exception as exc:
+        raise ResearchGitError(
+            "could not initialize the workflow model; check provider configuration"
+        ) from exc
+
+    def respond(_role: str, prompt: str, request: Mapping[str, Any]) -> str:
+        with contextlib.redirect_stdout(sys.stderr):
+            result, _ = get_response_from_llm(
+                json.dumps(request, ensure_ascii=False),
+                client,
+                model,
+                prompt,
+                temperature=0.2,
+            )
+        return result
+
+    return respond
+
+
 def _print_run_goal_view(view: Mapping[str, Any]) -> None:
     def print_steps(steps: Sequence[Mapping[str, Any]], indent: str) -> None:
         for step in steps:
@@ -114,6 +151,8 @@ def _print_run_goal_view(view: Mapping[str, Any]) -> None:
                 details.append("requires-human")
             if trial:
                 details.append(f"skill={trial['skill_id']} ({trial['use']})")
+            if agent_call := step.get("agent_call"):
+                details.append(f"agent={agent_call['role']}")
             print(
                 _display_text(
                     f"{indent}{step['status']} {step['step_id']} {' '.join(details)}"
@@ -1881,6 +1920,27 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     run_show.add_argument("--repo", default=".")
     run_show.add_argument("--goals", action="store_true", help="Group receipts by goal.")
     run_show.add_argument("--json", action="store_true", dest="as_json")
+
+    workflow_parser = subparsers.add_parser(
+        "workflow", help="Coordinate a source-bound review of existing research assets."
+    )
+    workflow_subparsers = workflow_parser.add_subparsers(
+        dest="workflow_command", required=True
+    )
+    workflow_contracts = workflow_subparsers.add_parser(
+        "contracts", help="Print the role schemas, prompts and context policies as JSON."
+    )
+    workflow_contracts.add_argument("--role", choices=WORKFLOW_ROLES)
+    workflow_run = workflow_subparsers.add_parser(
+        "run", help="Let the coordinator choose the next step after each role result."
+    )
+    workflow_run.add_argument("run_id")
+    workflow_run.add_argument("--task", required=True)
+    workflow_run.add_argument("--target", action="append", required=True)
+    workflow_run.add_argument("--model", required=True)
+    workflow_run.add_argument("--max-dispatches", type=int, default=4)
+    workflow_run.add_argument("--repo", default=".")
+    workflow_run.add_argument("--json", action="store_true", dest="as_json")
 
     objects_parser = subparsers.add_parser(
         "objects", help="List or inspect typed scientific objects."
@@ -4291,6 +4351,29 @@ def main(
                     f"status={payload.get('status')} attempt={payload.get('attempt')}"
                 )
             return 0
+
+        if args.command == "workflow":
+            if args.workflow_command == "contracts":
+                contracts = research_workflow_contracts()
+                selected = contracts["roles"][args.role] if args.role else contracts
+                print(json.dumps(selected, indent=2, ensure_ascii=False))
+                return 0
+            report = run_research_workflow(
+                args.repo,
+                run_id=args.run_id,
+                task=args.task,
+                target_ids=args.target,
+                responder=_workflow_model_responder(args.model),
+                max_dispatches=args.max_dispatches,
+            )
+            if args.as_json:
+                _print_json(report)
+            else:
+                print(
+                    _display_text(f"{report['run_id']} {report['status']}  {report['reason']}")
+                )
+                print(report["terminal_step_ref"])
+            return 0 if report["status"] == "completed" else 3
 
         if args.command == "run":
             if args.run_command == "step":
