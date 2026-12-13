@@ -241,6 +241,7 @@ class ProcessIdentityTests(unittest.TestCase):
     def test_non_darwin_ps_failures_return_none_without_native_fallback(self) -> None:
         with (
             mock.patch.object(run_control.sys, "platform", "linux"),
+            mock.patch.object(run_control, "_linux_process_identity", return_value=None),
             mock.patch.object(
                 run_control.subprocess,
                 "run",
