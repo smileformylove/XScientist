@@ -182,6 +182,9 @@ This workflow reads evidence summaries and records review receipts. Repairs
 are proposals, judgments are advisory, and scientific writes and computational
 execution continue through their existing admission and authority protocols.
 
+The [Research Agent Harness v2 design](RESEARCH_AGENT_HARNESS.md) proposes
+typed handoffs, versioned skill packages, and a shared tool dispatcher.
+
 ## Design origin
 
 The lifecycle shape follows the useful part of DeepSeek's
