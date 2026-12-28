@@ -21,6 +21,47 @@ from tools.engineering_checks import _project_version  # noqa: E402
 
 ISOLATED_WHEEL_SMOKE_TIMEOUT_SECONDS = 120
 
+# Run the same offline checks against pip's install target and the wheel
+# extracted by the build test. No repository, model or optional extra needed.
+RESEARCH_CLI_SMOKE = """
+import contextlib
+import io
+from xscientist.cli import main as cli_main
+from xscientist.skill_contribution import evaluate_skill_contribution
+from xscientist.skill_graph import parse_requirements
+from xscientist.skill_improvement import revise
+from xscientist.skill_library import SkillLibrary
+from xscientist.skill_semantic import concept_similarity, terms
+from xscientist.video_catalog import search_video_observations
+
+assert all(callable(item) for item in (
+    SkillLibrary.improve, SkillLibrary.contribution, revise,
+    evaluate_skill_contribution, search_video_observations,
+))
+first, second, third = ("rso-" + char * 16 for char in "abc")
+assert parse_requirements([f"{second}={first}", f"{third}={second}"]) == {
+    second: [first], third: [second],
+}
+assert concept_similarity(terms("timeline"), terms("video"), set()) > 0
+
+for command, options in (
+    (("workflow", "run"), ("--requires", "--omit-skill", "--auto-improve")),
+    (("skill", "retrieve"), ("--requires",)),
+    (("skill", "contribution"), ("--full-run", "--ablated-run")),
+    (("skill", "improve"), ("--version", "--run")),
+    (("video", "observations"), ("--query",)),
+):
+    help_output = io.StringIO()
+    with contextlib.redirect_stdout(help_output):
+        try:
+            help_exit = cli_main(["research", *command, "--help"])
+        except SystemExit as exc:
+            help_exit = exc.code
+    assert help_exit == 0, (command, help_exit)
+    for option in options:
+        assert option in help_output.getvalue().split(), (command, option)
+"""
+
 
 def _find_one(dist_dir: Path, pattern: str) -> Path:
     matches = sorted(dist_dir.glob(pattern))
@@ -70,12 +111,16 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "xscientist/research_workflow.py",
             "ai_scientist/protocol/schemas/skill_event.schema.json",
             "xscientist/skill_cli.py",
+            "xscientist/skill_contribution.py",
             "xscientist/skill_distill.py",
             "xscientist/skill_evaluation.py",
+            "xscientist/skill_graph.py",
             "xscientist/skill_health.py",
+            "xscientist/skill_improvement.py",
             "xscientist/skill_library.py",
             "xscientist/skill_lifecycle.py",
             "xscientist/skill_retrieval.py",
+            "xscientist/skill_semantic.py",
             "ai_scientist/protocol/video.py",
             "ai_scientist/protocol/schemas/video_asset.schema.json",
             "ai_scientist/protocol/schemas/video_evidence.schema.json",
@@ -297,9 +342,13 @@ assert load_schema("manifest")["type"] == "object"
 assert "context_pack" in available_schemas()
 assert bfts_config_path("default").is_file()
 assert (latex_template_dir("icml") / "template.tex").is_file()
+"""
+        script += RESEARCH_CLI_SMOKE
+        script += """
 if os.name != "posix":
     print(json.dumps({
         "platform_smoke": "import_and_inventory_only",
+        "research_help_smoke": True,
         "platform": os.name,
         "skipped": "secure descriptor-relative DAG export requires POSIX APIs",
     }))
@@ -386,6 +435,7 @@ print(json.dumps({
     "human_cli_smoke": True,
     "history_cli_smoke": True,
     "skill_cli_smoke": True,
+    "research_help_smoke": True,
 }))
 """
         try:

@@ -14,6 +14,7 @@ from unittest import mock
 from tools.build_distribution import GENERATED_TARGETS, REPOSITORY_ROOT
 from tools.check_distribution import (
     ISOLATED_WHEEL_SMOKE_TIMEOUT_SECONDS,
+    RESEARCH_CLI_SMOKE,
     smoke_install,
 )
 
@@ -221,12 +222,16 @@ class DistributionBuildTests(unittest.TestCase):
                 "xscientist/research_workflow.py",
                 "ai_scientist/protocol/schemas/skill_event.schema.json",
                 "xscientist/skill_cli.py",
+                "xscientist/skill_contribution.py",
                 "xscientist/skill_distill.py",
                 "xscientist/skill_evaluation.py",
+                "xscientist/skill_graph.py",
                 "xscientist/skill_health.py",
+                "xscientist/skill_improvement.py",
                 "xscientist/skill_library.py",
                 "xscientist/skill_lifecycle.py",
                 "xscientist/skill_retrieval.py",
+                "xscientist/skill_semantic.py",
                 "ai_scientist/protocol/video.py",
                 "ai_scientist/protocol/schemas/video_asset.schema.json",
                 "ai_scientist/protocol/schemas/video_evidence.schema.json",
@@ -487,7 +492,7 @@ class DistributionBuildTests(unittest.TestCase):
                         "['roles']['inspector']['input_schema']['properties']; "
                         "assert run_project is project; "
                         "assert resolve_bfts_config_path('bfts_config.yaml') "
-                        "== bfts_config_path('default')"
+                        "== bfts_config_path('default')" + RESEARCH_CLI_SMOKE
                     ),
                 ],
                 cwd=out_dir,
