@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from itertools import pairwise
 from pathlib import Path
 from statistics import median
@@ -27,33 +28,44 @@ def _schedule(times, deltas, count, start, end):
     center = median(deltas) if deltas else 0
     mad = median(abs(v - center) for v in deltas) if deltas else 0
     threshold = max(0.01, center + 1.5 * mad)
-    # Preserve at least half the slots for coverage. Suppress nearby peaks
-    # in seconds, since distinct frames can be irregularly spaced.
+    from .video_evidence import _uniform_selection
+
+    # The grid is a subset of the probe schedule. On sparse streams fill
+    # duplicate grid slots with the most distant unused displayed frames.
+    indices = {bisect_left(times, t) for t in _uniform_selection(start, end, count)}
+    indices.discard(len(times))
+    while len(indices) < count:
+        indices.add(
+            max(
+                range(len(times)),
+                key=lambda i: min(abs(times[i] - times[j]) for j in indices),
+            )
+        )
+    selected = sorted(indices)
+    cadence = (end - start) / count
     peaks = []
-    separation = (end - start) / count
+    moved = set()
     for i in sorted(range(1, len(times)), key=lambda i: -deltas[i - 1]):
         if len(peaks) >= count // 4 or deltas[i - 1] <= threshold:
             break
-        if all(abs(times[i] - times[j]) >= separation for j in peaks):
-            peaks.append(i)
-    selected = {p for i in peaks for p in (i - 1, i)}
-    # Use the original uniform grid on static material. Otherwise preserve
-    # both ends of the window and fill the largest remaining holes.
-    if not peaks:
-        for j in range(count):
-            t = start + j * (end - start) / count
-            i = min(range(len(times)), key=lambda i: abs(times[i] - t))
-            selected.add(i)
-    else:
-        selected.update((0, len(times) - 1))
-    while len(selected) < count:
-        selected.add(
-            max(
-                range(len(times)),
-                key=lambda i: min(abs(times[i] - times[j]) for j in selected),
-            )
-        )
-    return sorted(selected), sorted(peaks), threshold
+        if any(abs(times[i] - times[j]) < cadence for j in peaks):
+            continue
+        # Snap one slot to the first probe after a change. Keep its left
+        # neighbor as a witness and never sacrifice the start of the clip.
+        j = min(range(count), key=lambda j: abs(times[selected[j]] - times[i]))
+        if j == 0 or j in moved or abs(times[selected[j]] - times[i]) > cadence / 2:
+            continue
+        left = times[selected[j - 1]]
+        right = times[selected[j + 1]] if j + 1 < count else end
+        if (
+            not left < times[i] < right
+            or max(times[i] - left, right - times[i]) > 1.5 * cadence
+        ):
+            continue
+        selected[j] = i
+        moved.add(j)
+        peaks.append(i)
+    return selected, sorted(peaks), threshold
 
 
 def motion_plan(
@@ -87,7 +99,7 @@ def motion_plan(
     ]
     chosen, peaks, threshold = _schedule(times, deltas, count, start, end)
     plan = {
-        "strategy": "luma_change_v1",
+        "strategy": "luma_change_v2",
         "source_content_hash": content_hash,
         "selector": selector,
         "frame_budget": count,
@@ -95,7 +107,12 @@ def motion_plan(
         "probe_hash": canonical_content_hash({"times": times, "deltas": deltas}),
         "threshold": threshold,
         "peaks": [
-            {"before": times[i - 1], "after": times[i], "change": deltas[i - 1]}
+            {
+                "probe_before": times[i - 1],
+                "before": times[chosen[chosen.index(i) - 1]],
+                "after": times[i],
+                "change": deltas[i - 1],
+            }
             for i in peaks
         ],
         "requested_seconds": [times[i] for i in chosen],

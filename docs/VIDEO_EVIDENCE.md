@@ -110,9 +110,12 @@ Python accepts `motion=True` in `record_video_evidence`. Use 4–16 frame
 slots and omit `requested_seconds`. An extra FFmpeg pass samples up to
 eight 48×32 grayscale probes per slot. The score is mean absolute luma
 change divided by 255. Peaks must exceed both 0.01 and the median plus
-1.5 median absolute deviations. Keep well-separated peak pairs, reserve
-at least half the slots for coverage and fill the largest gaps. With no
-peaks use probes near the uniform grid. Camera movement or illumination
+1.5 median absolute deviations. Start from a uniform grid and move at most
+one quarter of its slots to a probe immediately after a change. Keep the
+first slot, move at most half a grid interval and reject any move that
+would leave an adjacent gap over 1.5 intervals. Sparse streams can have
+larger pre-existing gaps. Each peak records the preceding retained frame
+and the immediately preceding probe separately. Camera movement or illumination
 can dominate the signal. A pulse between probes can still be missed.
 
 Only the selected full frames enter the research graph. The v2 evidence

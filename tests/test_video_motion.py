@@ -22,10 +22,28 @@ def test_static_irregular_and_separated_motion():
     changes[6:8] = [1.0, 0.99]
     changes[33] = 0.75
     chosen, peaks, _ = _schedule(times, changes, 8, 0, 64)
-    assert len(chosen) == 8 and {0, 6, 7, 33, 34, 63} <= set(chosen)
+    assert chosen == [0, 7, 16, 24, 34, 40, 48, 56]
     assert peaks == [7, 34]
     assert _schedule([0.1, 0.2], [1], 8, 0, 1)[0] == [0, 1]
     assert _schedule([0.1], [], 8, 0, 1)[0] == [0]
+
+
+def test_clusters_at_either_end_do_not_displace_the_uniform_grid():
+    times = list(range(128))
+    for offset in range(1, 128):
+        changes = [
+            (
+                1.0
+                if i in (offset, offset + 1, offset + 10, offset + 25, offset + 50)
+                else 0.0
+            )
+            for i in range(1, 128)
+        ]
+        chosen, peaks, _ = _schedule(times, changes, 16, 0, 128)
+        assert len(set(chosen)) == 16 and chosen == sorted(chosen) and chosen[0] == 0
+        assert all(0 < b - a <= 12 for a, b in zip(chosen, chosen[1:] + [128]))
+        assert len(peaks) <= 4 and set(peaks) <= set(chosen)
+        assert sum(i != j * 8 for j, i in enumerate(chosen)) <= 4
 
 
 def test_invalid_probe_file(tmp_path):
