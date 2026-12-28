@@ -194,6 +194,74 @@ refutation when present; its minimum limit is two. Text matches are retrieval
 cues, not proof that a model inspected video or that a scientific claim holds.
 Search runs without FFmpeg or a model provider and makes no graph changes.
 
+## Search a multimodal video index
+
+Start with one registered asset in `ASSET` and at least one saved frame
+sample. Computing pixel features requires Pillow, included in
+`xscientist[research]`. Choose a new file for the local index. The commands reuse the
+existing PNGs, timed text and frame-cited observations without calling
+a model or decoding the video again.
+
+```bash
+CACHE="$(mktemp -d)/video-index.json"
+xscientist research video index-semantic --asset "$ASSET" --out "$CACHE" \
+  --repo ./study --json
+xscientist research video search-semantic "白闪和警告" --asset "$ASSET" \
+  --index "$CACHE" --limit 2 --budget-tokens 4096 --repo ./study --json
+```
+
+Each result identifies an actual sampled timestamp, frame hash, evidence
+ID and crop where applicable. Inspect `scores.visual` for color, brightness
+and change between samples, `scores.text` for overlapping transcript,
+caption, OCR or shot cues, and `scores.observation` for a previously cited
+finding. The default matcher uses a small Chinese and English vocabulary.
+It cannot identify arbitrary objects. Use `--start` and `--end` for a
+half-open interval in seconds. A hit establishes neither continuous
+coverage nor audio inspection.
+
+The Python API accepts optional vectors from a shared embedding space.
+Use the exact hash of a saved PNG as each frame key. The caller provides
+the encoder and must ensure that the declared model revision matches.
+
+```python
+from xscientist.video_semantic import search_video_semantic
+
+report = search_video_semantic(
+    "./study", asset_id, "warning signal", index=cache_path,
+    query_embedding={"space": revision, "vector": query_vector},
+    frame_embeddings={
+        digest: {"space": revision, "vector": vector}
+        for digest, vector in vectors_by_png_hash.items()
+    },
+)
+```
+
+Vectors must have 2–4096 finite components, equal dimensions and nonzero
+norms. Cosine similarity of at least 0.85 contributes to `scores.embedding`.
+The overall score averages the enabled channels. Vectors are kept in
+memory. The report records hashes of the inputs and model space.
+
+Use `frame_refs` to inspect evidence and `observation_refs` and
+`event_index_refs` to prepare a workflow replay. Both the result and the
+estimated full offline replay must independently fit `--budget-tokens`
+(1–8192). A pixel-only hit can have no saved observation. Check
+`omitted_count` and `skipped_for_budget` before interpreting an empty result.
+Review the full observation before relying on its content.
+
+If two records assign different PNG hashes to the same source, stream,
+timestamp and crop, both indexing and search stop. Inspect those records
+before choosing which frame to cite. A crop and its full frame are separate
+samples even when they share a timestamp.
+
+Keep the cache private. It contains derived features and hashed terms,
+which may reveal sensitive information. The writer requires a new path
+outside Git metadata, the research ledger, pointers and CAS. A changed
+inventory requires rebuilding to a new path. The default search recomputes
+pixel means. Pass `--index-hash` only with an independently retained,
+trusted `index_hash` from the build to reuse cached means. Source and
+artifact checks still run. The limits per index are 512 sampled frames,
+8192 timed segments, 128 observations, 200,000 term entries and 8 MiB.
+
 ## Find and replay saved findings
 
 Use a single video asset ID in `ASSET`. Optionally set `INDEX` to a timed
@@ -311,8 +379,9 @@ Remaining system changes, in order:
    clip derivation receipts; recover missing objects through existing storage
    adapters without changing source identity.
 2. Evidence retrieval: normalized shot/transcript/OCR/caption text and opposing
-   observations are searchable. Add automatic extractor adapters and visual
-   embedding retrieval with independently measured localization quality.
+   observations are searchable alongside sampled pixels and optional
+   embeddings. Measure localization quality on independent labeled clips
+   and extend extractor coverage.
 3. Adaptive inspection: density-based plans and bounded execution are available.
    Add model-requested follow-up windows, ROI inspection and provider cost
    resolution without overstating sparse point coverage.

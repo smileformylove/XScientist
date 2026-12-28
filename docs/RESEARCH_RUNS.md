@@ -264,7 +264,7 @@ to permanently withdraw a version. Both commands accept `--repo` and
 `show` permits historical inspection. `export` writes the selected procedure
 to stdout while `operating_available` is true. Neither command installs scripts,
 adds tool grants or authorizes production changes. The library replays the source steps and paired
-measurements against [the event schema](../ai_scientist/protocol/schemas/skill_event.schema.json).
+measurements against [the event schema](https://github.com/smileformylove/XScientist/blob/main/ai_scientist/protocol/schemas/skill_event.schema.json).
 Keep the corresponding CAS bytes with the research repository for inspection
 and activation.
 
@@ -376,6 +376,103 @@ four frames while only the second reuses them. Compare `video_reused_frames`
 and `video_decode_operations` before interpreting cost differences.
 The report describes one case. It cannot
 establish causality, select a candidate or retire a version.
+
+### Compare contributions across tasks
+
+For each fresh case, run one full workflow and one control per omitted member.
+Use the same task, targets, model and budgets within a case. Enable
+`--record-clock` throughout. The example uses two unconstrained compositions
+of the same versions A and B. Omit `--requires` and `--learn-dependencies`
+when collecting these cases so either member can be removed.
+
+```bash
+xscientist research skill statistics --repo ./study --json \
+  --study first=first-minus-a --study first=first-minus-b \
+  --study second=second-minus-a --study second=second-minus-b
+```
+
+`library.statistics(studies={"first": ["first-minus-a", "first-minus-b"]})`
+accepts a mapping of full run IDs to omission IDs, with up to 32 full
+runs and six distinct omissions per run. The library reads the underlying
+ledger under one shared lock. It rejects reused runs and action receipts.
+
+Read each `strata` entry separately. It fixes the omitted version, planned
+order, actual participating roles, remaining members and graph. Each
+normalized task and target set counts once per stratum. Conflicting repeats
+and confounded cases carry exclusion reasons. `completion.rate_delta` is
+the full completion rate minus the omission rate. A value of `0.5` means
+one additional reviewed completion per two cases in that sample.
+`paired_standard_error` assumes independent cases and `leave_one_out_range`
+shows sensitivity to dropping any one case. Both require two included cases.
+Costs use only pairs where both runs completed and report missing values
+separately. The estimates describe workflow completion and cost. They cannot
+establish scientific correctness or trigger promotion or retirement.
+
+### Learn prerequisites from paired omissions
+
+```bash
+xscientist research skill dependencies --domain measurement --repo ./study --json
+xscientist research skill retrieve --domain measurement --task "Check calibration samples" \
+  --role inspector --learn-dependencies --repo ./study --json
+xscientist research workflow run reuse --task "Check calibration samples" \
+  --target "$TARGET" --model "$MODEL" --auto-skills measurement \
+  --learn-dependencies --repo ./study --json
+```
+
+`library.dependencies(domain="measurement")` discovers closed, matched
+groups. Pass `studies=` or repeat `--study` on `skill dependencies` to audit
+a specific subset. Each group needs two exact versions, one active worker
+role and both omissions against the same full run. Co-occurrence, run time
+and previous deployments of learned graphs provide no votes.
+
+For example, a reviewed full run and a reviewed A-only run with an invalid
+B-only worker response suggest that B may need A. The same pattern must
+occur on at least two distinct cases and outnumber non-directional votes.
+An opposing vote, conflicting repeats, unavailable version, dependency
+cycle or a prerequisite closure exceeding three members blocks the
+suggestion. Automatic discovery also quarantines the pair if there are
+multiple possible matches for a complete group. Check `decisions`,
+`ambiguous_pairs`, `skipped` and `studies`. A may simply perform better
+alone. The suggested edge is a hypothesis about workflow order.
+
+Retrieval and workflows opt in with `learn_dependencies=True` or the CLI
+flag above. They recompute the graph locally. A manual `--requires` list
+overrides the suggestions for that child and the combined graph must still
+be acyclic. `skill_controls.role_requires` pins active edges separately for
+`inspector` and `repair_planner`. `dependency_hash` commits to the learning
+report. Save the report with the experimental record if you need its
+case-level detail later. Workers receive only the selected procedures and
+their own active prerequisites. A prerequisite cannot be omitted in any
+role that needs it.
+
+### Reflect on scientific outcomes
+
+```bash
+xscientist research skill reflect --version "$VERSION" --run "$RUN" \
+  --repo ./study --json
+```
+
+Use `library.reflect(version_ref, run_id=run_id)` for an activation with
+a recorded observation. `activation_refs` and `context_refs` identify the
+worker and its direct targets. The report separates `workflow_outcome`
+from `findings`. Follow each `subject_ref`, `source_refs` and `next_check`
+to examine method design, evidence, reproducibility or independent review.
+
+This read-only check uses the current evidence and audits claims at
+`checkpoint_commit`. A retained confirmatory negative result needs the
+locked protocol, verifiable measurements and the committed trajectory
+and disposition gates. The preregistered metric must agree across the
+bound registry row, evidence and retained JSON artifact. The artifact
+must report it once at the top level, under `metrics` or under
+`result_summary`. A match yields `terminal_negative_preserved`.
+Unsupported formats or conflicting measurements yield
+`negative_result_unverified` and require manual review.
+
+A local review can establish declared identity separation only. A missing
+gate stays visible even with a favorable review. Empty findings cannot
+certify a result. Only a recorded invalid worker response can suggest
+reviewing the worker contract. Reflection leaves health, versions and
+scientific conclusions unchanged.
 
 ### Generate a candidate from a failed activation
 

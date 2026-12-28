@@ -22,7 +22,8 @@
 
 <p align="center">
   <a href="#start-in-three-commands">Quick start</a> ·
-  <a href="#search-the-web-and-use-video-evidence--published-015">Web and video evidence</a> ·
+  <a href="#search-the-web-and-use-video-evidence--published-016">Web and video evidence</a> ·
+  <a href="#reuse-a-reviewed-procedure">Skill reuse</a> ·
   <a href="#run-an-autonomous-study">Autonomous study</a> ·
   <a href="#far-inspired-opportunity-funnel">Opportunity funnel</a> ·
   <a href="#belief-context-projection-bcg-inspired">Belief context</a> ·
@@ -218,6 +219,10 @@ xscientist research video index-text segments.json --repo ./my-study \
 xscientist research video search "reaches marker" --repo ./my-study \
   --asset rso-SOURCE_ID --start 0 --end 10 --json
 ```
+
+Use the [multimodal video index](docs/VIDEO_EVIDENCE.md#search-a-multimodal-video-index)
+to find saved frames by color and brightness changes, aligned text and cited
+findings. The Python API can also rank frames with precomputed embeddings.
 
 Import and frame extraction require FFmpeg/ffprobe. Listing, indexing, search,
 planning, and existing-evidence retrieval do not. VLM inspection is bounded by
@@ -645,6 +650,13 @@ for induction, evaluation, automatic or explicit reuse, recovery and rollback.
 You can also [declare prerequisites and compare a composition with one member removed](docs/RESEARCH_RUNS.md#declare-prerequisites-and-measure-a-members-contribution),
 [derive candidate revisions from failed work](docs/RESEARCH_RUNS.md#generate-a-candidate-from-a-failed-activation)
 and [find saved video findings for replay](docs/VIDEO_EVIDENCE.md#find-and-replay-saved-findings).
+
+Use `research skill statistics` to [compare omissions across tasks](docs/RESEARCH_RUNS.md#compare-contributions-across-tasks).
+Preview [role-specific dependency suggestions](docs/RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)
+with `research skill dependencies` before enabling `--learn-dependencies`.
+[Reflect on scientific outcomes](docs/RESEARCH_RUNS.md#reflect-on-scientific-outcomes)
+with `research skill reflect` to distinguish valid negative results from
+missing evidence and workflow failures.
 
 ### Offline evolution harness audit
 

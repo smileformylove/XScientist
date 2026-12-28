@@ -21,7 +21,8 @@
 
 <p align="center">
   <a href="#quick-start">快速开始</a> ·
-  <a href="#搜索网页并使用视频证据--pypi-015">网页与视频证据</a> ·
+  <a href="#搜索网页并使用视频证据--pypi-016">网页与视频证据</a> ·
+  <a href="#从任务对照中学习-skill-依赖">Skill 依赖</a> ·
   <a href="#运行自主研究">自主研究</a> ·
   <a href="#far-启发的研究机会漏斗">研究机会漏斗</a> ·
   <a href="#信念上下文投影受-bcg-启发">信念上下文</a> ·
@@ -273,6 +274,49 @@ xscientist research trajectory --repo ./my-study
 再展示子节点；无法比较因果先后的兄弟节点只使用确定性规则稳定展示，不因此获得先后或
 权限。分支内 `@latest:<kind>` 按 first-parent 引入顺序解析；如果同一个 checkpoint
 引入多个同类型的最新对象，系统会安全拒绝猜测，此时必须使用明确对象 ID。
+
+### 从任务对照中学习 Skill 依赖
+
+以下命令面向 `main` 开发版。准备两个不同任务，每个任务分别运行完整组合、去掉 A、去掉 B
+三种配置。保持同一任务的目标、模型和预算一致，启用 `--record-clock`，通过
+`--omit-skill` 指定移除的版本。采集时不要预设依赖。
+
+```bash
+xscientist research skill statistics --repo ./my-study --json \
+  --study first=first-minus-a --study first=first-minus-b \
+  --study second=second-minus-a --study second=second-minus-b
+xscientist research skill dependencies --domain measurement --repo ./my-study --json
+xscientist research skill retrieve --domain measurement --task "复核校准样本" \
+  --role inspector --learn-dependencies --repo ./my-study --json
+xscientist research skill reflect --version "$VERSION" --run "$RUN" --repo ./my-study --json
+```
+
+[跨任务统计](RESEARCH_RUNS.md#compare-contributions-across-tasks)按版本和角色分组，
+每个任务在同组只计一次。若两个不同任务都显示完整组合和单用 A 能通过审阅，单用 B
+出现无效响应，系统才有理由建议先用 A。反向证据会阻止该建议。更强的 A 单独也可能
+有效，因此建议不能证明因果关系。预览后，可在 `workflow run --auto-skills measurement`
+中加 `--learn-dependencies`，把[前置关系](RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)
+按角色交给实际执行的 Agent。
+
+[科研反思](RESEARCH_RUNS.md#reflect-on-scientific-outcomes)只查看指定版本已记录的使用情况及
+对应 Agent 的直接目标。查看 `findings` 中的证据引用和下一步检查项，区分证据缺口、复现问题、
+有效负结果和工作流错误。反思不会改写版本、健康度或科研结论。
+
+### 检索视频中的已有证据
+
+对已经采样的单个资产，可以用[多模态索引](VIDEO_EVIDENCE.md#search-a-multimodal-video-index)
+联合查询画面颜色和亮度变化、对齐的字幕与 OCR、引用具体帧的观察。Python 接口还支持
+同一模型空间下的预计算向量。索引文件含有派生特征，请保存在本地。
+
+```bash
+CACHE="$(mktemp -d)/video-index.json"
+xscientist research video index-semantic --asset "$ASSET" --out "$CACHE" --repo ./my-study --json
+xscientist research video search-semantic "白闪和警告" --asset "$ASSET" \
+  --index "$CACHE" --limit 2 --repo ./my-study --json
+```
+
+按 `frame_refs` 回到原始时间点核验，按 `observation_refs` 找到可复用的观察。
+命中只代表已采样的时刻，不能推断连续时间范围内都出现了同一现象。
 
 ## 运行自主研究
 
