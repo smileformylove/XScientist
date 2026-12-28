@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from .canonical_json import canonical_content_hash
-from .schemas import load_schema
+from .schemas import validate_record_schema
 
 VIDEO_PROTOCOLS = {
     "xscientist.video-asset.v1": ("source_snapshot", "video_asset", "source_hash"),
@@ -51,7 +51,7 @@ def video_payload_issues(kind: str, payload: Mapping[str, Any]) -> list[str]:
     if kind != expected_kind:
         issues.append("video payload has an incompatible research object kind")
     try:
-        validate(dict(payload), load_schema(schema))
+        validate_record_schema(schema, dict(payload))
     except ValidationError as exc:
         return [*issues, f"video payload schema invalid: {exc.message}"]
     try:
@@ -191,7 +191,7 @@ def video_payload_issues(kind: str, payload: Mapping[str, Any]) -> list[str]:
 
 def video_text_segment_issues(body: Any, *, duration: float) -> list[str]:
     try:
-        validate(body, load_schema("video_text_segments"))
+        validate_record_schema("video_text_segments", body)
         canonical_content_hash(body)
     except (ValidationError, TypeError, ValueError) as exc:
         return [

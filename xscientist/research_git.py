@@ -54,7 +54,7 @@ from ai_scientist.protocol.research_vcs import (
     build_research_object,
     validate_research_object,
 )
-from ai_scientist.protocol.schemas import load_schema
+from ai_scientist.protocol.schemas import load_schema, validate_record_schema
 from ai_scientist.utils.bounded_process import run_process_bounded
 from ai_scientist.utils.privacy import (
     format_privacy_findings,
@@ -2186,7 +2186,7 @@ def _validate_repository_config_payload(
     if not isinstance(payload, dict):
         raise ResearchGitError("research.yaml must contain a YAML mapping")
     try:
-        validate_json(payload, load_schema("research_repository"))
+        validate_record_schema("research_repository", payload)
     except ValidationError as exc:
         raise ResearchGitError(f"invalid research.yaml: {exc.message}") from exc
     git_config = payload["git"]
@@ -4058,7 +4058,7 @@ def _validate_pointer_payload(
     if not isinstance(payload, dict):
         raise ResearchGitError(f"invalid research object pointer: {pointer_path}")
     try:
-        validate_json(payload, load_schema("research_object_pointer"))
+        validate_record_schema("research_object_pointer", payload)
     except ValidationError as exc:
         raise ResearchGitError(
             f"invalid research object pointer {pointer_path}: {exc.message}"
@@ -6128,7 +6128,7 @@ def _add_research_object_locked(
         {key: value for key, value in pointer_payload.items() if key != "pointer_hash"}
     )
     try:
-        validate_json(pointer_payload, load_schema("research_object_pointer"))
+        validate_record_schema("research_object_pointer", pointer_payload)
     except ValidationError as exc:
         raise ResearchGitError(
             f"generated object pointer is invalid: {exc.message}"

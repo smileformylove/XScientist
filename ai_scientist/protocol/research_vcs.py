@@ -9,11 +9,11 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
 from jsonschema import ValidationError, validate as validate_json
-from jsonschema.exceptions import best_match
 
 from .canonical_json import canonical_content_hash
 from .hashing import content_hash
 from .schemas import load_schema, schema_validator
+from .schemas import validate_record_schema as _validate_record_schema
 
 RESEARCH_OBJECT_SCHEMA = "xscientist.research-object.v1"
 LEGACY_RESEARCH_OBJECT_IDENTITY_PROFILE = "xscientist.research-object-identity.v1"
@@ -1566,14 +1566,6 @@ def _discovery_protocol_issues(kind: str, payload: Mapping[str, Any]) -> list[st
             if payload.get("synthesis_hash") != expected:
                 issues.append("generalization assessment synthesis_hash mismatch")
     return issues
-
-
-def _validate_record_schema(kind: str, value: dict[str, Any]) -> None:
-    """Validate ledger records without rechecking the published schema per row."""
-    # Preserve jsonschema.validate's diagnostic choice for multi-error records.
-    error = best_match(schema_validator(kind).iter_errors(value))
-    if error is not None:
-        raise error
 
 
 def research_payload_issues(

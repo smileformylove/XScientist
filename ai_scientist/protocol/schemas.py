@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
 from referencing import Registry, Resource
 
 from .constants import Kind
@@ -64,3 +66,11 @@ def schema_validator(kind: str | Kind) -> Draft202012Validator:
     """Build a Draft 2020-12 validator backed by the offline registry."""
 
     return Draft202012Validator(load_schema(kind), registry=schema_registry())
+
+
+def validate_record_schema(kind: str | Kind, value: Any) -> None:
+    """Validate each instance without rechecking the published schema per row."""
+    # Preserve jsonschema.validate's diagnostic choice for multi-error records.
+    error = best_match(schema_validator(kind).iter_errors(value))
+    if error is not None:
+        raise error

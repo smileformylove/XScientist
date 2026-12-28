@@ -28,9 +28,13 @@ from .research_commands import _ensure_direct_save_is_safe, _finish
 from .research_git import (
     ResearchGitError,
     _add_research_objects_atomically,
+    _configured_store_root,
+    _has_symlink_component,
+    _load_exact_research_object,
     _open_research_object_source,
     _pointer_records,
     _repository_lock,
+    _repository_root,
     _rollback_new_research_object_pointers_locked,
     _verify_pointer_object,
     list_research_objects,
@@ -277,9 +281,17 @@ def register_video_asset(
 
 
 def _asset(repository: ResearchRepository, selector: str) -> dict[str, Any]:
-    item = repository.get(repository.resolve(selector, kind="source_snapshot"))
+    ref = repository.resolve(selector, kind="source_snapshot")
+    return _checked_asset(repository.get(ref), ref)
+
+
+def _checked_asset(item: dict[str, Any], ref: str) -> dict[str, Any]:
     payload = item["payload"]
-    if payload.get("protocol_kind") != VIDEO_ASSET_PROTOCOL:
+    if (
+        item["object_id"] != ref
+        or item["kind"] != "source_snapshot"
+        or payload.get("protocol_kind") != VIDEO_ASSET_PROTOCOL
+    ):
         raise ResearchGitError("source is not a registered video asset")
     if item["state"] not in {"completed", "verified", "promoted"}:
         raise ResearchGitError("video asset is not in an active completed state")
@@ -290,12 +302,32 @@ def _asset(repository: ResearchRepository, selector: str) -> dict[str, Any]:
 
 
 class _VideoArtifacts:
-    """Verify each blob once per context compilation, including shared originals."""
+    """One operation's validated inventory. Never share across reads or leases."""
 
     def __init__(self, repository: ResearchRepository):
         self.repository = repository
-        self.pointers = _pointer_records(repository.path, strict=True)
+        self.root = _repository_root(repository.path)
+        self.store_root = _configured_store_root(self.root)
+        self.pointers = _pointer_records(self.root, strict=True)
         self.verified: dict[str, Path] = {}
+        self._assets: dict[str, dict[str, Any]] = {}
+
+    def asset(self, selector: str) -> dict[str, Any]:
+        """Resolve user selectors normally, then reuse an exact, validated source."""
+        ref = selector
+        if not isinstance(ref, str) or not re.fullmatch(r"rso-[0-9a-f]{16}", ref):
+            ref = self.repository.resolve(selector, kind="source_snapshot")
+        if ref not in self._assets:
+            relative = f".xscientist/objects/source_snapshot/{ref}.json"
+            if (
+                _has_symlink_component(self.root, relative)
+                or not (self.root / relative).is_file()
+            ):
+                raise ResearchGitError("expected a registered video source snapshot")
+            # Exact loading also rejects a duplicate ID under a different kind.
+            item = _load_exact_research_object(self.root, ref)
+            self._assets[ref] = _checked_asset(item, ref)
+        return self._assets[ref]
 
     def path(self, digest: str) -> Path:
         if not isinstance(digest, str) or not _HASH.fullmatch(digest):
@@ -304,8 +336,12 @@ class _VideoArtifacts:
             pointers = self.pointers.get(digest) or []
             if not pointers:
                 raise ResearchGitError("video artifact has no registered CAS pointer")
+            if self.store_root.resolve() != self.store_root:
+                raise ResearchGitError(
+                    "configured video CAS location changed during the read"
+                )
             path, error = _verify_pointer_object(
-                self.repository.path, digest, pointers[0]
+                self.root, digest, pointers[0], store_root=self.store_root
             )
             if error or path is None:
                 raise ResearchGitError(error or "video artifact is unavailable")
@@ -361,7 +397,11 @@ def _video_evidence(
         raise ResearchGitError("invalid video evidence: " + "; ".join(issues))
     if item["state"] not in {"completed", "verified", "promoted"}:
         raise ResearchGitError("video evidence is not in an active completed state")
-    asset = _asset(repository, payload["source_id"])
+    asset = (
+        artifacts.asset(payload["source_id"])
+        if artifacts is not None and repository.path == artifacts.repository.path
+        else _asset(repository, payload["source_id"])
+    )
     if asset["payload"]["content_hash"] != payload["source_content_hash"]:
         raise ResearchGitError("video evidence source binding mismatch")
     if (

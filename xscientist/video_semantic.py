@@ -35,7 +35,6 @@ from .video_evidence import (
     TIME_ORIGIN,
     VIDEO_EVIDENCE_PROTOCOLS,
     _VideoArtifacts,
-    _asset,
     _number,
     _video_evidence,
     _video_objects,
@@ -368,8 +367,9 @@ def index_video_semantic(
     """Build a bounded snapshot from registered frame, cue and observation records."""
     repository = ResearchRepository(repo)
     with _repository_read_lock(repository.path):
-        asset = _asset(repository, asset_id)
-        state = _snapshot(repository, asset, _VideoArtifacts(repository))
+        artifacts = _VideoArtifacts(repository)
+        asset = artifacts.asset(asset_id)
+        state = _snapshot(repository, asset, artifacts)
         raw = state.encode()
         _write_new(repository, out, raw)
     return {**state.header, "index_hash": _digest(raw)}
@@ -728,7 +728,8 @@ def search_video_semantic(
         raise ResearchGitError("invalid text in video semantic query") from None
     repository = ResearchRepository(repo)
     with _repository_read_lock(repository.path):
-        asset = _asset(repository, asset_id)
+        artifacts = _VideoArtifacts(repository)
+        asset = artifacts.asset(asset_id)
         duration = asset["payload"]["media"]["duration_seconds"]
         start = _number(start_seconds, "start_seconds")
         end = duration if end_seconds is None else _number(end_seconds, "end_seconds")
@@ -736,7 +737,6 @@ def search_video_semantic(
             raise ResearchGitError(
                 "semantic interval must be inside the video duration"
             )
-        artifacts = _VideoArtifacts(repository)
         state, digest = _load(repository, asset, artifacts, index, index_hash)
         embeddings, metadata = _embedding_scores(
             state.rgb, query_embedding, frame_embeddings

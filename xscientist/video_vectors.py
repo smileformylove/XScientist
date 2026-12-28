@@ -22,7 +22,7 @@ from ai_scientist.utils.safe_files import read_bounded_regular_file
 
 from .research_git import ResearchGitError, _repository_read_lock
 from .research_vcs import ResearchRepository
-from .video_evidence import TIME_ORIGIN, _VideoArtifacts, _asset, _number
+from .video_evidence import TIME_ORIGIN, _VideoArtifacts, _number
 from .video_region import _decode
 from .video_semantic import (
     _digest,
@@ -158,7 +158,7 @@ def _collect(repo, ids, artifacts, cached=None, *, on_frame=None):
 
     frames = segments = observations = features = 0
     for asset_id in ids:
-        asset = _asset(repo, asset_id)
+        asset = artifacts.asset(asset_id)
         payload = asset["payload"]
         stream = payload["content_hash"], payload["media"]["stream_index"]
         if stream in sources:
