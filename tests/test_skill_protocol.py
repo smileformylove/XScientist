@@ -68,7 +68,11 @@ def test_event_schema_and_commitments():
         {"prompt": "raw context"},
         {"passed": True},
         {"event": "evaluation", "evaluation": {"passed": True}},
-        {"event": "select", "reason_code": "manual", "version_ref": "rso-1122334455667788"},
+        {
+            "event": "select",
+            "reason_code": "manual",
+            "version_ref": "rso-1122334455667788",
+        },
     ],
 )
 def test_unbound_or_open_ended_events_are_invalid(fields):
