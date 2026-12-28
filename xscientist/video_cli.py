@@ -51,6 +51,16 @@ def add_video_commands(subparsers: Any) -> None:
             "--timestamp", type=float, help="Exact sample time in seconds."
         )
         if suffix == "deep":
+            neighbors.add_argument(
+                "--hybrid",
+                action="store_true",
+                help="Blend cosine and local image similarity for aligned image or frame queries.",
+            )
+            neighbors.add_argument(
+                "--min-score",
+                type=float,
+                help="Inclusive cutoff for cosine (-1 to 1) or hybrid similarity (0 to 1).",
+            )
             for command in (vectors, neighbors):
                 command.add_argument(
                     "--model-dir", required=True, help="Trusted local CLIP directory."
@@ -72,6 +82,11 @@ def add_video_commands(subparsers: Any) -> None:
     )
     events.add_argument(
         "--min-score", type=float, help="Minimum per-sample match score."
+    )
+    events.add_argument(
+        "--min-margin",
+        type=float,
+        help="Required cosine lead over the next step for ordered deep queries (default 0.05, 0 disables).",
     )
     for neighbors in (*indexed[1::2], events):
         neighbors.add_argument(
@@ -395,7 +410,9 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
         if args.video_command == "search-deep":
             from .video_deep import search_video_deep as search_frames
 
-            options["model_dir"] = args.model_dir
+            options.update(
+                model_dir=args.model_dir, hybrid=args.hybrid, min_score=args.min_score
+            )
         else:
             from .video_vectors import search_video_vectors as search_frames
 
@@ -432,6 +449,7 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             budget_tokens=args.budget_tokens,
             model_dir=args.model_dir,
             min_score=args.min_score,
+            min_margin=args.min_margin,
         )
     if args.video_command == "index-semantic":
         from .video_semantic import index_video_semantic

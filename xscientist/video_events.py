@@ -6,7 +6,7 @@ retrieval hint. The interval between two sampled PTS is never observed here.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
@@ -135,7 +135,28 @@ def _deep_hits(frames, scores, minimum):
             yield row, {"embedding": {"score": score}}
 
 
-def _timelines(state, labels, embeddings, start, end, gap, minimum):
+def _margin_hit(winners, choices, embeddings, margin, rejected):
+    """Compare against *every* different step, including subthreshold rivals."""
+    if not choices:
+        rejected["score"] += 1
+        return None
+    if len(winners) == 1:
+        label, hit = winners[0]
+        key = hit["frame_ref"]["artifact_hash"]
+        runner = max(
+            scores[key] for step, scores in embeddings.items() if step != label
+        )
+        separation = float(Decimal(str(hit["score"])) - Decimal(str(runner)))
+        if separation >= margin:
+            hit["sources"]["embedding"].update(
+                runner_up_score=runner, margin=separation
+            )
+            return winners[0]
+    rejected["margin"] += 1
+    return None
+
+
+def _timelines(state, labels, embeddings, start, end, gap, minimum, margin, rejected):
     """Resolve all steps at every PTS before applying any event limit."""
     frames = [
         row
@@ -176,7 +197,12 @@ def _timelines(state, labels, embeddings, start, end, gap, minimum):
             (label, hit) for label, (rank, hit) in choices.items() if rank == best
         ]
         # A single ambiguous cue such as "red and blue" cannot establish order.
-        timelines[roi][timestamp] = winners[0] if len(winners) == 1 else None
+        if margin:
+            timelines[roi][timestamp] = _margin_hit(
+                winners, choices, embeddings, margin, rejected
+            )
+        else:
+            timelines[roi][timestamp] = winners[0] if len(winners) == 1 else None
     return timelines
 
 
@@ -258,6 +284,7 @@ def search_video_events(
     max_gap_seconds: float = 2.0,
     min_samples: int = 2,
     min_score: float | None = None,
+    min_margin: float | None = None,
     limit: int = 4,
     budget_tokens: int = 4096,
     model_dir: str | Path | None = None,
@@ -268,12 +295,22 @@ def search_video_events(
     The first and last matched PTS are inclusive event bounds. Every step
     requires a distinct sample. The minimum count is for the whole event.
     A local deep index uses raw cosine scores in place of lexical features.
+    Ordered deep queries default to a 0.05 gap over the strongest competing
+    step. Set min_margin=0 to restore the earlier score-only selection.
     """
     selected = _ids(asset_ids, required=False)
     if model_dir is not None and encoder is not None:
         raise ResearchGitError("provide a model directory or a local encoder")
     deep = model_dir is not None or encoder is not None
     labels, commitment = _queries(query, steps, deep)
+    ordered_deep = deep and len(labels) > 1
+    if min_margin is None:
+        min_margin = 0.05 if ordered_deep else 0.0
+    if type(min_margin) not in (float, int) or not 0 <= min_margin <= 2:
+        raise ResearchGitError("video event margin must be between 0 and 2")
+    if min_margin and not ordered_deep:
+        raise ResearchGitError("a positive margin requires ordered deep video steps")
+    margin = float(min_margin)
     if type(limit) is not int or not 1 <= limit <= 16:
         raise ResearchGitError("video event limit must be 1-16")
     if type(budget_tokens) is not int or not 1 <= budget_tokens <= 8192:
@@ -322,9 +359,12 @@ def search_video_events(
                 for label in dict.fromkeys(labels)
             }
         events = []
+        rejected = Counter()
         for asset in assets:
             state = states[asset]
-            timelines = _timelines(state, labels, embeddings, start, end, gap, minimum)
+            timelines = _timelines(
+                state, labels, embeddings, start, end, gap, minimum, margin, rejected
+            )
             for roi, timeline in timelines.items():
                 for groups in _sequences(timeline, labels, gap, min_samples):
                     events.append(_event(state, roi, groups, commitment))
@@ -380,6 +420,16 @@ def search_video_events(
             "unverified. Cosine cutoffs require calibration for the selected model."
         ),
     }
+    if margin:
+        report.update(
+            min_margin=margin,
+            filtered_for_margin=rejected["margin"],
+            filtered_below_min_score=rejected["score"],
+        )
+        report["limitations"] += (
+            " Samples too close to another step in cosine score break the run. "
+            "Filter counts refer to distinct timestamps per asset and region."
+        )
     if deep:
         report.update(
             {

@@ -31,6 +31,9 @@ _SPACE = "xscientist.clip-safetensors.v1"
 _HASH = re.compile(r"sha256:[a-f0-9]{64}")
 _MAX_INDEX = 32 * 1024**2
 _MAX_COMPONENTS = 1024**2
+_SIDE = 32
+_PATCH = 8
+_WEIGHTS = {"semantic": 0.2, "rgb": 0.4, "structure": 0.4}
 
 
 class VideoEncoder(Protocol):
@@ -326,7 +329,51 @@ def _encode(encoder, value, *, text=False):
         ) from None
 
 
-def _snapshot(repo, ids, artifacts, encoder, cached=None):
+def _thumbnail(image):
+    """Small, aligned RGB samples and luma blocks. Never persist pixel data."""
+    from PIL import Image
+
+    with image.resize((_SIDE, _SIDE), Image.Resampling.BILINEAR) as small:
+        with small.convert("L") as gray:
+            blocks = tuple(
+                gray.crop((x, y, x + _PATCH, y + _PATCH)).tobytes()
+                for y in range(0, _SIDE, _PATCH)
+                for x in range(0, _SIDE, _PATCH)
+            )
+        return small.tobytes(), blocks
+
+
+def _structure(a, b):
+    """Local SSIM with population moments and standard 8-bit stabilizers."""
+    n = len(a)
+    x, y = sum(a), sum(b)
+    # Scale both terms by n^2 to keep moments exact before division.
+    c1, c2 = (0.01 * 255 * n) ** 2, (0.03 * 255 * n) ** 2
+    luminance = (2 * x * y + c1) / (x * x + y * y + c1)
+    covariance = n * sum(i * j for i, j in zip(a, b)) - x * y
+    variance = n * (sum(i * i for i in a) + sum(j * j for j in b)) - x * x - y * y
+    return max(0.0, luminance * (2 * covariance + c2) / (variance + c2))
+
+
+def _hybrid_scores(cosine, reference, candidate):
+    """Reward spatial agreement when searching for an aligned near duplicate."""
+    left, a = reference
+    right, b = candidate
+    rgb = (
+        1 - math.sqrt(sum((x - y) ** 2 for x, y in zip(left, right)) / len(left)) / 255
+    )
+    structure = math.fsum(_structure(x, y) for x, y in zip(a, b)) / len(a)
+    scores = {
+        "cosine": cosine,
+        "semantic": (1 + cosine) / 2,
+        "rgb": rgb,
+        "structure": structure,
+    }
+    combined = math.fsum(weight * scores[key] for key, weight in _WEIGHTS.items())
+    return combined, scores
+
+
+def _snapshot(repo, ids, artifacts, encoder, cached=None, *, thumbnails=None):
     metadata = _metadata(encoder)
     vectors = {}
 
@@ -335,6 +382,8 @@ def _snapshot(repo, ids, artifacts, encoder, cached=None):
             raise ResearchGitError(
                 "video embedding inventory exceeds the component limit"
             )
+        if thumbnails is not None:
+            thumbnails[digest] = _thumbnail(image)
         if cached is None:
             vectors[digest] = _encode(encoder, image)
         else:
@@ -376,7 +425,7 @@ def index_video_deep(
     }
 
 
-def _load(repo, artifacts, path, pin, *, model_dir=None, encoder=None):
+def _load(repo, artifacts, path, pin, *, model_dir=None, encoder=None, thumbnails=None):
     try:
         data = read_bounded_regular_file(path, maximum=_MAX_INDEX, label="deep_index")
         digest = _digest(data)
@@ -393,7 +442,12 @@ def _load(repo, artifacts, path, pin, *, model_dir=None, encoder=None):
     if any(stored.get(k) != v for k, v in _metadata(active).items()):
         raise ResearchGitError("video encoder space or preprocessing mismatch")
     live, states = _snapshot(
-        repo, ids, artifacts, active, stored["vectors"] if pin is not None else None
+        repo,
+        ids,
+        artifacts,
+        active,
+        stored["vectors"] if pin is not None else None,
+        thumbnails=thumbnails,
     )
     if canonical_json_bytes(live) != data:
         raise ResearchGitError("stale or inconsistent video deep index")
@@ -440,9 +494,22 @@ def search_video_deep(
     end_seconds: float | None = None,
     limit: int = 4,
     budget_tokens: int = 4096,
+    hybrid: bool = False,
+    min_score: float | None = None,
 ) -> dict[str, Any]:
-    """Retrieve sampled locations only. Scores express similarity, never verification."""
+    """Rank samples by cosine, or aligned image similarity with hybrid=True.
+
+    min_score is inclusive on the final score: cosine in [-1, 1] or hybrid
+    similarity in [0, 1]. The hybrid mode expects spatially aligned views.
+    """
     selected = _ids(asset_ids, required=False)
+    if type(hybrid) is not bool or (hybrid and query is not None):
+        raise ResearchGitError("hybrid search requires an image or an exact frame")
+    lower = 0 if hybrid else -1
+    if min_score is not None:
+        if type(min_score) not in (int, float) or not lower <= min_score <= 1:
+            raise ResearchGitError(f"minimum video score must be between {lower} and 1")
+        min_score = float(min_score)
     if sum(v is not None for v in (query, image, evidence_id)) != 1 or (
         evidence_id is None
     ) != (timestamp_seconds is None):
@@ -468,6 +535,7 @@ def search_video_deep(
     repository = ResearchRepository(repo)
     with _repository_read_lock(repository.path):
         artifacts = _VideoArtifacts(repository)
+        thumbnails = {} if hybrid else None
         live, states, digest, active = _load(
             repository,
             artifacts,
@@ -475,21 +543,27 @@ def search_video_deep(
             index_hash,
             model_dir=model_dir,
             encoder=encoder,
+            thumbnails=thumbnails,
         )
         if not set(selected) <= states.keys():
             raise ResearchGitError("requested asset is outside the video deep index")
         source = None
+        reference = None
         if mode == "text":
             scores = _text_scores(live, active, query)
         elif mode == "image":
-            query_hash, vector = _image_query(
-                image, encode=lambda img: _encode(active, img)
-            )
+
+            def encode_image(img):
+                return _thumbnail(img) if hybrid else None, _encode(active, img)
+
+            query_hash, (reference, vector) = _image_query(image, encode=encode_image)
             scores = _scores(live, vector)
         else:
             source, ref = _reference(states, evidence_id, timestamp_seconds)
             query_hash = canonical_content_hash({"asset_id": source, "frame_ref": ref})
             scores = _scores(live, live["vectors"][ref["artifact_hash"]])
+            if hybrid:
+                reference = thumbnails[ref["artifact_hash"]]
         metadata = _metadata(active)
         if metadata["space_hash"] != live["space_hash"]:
             raise ResearchGitError("video encoder space changed during search")
@@ -506,6 +580,8 @@ def search_video_deep(
                 "video search interval must be within the selected duration"
             )
         ranked = []
+        similarities = {}
+        filtered = 0
         for asset in targets:
             seen = set()
             for row in states[asset].frames:
@@ -519,14 +595,25 @@ def search_video_deep(
                 ):
                     continue
                 seen.add(key)
-                score = scores[frame["artifact_hash"]]
+                key = frame["artifact_hash"]
+                score = scores[key]
+                components = {"cosine": score}
+                if hybrid:
+                    if key not in similarities:
+                        similarities[key] = _hybrid_scores(
+                            score, reference, thumbnails[key]
+                        )
+                    score, components = similarities[key]
+                if min_score is not None and score < min_score:
+                    filtered += 1
+                    continue
                 ranked.append(
                     {
                         **row,
                         "asset_id": asset,
                         "timestamp_seconds": at,
                         "score": score,
-                        "scores": {"cosine": score},
+                        "scores": components,
                         "text_matches": [],
                         "findings": [],
                         "observation_refs": [],
@@ -567,5 +654,24 @@ def search_video_deep(
         "offline_replay_available": False,
         "limitations": "Cosine similarity ranks sampled frames, including weak matches. Inspect the cited frames before drawing conclusions.",
     }
+    if hybrid or min_score is not None:
+        report.update(
+            score_kind="hybrid" if hybrid else "cosine",
+            min_score=min_score,
+            filtered_below_min_score=filtered,
+        )
+    if hybrid:
+        report["hybrid"] = {
+            "weights": dict(_WEIGHTS),
+            "thumbnail_side": _SIDE,
+            "luma_patch_side": _PATCH,
+            "semantic": "(1 + cosine) / 2",
+            "rgb": "1 - RGB RMSE / 255",
+            "structure": "mean nonnegative block SSIM",
+        }
+        report["limitations"] = (
+            "Hybrid scores favor aligned near duplicates. Cropping, viewpoint "
+            "changes and motion can reduce pixel agreement. Inspect the original samples."
+        )
     report["search_hash"] = canonical_content_hash(report)
     return report
