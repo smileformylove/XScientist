@@ -293,8 +293,11 @@ Add `--require-paired-test` to verify a recorded exact paired McNemar test.
 In this mode the host binds specialist assignments to the original question.
 The Judge reads the recorded evidence independently. With `--auto-repair`,
 the host can move misplaced comparison fields without changing their values.
-Ollama users can also add `--structured-output` for a role-specific JSON
-grammar during generation. The host still checks every claim and citation.
+Use `--structured-output` with Ollama or a schema-capable OpenAI Chat or
+`openai_compat` model. The host still validates each result. Measured
+reviews carry the original `task_scope` through delegation and repair.
+Inspect [`scope_check` and unresolved conflicts](docs/RESEARCH_RUNS.md#disagreements-in-a-measured-review)
+to see which assertions were withheld pending an independent judgment.
 
 ```bash
 xscientist research workflow contracts --role inspector
@@ -679,6 +682,11 @@ Try [`search-events --temporal`](docs/VIDEO_EVIDENCE.md#recover-weak-steps-with-
 to score adjacent steps together and inspect local peaks.
 For a more selective search, [`--high-precision`](docs/VIDEO_EVIDENCE.md#check-each-step-independently)
 checks each step separately. Inspect recall on continuous camera movement.
+For brief transitions, [`video observe --motion`](docs/VIDEO_EVIDENCE.md#sample-motion-under-a-frame-budget)
+uses an extra grayscale pass to adjust a limited number of sample times.
+Try [`search-events --continuous`](docs/VIDEO_EVIDENCE.md#detect-sustained-phase-changes)
+to find sustained changes in relative prompt scores. Review the two cited
+frames around each switch. Both options are experimental and opt-in.
 
 Use `research skill statistics` to [compare omissions across tasks](docs/RESEARCH_RUNS.md#compare-contributions-across-tasks).
 Preview [role-specific dependency suggestions](docs/RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)
@@ -707,6 +715,10 @@ errors. Use `skill audit-holdout` to compare it with the selected parent on
 another study. [`skill audit-rounds`](docs/SKILL_AUDIT_ROUNDS.md) replays
 multiple independent studies and reports per-study wins, ties, losses and
 equal-weight averages. Selection still requires explicit approval.
+Use [`skill audit-competition`](docs/SKILL_AUDIT_ROUNDS.md) to rank sibling
+revisions on matched trials across domains. After repeated attributable
+worker failures, `skill auto-rollback --version "$CHILD"` previews recovery
+of a previously selected, verified parent. Add `--apply` to record it.
 
 ### Offline evolution harness audit
 

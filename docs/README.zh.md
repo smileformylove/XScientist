@@ -239,7 +239,10 @@ xscientist research workflow run compare-01 --repo ./my-study --target "$EVIDENC
 开启 `--auto-repair` 后，系统可将误放在顶层的 `direction` 等字段移入已有的
 `comparison`。只移动明确提供且目标位置为空的字段，随后重新核验完整结果。
 账本的 `field_repair` 记录原始对象哈希和移动字段，移动不消耗额外模型调用。
-支持 JSON Schema 的 Ollama 模型还可加 `--structured-output`，按角色限制生成的 JSON 结构。
+支持 JSON Schema 的 Ollama、OpenAI Chat 或 `openai_compat` 模型可加 `--structured-output`。
+准确率比较会把原始问题、目标、证据与测量值绑定到 `task_scope`，并传给重试和修复步骤。
+系统隔离与已记录测量值冲突的声明，待评审员独立核实。
+可查看[逐步检查和未解决冲突](RESEARCH_RUNS.md#disagreements-in-a-measured-review)。
 
 ```bash
 xscientist research workflow contracts --role inspector
@@ -434,6 +437,11 @@ xscientist research skill audit-holdout-replay --training-receipt "$AUDIT" \
 系统复核父子版本、模型标识、检查点与样本 ID，逐轮报告胜负并对研究等权平均。
 任一轮退步即建议保留父版，全部通过也只建议复核，不自动切换版本。
 
+用 [`skill audit-competition`](SKILL_AUDIT_ROUNDS.md) 在相同研究和盲审分组下比较同父候选，
+按领域等权计分。子版本因多次可归因的执行失败被停用时，
+`skill auto-rollback --version "$CHILD"` 可预演恢复此前选用且仍合格的直接父版。
+加 `--apply` 执行并记录回滚，生产使用仍需单独审核。
+
 独立仓库需要已提交的确认性实验，使用相同指标和方向。系统拒绝与改版来源重叠的样本 ID，
 仍需自行核实数据来源，避免给相同样本改名。`audit.control` 对应父版，`audit.skill` 对应子版。
 `error_delta` 为负表示该类错误减少。结果不自动触发选用或淘汰。
@@ -508,6 +516,11 @@ xscientist research video search-events --step "a red screen" --step "a blue scr
 若误报代价较高，可选 [`--high-precision`](VIDEO_EVIDENCE.md#check-each-step-independently)
 逐步检查对比优势，按视觉变化切分连续片段。镜头运动也会触发切分，可能漏掉真实事件。
 可用 `--max-visual-drift 2` 关闭视觉切分，保留逐步对比。
+
+若均匀采样容易错过转折，可用 [`video observe --motion`](VIDEO_EVIDENCE.md#sample-motion-under-a-frame-budget)
+额外解码灰度小图，调整少量采样时刻。对持续动作可试用
+[`search-events --continuous`](VIDEO_EVIDENCE.md#detect-sustained-phase-changes)，
+按阶段比较提示词的相对得分，复核转折前后的两帧。两项实验功能均需显式开启。
 
 ## 运行自主研究
 
