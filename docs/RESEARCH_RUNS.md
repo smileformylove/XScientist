@@ -235,7 +235,9 @@ to permanently withdraw a version. Both commands accept `--repo` and
 procedure to stdout. Neither command installs scripts, adds tool grants or
 authorizes production changes. The library replays the source steps and paired
 measurements against [the event schema](../ai_scientist/protocol/schemas/skill_event.schema.json).
-Each skill has a linear history of up to 256 events. Keep the corresponding
+Each skill has a linear history of up to 256 events. Check `remaining_events`
+in its history. If a version is selected, the last slot must withdraw it so
+the limit cannot leave a permanent active selection. Keep the corresponding
 CAS bytes with the research repository for later inspection or activation.
 
 ## Run a coordinator-led asset review

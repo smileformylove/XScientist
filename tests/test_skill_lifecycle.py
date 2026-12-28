@@ -419,6 +419,21 @@ def test_invalid_history(bad):
         reduce_skill_history(bad)
 
 
+def test_event_limit_cannot_lock_in_an_active_selection():
+    events = []
+    current = _validated(events)
+    while len(events) < 255:
+        _version(events)
+    assert reduce_skill_history(events)["remaining_events"] == 1
+    _version(events)
+    with pytest.raises(ResearchGitError, match="withdraw"):
+        reduce_skill_history(events)
+    events.pop()
+    _choose(events, current, "retire")
+    state = reduce_skill_history(events)
+    assert state["remaining_events"] == 0 and state["current_ref"] is None
+
+
 def test_maximum_valid_inputs():
     events = []
     _version(events, input_hashes=[digest(i) for i in range(128)])

@@ -6,6 +6,8 @@ import re
 
 from .research_git import ResearchGitError
 
+MAX_SKILL_EVENTS = 256
+
 REASON_CODES = {
     "select": ("validated",),
     "retire": ("superseded", "unsafe", "obsolete", "manual"),
@@ -130,7 +132,7 @@ def reduce_skill_history(events: list[dict]) -> dict:
     and decisions advance the event head without changing a version's parent.
     Selection permits advisory retrieval only. No Skill code is loaded or run.
     """
-    if not isinstance(events, list) or not 1 <= len(events) <= 256:
+    if not isinstance(events, list) or not 1 <= len(events) <= MAX_SKILL_EVENTS:
         raise ResearchGitError("expected 1 to 256 Skill events")
     versions = {}
     decisions = []
@@ -250,10 +252,18 @@ def reduce_skill_history(events: list[dict]) -> dict:
                 "reason_code": reason,
             }
         )
+    remaining = MAX_SKILL_EVENTS - len(events)
+    if not remaining and current is not None:
+        # A full history must never strand a selected version that can no
+        # longer be withdrawn in response to a regression or a safety issue.
+        raise ResearchGitError(
+            "reserve the final skill event to withdraw the active version"
+        )
     return {
         "skill_id": skill,
         "domain": domain,
         "event_count": len(events),
+        "remaining_events": remaining,
         "head_ref": head,
         "current_ref": current,
         "versions": list(versions.values()),
