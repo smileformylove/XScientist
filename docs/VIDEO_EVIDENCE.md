@@ -586,13 +586,23 @@ to the whole-event `--min-samples` requirement.
   at ±0.03. A single reversal of at most 0.01 can be smoothed between two
   agreeing neighbors. Every assigned prompt must clear the raw floor.
 * An ambiguous boundary (adjusted difference at most 0.015) can move one
-  sample to maximize the change in raw lead across the nearest two samples
-  on each side. Require both this local change and the change between
+  sample. Compare the mean raw lead across the nearest two or three samples
+  on each side, using equal counts. Give a strong change in image embeddings
+  a bonus of up to 0.025 when choosing among eligible splits. Require both
+  the local change in lead and the change between
   phase means to reach 1.5 times the median absolute successive change in
   lead, clamped to 0.02–0.05. Use `--min-margin` to set the minimum change
-  explicitly. Both changes must remain positive.
+  explicitly. Both changes must remain positive. In adaptive mode require
+  1.5 times the threshold for a two-sample phase pair where one prompt
+  loses on average in its own phase.
+* If a block yields no sustained match for two prompts, try the largest
+  visual cut once. Require at least three samples on each side, cosine
+  distance of at least 0.05 and twice the block median, and a median lead
+  change of at least 0.02. No assigned prompt can trail by more than 0.06.
+  This proposal still needs the local and phase change checks.
 
-Check `continuous.transitions` for the chosen threshold, observed changes,
+Check `continuous.boundary_source` for the proposal type and
+`continuous.transitions` for the chosen threshold, observed changes,
 sample shift and two timestamps bracketing each switch. The original scores
 and negative margins remain visible. No frame is interpolated. Brief actions
 can still be missed. Camera movement and a different subject entering the

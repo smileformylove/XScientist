@@ -568,6 +568,7 @@ def search_video_events(
                     min_samples,
                     None if adaptive else margin,
                     rejected,
+                    vectors=live["vectors"],
                 ):
                     events.append(
                         _event(state, roi, groups, commitment, continuous=details)
@@ -655,7 +656,7 @@ def search_video_events(
     }
     if continuous:
         report["continuous"] = {
-            "strategy": "centered_phase_leads_v1",
+            "strategy": "centered_phase_leads_v2",
             "min_samples_per_step": 2,
             "min_lead_change": None if adaptive else margin,
             "adaptive": adaptive,

@@ -21,7 +21,9 @@ from xscientist.video_events import search_video_events
 from xscientist.video_evidence import register_video_asset, record_video_evidence
 
 
-def _detect(values, *, labels="ab", margin=None, minimum=0.2, mutate=None):
+def _detect(
+    values, *, labels="ab", margin=None, minimum=0.2, mutate=None, vectors=None
+):
     scores = {k: {} for k in labels}
     frames = []
     for t, lead in enumerate(values):
@@ -48,6 +50,7 @@ def _detect(values, *, labels="ab", margin=None, minimum=0.2, mutate=None):
             2,
             margin,
             Counter(),
+            vectors=vectors,
         )
     )
 
@@ -66,6 +69,28 @@ def test_recover_persistent_bias_and_refine_ambiguous_frame():
     assert not _detect(values, labels="ba")
     assert not _detect(values, margin=0.08)
     assert not _detect(values, minimum=0.41)
+
+
+def test_visual_cut_rescues_noisy_winners_but_cannot_override_direction_or_floor():
+    values = [0.05, -0.015, 0.05, -0.05, 0.012, -0.05]
+    vectors = {i: [1, 0] if i < 3 else [0, 1] for i in range(6)}
+    assert not _detect(values)
+    [(roi, groups, details)] = _detect(values, vectors=vectors)
+    assert list(map(len, groups)) == [3, 3]
+    assert details["boundary_source"] == "visual_cut"
+    assert details["transitions"][0]["visual_distance"] == 1
+    assert not _detect(values, vectors=vectors, labels="ba")
+    assert not _detect(values, vectors=vectors, minimum=0.4)
+    assert not _detect(values, vectors=vectors, margin=0.12)
+    assert not _detect([0.04] * 6, vectors=vectors)
+
+
+def test_abrupt_visual_change_localizes_a_gradual_transition():
+    values = [0.06, 0.06, 0.05, 0.048, 0.03, 0.012, 0.008, 0.005, 0.005]
+    vectors = {i: [1, 0] if i < 4 else [0, 1] for i in range(9)}
+    [(roi, groups, details)] = _detect(values, vectors=vectors)
+    assert len(groups[0]) == 4 and details["transitions"][0]["visual_distance"] == 1
+    assert not _detect([0.035, 0.031, 0.01, 0.005, 0.005, 0.005])
 
 
 def test_short_noisy_repeats_gaps_ties_and_three_steps():

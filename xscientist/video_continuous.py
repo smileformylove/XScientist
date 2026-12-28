@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from itertools import groupby, pairwise
+from math import dist
 from statistics import mean, median
 
 from .video_semantic import _sample_key
@@ -83,7 +84,43 @@ def _runs(block, offsets, minimum):
         pos = end
 
 
-def _refine(block, labels, cuts, offsets, minimum, margin):
+def _changes(block, vectors):
+    """Distance at each boundary, aligned with the first sample after it."""
+    if vectors is None:
+        return [0.0] * len(block)
+    images = (vectors[f["artifact_hash"]] for f, _ in block)
+    return [0.0] + [
+        round(min(2.0, dist(a, b) ** 2 / 2), 12) for a, b in pairwise(images)
+    ]
+
+
+def _visual_candidate(block, changes, labels, minimum):
+    # A single sharp visual cut can localize a switch even when successive
+    # frame winners oscillate. Require sustained text support on both sides.
+    if len(labels) != 2 or len(block) < 6:
+        return None
+    cut = max(range(1, len(changes)), key=changes.__getitem__)
+    if cut < 3 or len(block) - cut < 3:
+        return None
+    if changes[cut] < max(0.05, 2 * median(changes[1:])):
+        return None
+    a, b = labels
+    leads = [row[a] - row[b] for _, row in block]
+    if median(leads[:cut]) - median(leads[cut:]) < 0.02:
+        return None
+    for i, (_, row) in enumerate(block):
+        score = row[a if i < cut else b]
+        if score < minimum or score < max(row.values()) - 0.06:
+            return None
+    return [0, cut, len(block)]
+
+
+def _local_change(leads, split):
+    width = min(3, split, len(leads) - split)
+    return mean(leads[split - width : split]) - mean(leads[split : split + width])
+
+
+def _refine(block, labels, cuts, offsets, minimum, margin, changes, visual=False):
     """Refit ambiguous switches by comparing local two-sided lead changes."""
     transitions = []
     for j, (a, b) in enumerate(pairwise(labels), 1):
@@ -92,14 +129,18 @@ def _refine(block, labels, cuts, offsets, minimum, margin):
         leads = [row[a] - row[b] for _, row in region]
         noise = median(abs(x - y) for x, y in pairwise(leads))
         required = margin if margin is not None else min(0.05, max(0.02, 1.5 * noise))
+        typical = median(changes[left + 1 : right])
 
         def jump(p):
             i = p - left
-            return mean(leads[i - 2 : i]) - mean(leads[i : i + 2])
+            contrast = _local_change(leads, i)
+            if contrast < required:
+                return float("-inf")
+            return contrast + min(0.025, max(0, changes[p] - 2 * typical))
 
         options = [cut]
         for p, k in ((cut - 1, b), (cut + 1, a)):
-            if left + 2 <= p <= right - 2:
+            if not visual and left + 2 <= p <= right - 2:
                 row = block[min(p, cut)][1]
                 residual = row[a] - offsets[a] - row[b] + offsets[b]
                 if row[k] >= minimum and abs(residual) <= 0.015:
@@ -110,6 +151,8 @@ def _refine(block, labels, cuts, offsets, minimum, margin):
             {
                 "min_lead_change": round(required, 12),
                 "shift_samples": best - cut,
+                "visual_distance": changes[best],
+                "median_visual_distance": typical,
                 "last_before_seconds": block[best - 1][0]["timestamp_seconds"],
                 "first_after_seconds": block[best][0]["timestamp_seconds"],
             }
@@ -121,7 +164,17 @@ def _refine(block, labels, cuts, offsets, minimum, margin):
         leads = [row[a] - row[b] for _, row in block[left:right]]
         i = cut - left
         change = round(mean(leads[:i]) - mean(leads[i:]), 12)
-        local = round(mean(leads[i - 2 : i]) - mean(leads[i : i + 2]), 12)
+        local = round(_local_change(leads, i), 12)
+        # At an interval edge a weak two-frame phase can be the tail of
+        # an earlier transition. Demand more evidence for a biased prompt.
+        if (
+            margin is None
+            and min(cut - left, right - cut) == 2
+            and (mean(leads[:i]) <= 0 or mean(leads[i:]) >= 0)
+        ):
+            transitions[j]["min_lead_change"] = round(
+                1.5 * transitions[j]["min_lead_change"], 12
+            )
         if (
             min(change, local) < transitions[j]["min_lead_change"]
             or min(change, local) <= 0
@@ -148,37 +201,64 @@ def _sample(frame, row, label):
 
 
 def continuous_sequences(
-    frames, scores, labels, start, end, gap, minimum, min_samples, margin, rejected
+    frames,
+    scores,
+    labels,
+    start,
+    end,
+    gap,
+    minimum,
+    min_samples,
+    margin,
+    rejected,
+    *,
+    vectors=None,
 ):
     n = len(labels)
     for roi, block in _blocks(frames, scores, start, end, gap, minimum, rejected):
         if len(block) < max(min_samples, 2 * n):
             continue
         offsets = _offsets(block, scores)
+        changes = _changes(block, vectors)
         runs = list(_runs(block, offsets, minimum))
         i = 0
-        while i + n <= len(runs):
-            window = runs[i : i + n]
-            i += 1
-            if [k for k, _, _ in window] != labels:
-                continue
-            cuts = [lo for _, lo, _ in window] + [window[-1][2]]
+        matched = False
+        while i + n <= len(runs) or not matched:
+            visual = i + n > len(runs)
+            if visual:
+                cuts = _visual_candidate(block, changes, labels, minimum)
+                if cuts is None:
+                    break
+            else:
+                window = runs[i : i + n]
+                i += 1
+                if [k for k, _, _ in window] != labels:
+                    continue
+                cuts = [lo for _, lo, _ in window] + [window[-1][2]]
             if cuts[-1] - cuts[0] < min_samples or any(
                 b - a < 2 for a, b in pairwise(cuts)
             ):
                 rejected["short"] += 1
+                if visual:
+                    break
                 continue
-            switches = _refine(block, labels, cuts, offsets, minimum, margin)
+            switches = _refine(
+                block, labels, cuts, offsets, minimum, margin, changes, visual
+            )
             if not switches:
                 rejected["weak"] += 1
+                if visual:
+                    break
                 continue
             groups = [
                 [_sample(f, row, k) for f, row in block[lo:hi]]
                 for k, (lo, hi) in zip(labels, pairwise(cuts))
             ]
             yield roi, groups, {
+                "boundary_source": "visual_cut" if visual else "phase_runs",
                 "prompt_offsets": [round(offsets[k], 12) for k in labels],
                 "block_seconds": [block[i][0]["timestamp_seconds"] for i in (0, -1)],
                 "transitions": switches,
             }
+            matched = True
             i += n - 1
