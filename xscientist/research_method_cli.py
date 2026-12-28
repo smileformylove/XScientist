@@ -13,6 +13,30 @@ def add_method_commands(subparsers):
         "methods", help="Rank replicated methods and record controlled trials."
     )
     commands = parser.add_subparsers(dest="method_command", required=True)
+    profile = commands.add_parser(
+        "profile", help="Summarize training features and labels for transfer."
+    )
+    profile.add_argument(
+        "--training", required=True, help="Local JSON containing features and labels."
+    )
+    profile.add_argument("--source-hash", required=True)
+    profile.add_argument(
+        "--modality",
+        required=True,
+        choices=("tabular", "text", "signal", "image", "video"),
+    )
+    profile.add_argument("--baseline", required=True)
+    lock = commands.add_parser(
+        "lock", help="Freeze all transfer choices before scoring."
+    )
+    lock.add_argument("--checkpoints", required=True)
+    lock.add_argument(
+        "--budget", type=int, default=1, help="Scored methods per arm per task."
+    )
+    check = commands.add_parser("evaluate", help="Check a pinned transfer comparison.")
+    check.add_argument("--protocol", required=True)
+    check.add_argument("--protocol-hash", required=True)
+    check.add_argument("--scores", required=True)
     rank = commands.add_parser(
         "rank", help="Rank a closed catalog using committed evidence."
     )
@@ -20,6 +44,11 @@ def add_method_commands(subparsers):
         "trial", help="Verify selected predictions and checkpoint a method trial."
     )
     for cmd in (rank, trial):
+        cmd.add_argument(
+            "--profile", help="JSON training summary from methods profile."
+        )
+        cmd.add_argument("--memory", choices=("none", "global", "conditional"))
+        cmd.add_argument("--budget", type=int, help="Remaining paired trial budget.")
         cmd.add_argument(
             "--method",
             action="append",
@@ -39,6 +68,11 @@ def add_method_commands(subparsers):
             action="store_true",
             help="Allow discounted outcomes from other domains.",
         )
+    rank.add_argument(
+        "--phase",
+        choices=("learn", "deploy"),
+        help="Use deploy to allow retaining the baseline.",
+    )
     trial.add_argument(
         "--decision-hash", required=True, help="Trusted decision_hash from rank."
     )
@@ -62,24 +96,49 @@ def add_method_commands(subparsers):
     cite.add_argument("--confirmation-hash")
     for cmd in (rank, trial, cite):
         cmd.add_argument("--repo", default=".")
+    for cmd in (rank, trial, cite, profile, lock, check):
         cmd.add_argument(
             "--json", action="store_true", help="JSON is the default output."
         )
 
 
-def _read_pairs(path):
+def _read_pairs(path, label="research trial observations"):
     from .research_workflow import _unambiguous_object
 
     try:
-        raw = read_bounded_regular_file(
-            path, maximum=20 * 1024 * 1024, label="paired trials"
-        )
+        raw = read_bounded_regular_file(path, maximum=20 * 1024 * 1024, label=label)
         return json.loads(raw.decode("utf-8"), object_pairs_hook=_unambiguous_object)
     except (OSError, TypeError, ValueError, RecursionError, OverflowError):
-        raise ResearchGitError("invalid research trial observations") from None
+        raise ResearchGitError(f"invalid {label}") from None
 
 
 def run_method_command(args):
+    if args.method_command == "profile":
+        from .research_task_profile import build_task_profile
+
+        training = _read_pairs(args.training, "training data")
+        if type(training) is not dict or set(training) != {"features", "labels"}:
+            raise ResearchGitError("expected training features and labels only")
+        return build_task_profile(
+            **training,
+            source_hash=args.source_hash,
+            modality=args.modality,
+            baseline=args.baseline,
+        )
+    if args.method_command == "lock":
+        from .research_transfer_evaluation import lock_transfer_protocol
+
+        return lock_transfer_protocol(
+            _read_pairs(args.checkpoints, "transfer checkpoints"), budget=args.budget
+        )
+    if args.method_command == "evaluate":
+        from .research_transfer_evaluation import evaluate_transfer
+
+        return evaluate_transfer(
+            _read_pairs(args.protocol, "transfer protocol"),
+            _read_pairs(args.scores, "transfer scores"),
+            expected_protocol_hash=args.protocol_hash,
+        )
     if args.method_command == "cite-action":
         from .research_method_assets import record_action_evidence
         from .research_vcs import ResearchRepository
@@ -102,14 +161,22 @@ def run_method_command(args):
         }
     from .research_trials import propose_research_method, run_method_trial
 
+    profile = None
+    if args.profile is not None:
+        profile = _read_pairs(args.profile, "task profile")
+        if not isinstance(profile, dict):
+            raise ResearchGitError("expected a task profile")
     opts = dict(
         methods=args.method,
         domain=args.domain,
         source_hash=args.source_hash,
         include_other_domains=args.transfer,
+        profile=profile,
+        memory=args.memory,
+        budget=args.budget,
     )
     if args.method_command == "rank":
-        return propose_research_method(args.repo, **opts)
+        return propose_research_method(args.repo, **opts, phase=args.phase)
     return run_method_trial(
         args.repo,
         **opts,
