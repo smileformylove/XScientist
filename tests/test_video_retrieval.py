@@ -23,6 +23,7 @@ from xscientist.video_evidence import (
     record_video_evidence,
     register_video_asset,
 )
+from xscientist.video_planning import plan_video_inspection
 from xscientist.video_retrieval import register_video_text_index, search_video_evidence
 
 
@@ -192,6 +193,82 @@ def test_targeted_retrieval_keeps_support_and_refutation(study, tmp_path):
         search_video_evidence(
             repo.path, "motion", target_id=hypothesis.object_id, limit=1
         )
+
+
+def test_target_edges_reach_the_plan_without_lexical_overlap(study, tmp_path):
+    repo, asset = study
+    target = repo.record(
+        "hypothesis", {"statement": "Indicator flashes", "falsifier": "No light"}
+    ).object_id
+    repo.commit(stage="planning", subject="Indicator hypothesis")
+    ids = []
+    for relation, start, text in (
+        ("supports", 0, "The lamp lights up"),
+        ("refutes", 1, "No illumination"),
+    ):
+        saved = record_video_evidence(
+            repo.path,
+            asset,
+            start_seconds=start,
+            end_seconds=start + 1,
+            max_frames=1,
+            result=text,
+            **{relation: [target]},
+        )
+        ids.append(saved["object"].object_id)
+    index = import_text(tmp_path, repo, asset)["object"].object_id
+    query = "red marker"
+    [lexical] = search_video_evidence(repo.path, query)["results"]
+    assert lexical["object_id"] == index
+    head = repo.status()["head"]
+    result = search_video_evidence(repo.path, query, target_id=target, limit=2)
+    assert result["retrieval_method"] == "offline_lexical_and_target_relations.v1"
+    assert [hit["object_id"] for hit in result["results"]] == ids
+    assert [hit["score"] for hit in result["results"]] == [0, 0]
+    assert (result["match_count"], result["omitted_count"]) == (3, 1)
+    assert result["search_hash"] == canonical_content_hash(
+        {key: value for key, value in result.items() if key != "search_hash"}
+    )
+    assert result == search_video_evidence(repo.path, query, target_id=target, limit=2)
+    plan = plan_video_inspection(
+        repo.path, asset, query, target_id=target, max_frames=2, max_decodes=0
+    )
+    assert [action["relation_types"] for action in plan["actions"]] == [
+        ["supports"],
+        ["refutes"],
+    ]
+    assert [action["frame_refs"][0]["evidence_id"] for action in plan["actions"]] == ids
+    assert repo.status()["head"] == head
+
+
+def test_zero_overlap_edges_are_scoped_to_target_asset_and_interval(study, video_file):
+    repo, asset = study
+    other_asset = register_video_asset(repo.path, video_file, title="Other")["object"]
+    target = repo.record(
+        "hypothesis", {"statement": "Indicator flashes", "falsifier": "No light"}
+    ).object_id
+    other_target = repo.record(
+        "hypothesis", {"statement": "Alarm sounds", "falsifier": "Silence"}
+    ).object_id
+    repo.commit(stage="planning", subject="Separate targets")
+    record_video_evidence(
+        repo.path,
+        asset,
+        start_seconds=0.5,
+        end_seconds=1,
+        max_frames=1,
+        result="No illumination",
+        refutes=[target],
+    )
+    query = "indicator flash"
+    assert search_video_evidence(repo.path, query, target_id=target)["match_count"] == 1
+    for options in (
+        {"target_id": other_target},
+        {"target_id": target, "asset_ids": [other_asset.object_id]},
+        {"target_id": target, "end_seconds": 0.5},
+        {"target_id": target, "start_seconds": 1},
+    ):
+        assert search_video_evidence(repo.path, query, **options)["match_count"] == 0
 
 
 def test_corrupt_text_cas_is_rejected(study, tmp_path):
