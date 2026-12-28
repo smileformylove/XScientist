@@ -47,3 +47,24 @@ def test_extract_ocr_empty(as_json, capsys):
     )
     output = json.loads(capsys.readouterr().out)
     assert (output["operation"] if as_json else output) == operation
+
+
+@pytest.mark.parametrize("completed", [True, False])
+def test_video_eval_exit_status(completed, capsys):
+    report = {
+        "completed": completed,
+        "policies": {},
+        "probes": {"test": completed},
+        "limitations": "Synthetic sampling only.",
+        "report_hash": "digest",
+    }
+    with patch(
+        "xscientist.video_policy_eval.evaluate_video_policies", return_value=report
+    ):
+        for extra in ([], ["--json"]):
+            assert main(["video", "evaluate", *extra]) == (0 if completed else 3)
+            text = capsys.readouterr().out
+            if extra:
+                assert json.loads(text) == report
+            else:
+                assert ("test  pass" if completed else "test  fail") in text

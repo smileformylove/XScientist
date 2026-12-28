@@ -2346,6 +2346,22 @@ def main(
             from .video_cli import run_video_command
 
             result = run_video_command(args)
+            if args.video_command == "evaluate":
+                if args.as_json:
+                    _print_json(result)
+                else:
+                    for name, row in result["policies"].items():
+                        print(
+                            f"{name}  hits={row['event_hits']}/{row['positive_cases']}  "
+                            f"false_positives={row['false_positives']}/{row['negative_cases']}  "
+                            f"frames={row['frames']}  decodes={row['decodes']}  "
+                            f"local_calls={row['calls']}  failures={row['failures']}"
+                        )
+                    for name, passed in result["probes"].items():
+                        print(f"{name}  {'pass' if passed else 'fail'}")
+                    print(result["limitations"])
+                    print(f"Report {result['report_hash']}")
+                return 0 if result["completed"] else 3
             if "object" in result:
                 if args.as_json:
                     payload = _saved_object_json(result)

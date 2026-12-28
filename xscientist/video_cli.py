@@ -11,6 +11,11 @@ def add_video_commands(subparsers: Any) -> None:
         "video", help="Manage CAS video assets and timestamped evidence."
     )
     commands = parser.add_subparsers(dest="video_command", required=True)
+    evaluate = commands.add_parser(
+        "evaluate",
+        help="Compare local sampling policies on synthetic clips, without a model.",
+    )
+    evaluate.add_argument("--json", action="store_true", dest="as_json")
     add = commands.add_parser("add", help="Register an immutable local video asset.")
     add.add_argument("source")
     add.add_argument("--title", default="")
@@ -158,6 +163,10 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
         register_video_asset,
     )
 
+    if args.video_command == "evaluate":
+        from .video_policy_eval import evaluate_video_policies
+
+        return evaluate_video_policies()
     if args.video_command == "add":
         return register_video_asset(
             args.repo, args.source, title=args.title, commit=not args.no_commit
