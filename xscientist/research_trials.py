@@ -28,6 +28,7 @@ from .research_method_assets import (
     record_method_outcome,
 )
 from .research_method_learning import rank_research_methods
+from .research_experiment_design import design_research_experiment
 from .research_run import ResearchRunLedger
 from .research_vcs import ResearchRepository
 from .research_workflow import run_research_workflow
@@ -36,16 +37,49 @@ from .workflow_comparison import _project, _MAX_DISCORDANT, _number
 
 
 def propose_research_method(
-    repo, *, methods, domain, source_hash, include_other_domains=False
+    repo,
+    *,
+    methods,
+    domain,
+    source_hash,
+    include_other_domains=False,
+    profile=None,
+    memory=None,
+    budget=None,
+    phase=None,
 ):
-    """Read a committed study and propose exactly one method without executing it."""
-    rows = method_history(
-        ResearchRepository(repo),
-        methods=methods,
-        domain=domain,
-        source_hash=source_hash,
-        include_other_domains=include_other_domains,
+    """Plan the next experiment or deployment without seeing query outcomes.
+
+    Unprofiled calls retain the original ranking API. Profiled proposals use
+    a fixed, comparable domain and may choose to wait or keep the baseline.
+    """
+    if profile is None and any(x is not None for x in (memory, budget, phase)):
+        raise ResearchGitError("experimental design options require a task profile")
+    if profile is not None and include_other_domains is not False:
+        raise ResearchGitError("profiled designs require a single comparable domain")
+    rows = (
+        []
+        if memory == "none"
+        else method_history(
+            ResearchRepository(repo),
+            methods=methods,
+            domain=domain,
+            source_hash=source_hash,
+            include_other_domains=include_other_domains,
+            include_profiles=profile is not None,
+        )
     )
+    if profile is not None:
+        return design_research_experiment(
+            methods,
+            rows,
+            domain=domain,
+            source_hash=source_hash,
+            profile=profile,
+            memory="conditional" if memory is None else memory,
+            budget=1 if budget is None else budget,
+            phase="learn" if phase is None else phase,
+        )
     return rank_research_methods(methods, rows, domain=domain, source_hash=source_hash)
 
 
@@ -109,6 +143,7 @@ def _metrics(report, data, quality):
         "domain": report["domain"],
         "source_hash": report["source_hash"],
         "quality": quality,
+        **({"task_profile": report["profile"]} if "profile" in report else {}),
         **first,
         **{"replication_" + k: v for k, v in repeat.items()},
     }
@@ -164,6 +199,9 @@ def run_method_trial(
     evaluate: Callable[[str], dict],
     include_other_domains=False,
     decision_hash=None,
+    profile=None,
+    memory=None,
+    budget=None,
 ):
     """Select, evaluate, check and checkpoint one host-supplied experiment.
 
@@ -180,6 +218,9 @@ def run_method_trial(
         domain=domain,
         source_hash=source_hash,
         include_other_domains=include_other_domains,
+        profile=deepcopy(profile),
+        memory=memory,
+        budget=budget,
     )
     with _repository_lock(repository.path):
         _ensure_direct_save_is_safe(repository, commit=True)
@@ -192,7 +233,11 @@ def run_method_trial(
         if decision_hash is not None and decision_hash != plan["decision_hash"]:
             raise ResearchGitError("stale method decision")
         if plan["needs_review"]:
+            if "action" in plan:
+                raise ResearchGitError("trial blocked: " + plan["reason"])
             raise ResearchGitError("all methods demoted, independent review required")
+        if plan.get("action") == "retain_baseline":
+            raise ResearchGitError("retaining the baseline requires no trial")
         run_id = "method-" + digest([source_hash, domain, plan["selected"]])[7:31]
         if ResearchRunLedger(repository).history(run_id):
             raise ResearchGitError("method trial already reviewed on this source")
