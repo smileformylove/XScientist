@@ -213,6 +213,16 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 越权目标、隐私违规和模型服务异常不会触发这次重试。
 详见[主 Agent 协议与恢复流程](RESEARCH_RUNS.md#run-a-coordinator-led-asset-review)。
 
+### 自主编排与科研结果复用
+
+可用 [`workflow run --autonomous`](RESEARCH_TRIALS.md) 让主 Agent 按可见证据、
+反例、缺口和剩余预算决定下一步。专业角色仍由模型回答。使用结构化配对检验时，
+`--reference-paired-test` 让评审引用绑定到证据的检验值，避免抄写浮点数带来误差。
+
+`research methods rank` 按历史实验和复现实测的收益选择方法，`methods trial`
+校验两组配对预测并记录结果。可通过 `methods cite-action` 将带帧引用的视频观察
+纳入同一研究库。观察保留未验证标记，不能直接算作科研成功。
+
 ### 对照实验的结构化判断
 
 `--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。

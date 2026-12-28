@@ -648,6 +648,14 @@ users do not need to learn them before the first result. See the
 [deep-research protocol](https://github.com/smileformylove/XScientist/blob/main/docs/DEEP_RESEARCH_PROTOCOL.md)
 and [method-discovery protocol](https://github.com/smileformylove/XScientist/blob/main/docs/METHOD_DISCOVERY_PROTOCOL.md).
 
+### Learn from replicated experiments
+
+The source build can [select and evaluate one research method](docs/RESEARCH_TRIALS.md)
+using active evidence from earlier sources. Compare a candidate with the same
+baseline on two disjoint tests. Keep the choice, failures and gains in ARA.
+Use `research workflow run --autonomous` for evidence-based routing, and
+keep sampled video observations separate from verified conclusions.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or

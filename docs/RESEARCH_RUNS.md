@@ -850,6 +850,10 @@ for inspection.
 
 ## Run a coordinator-led asset review
 
+See [autonomous reviews and replicated method trials](RESEARCH_TRIALS.md)
+for opt-in host routing, paired measurement references, historical method
+selection and bounded video evidence.
+
 `research workflow run` starts a new review of existing Research Objects. The
 coordinator chooses one action after every specialist response. It can reorder
 roles, skip a role, narrow the selection, retry with a new assignment, or ask
