@@ -363,7 +363,8 @@ def test_coordinator_and_judge_share_one_correction(study):
     assert report["calls"][-1]["response_issue"] == "missing_fields"
 
 
-def test_checked_judge_without_prose_supersedes_only_failed_handoff(study):
+@pytest.mark.parametrize("error", ["difference", "direction"])
+def test_checked_judge_without_prose_supersedes_only_failed_handoff(study, error):
     _, source, _ = study
     held = []
 
@@ -376,13 +377,19 @@ def test_checked_judge_without_prose_supersedes_only_failed_handoff(study):
         result = _judgment(request["measurement"])
         del result["summary"]
         if not request.get("measurement_repair"):
-            result["comparison"]["difference"] = 0
+            if error == "direction":
+                del result["comparison"]["direction"]
+            else:
+                result["comparison"]["difference"] = 0
         return result
 
-    report = _run(study, "render", respond, auto_repair=True, max_dispatches=1)
+    report = _run(study, "render-" + error, respond, auto_repair=True, max_dispatches=1)
     assert report["status"] == "completed" and report["repairs_used"] == 1
     _, failed, fixed, closing = report["calls"]
     assert failed["response_issue"] == "comparison_mismatch"
+    hint = held[2]["measurement_repair"]["instruction"]
+    assert "measurement.difference" in hint and "comparison.direction" in hint
+    assert "direction" not in held[2]["measurement"]
     assert fixed["repair_of"] == failed["step_ref"]
     assert fixed["summary"] == held[1]["measurement"]["summary"] == report["reason"]
     assert held[-1]["available_step_refs"] == [fixed["step_ref"]]

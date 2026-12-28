@@ -45,7 +45,12 @@ JUDGE_REPAIR_HINTS = {
         "comparison and omit summary. Otherwise include summary and omit comparison."
     ),
     "unexpected_fields": "Use only fields from the judge schema.",
-    "comparison_mismatch": "Check all comparison fields against measurement, including direction and signed difference.",
+    "comparison_mismatch": (
+        "For sufficient, copy measurement.difference into comparison.difference. "
+        "Derive comparison.direction from this number: positive means higher, "
+        "negative means lower, zero means equal. Check the other fields against "
+        "measurement, cite its source_id in source_ids and omit summary."
+    ),
     "comparison_summary": "Omit summary and handoff for sufficient. Submit the checked comparison fields.",
     "comparison_inference": "Use only the recorded inference and its p_value, if present.",
 }
