@@ -8,6 +8,16 @@ from typing import Any
 from .skill_lifecycle import REASON_CODES
 
 
+def add_skill_requirements(parser: Any) -> None:
+    parser.add_argument(
+        "--requires",
+        action="append",
+        default=[],
+        metavar="CHILD_VERSION=PREREQUISITE_VERSION",
+        help="Require an exact prior version in the same role context. Repeat for each edge.",
+    )
+
+
 def add_skill_commands(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         "skill",
@@ -51,6 +61,7 @@ def add_skill_commands(subparsers: Any) -> None:
     retrieve = command(
         "retrieve", "Rank and compose selected Skill procedures for a task and role."
     )
+    add_skill_requirements(retrieve)
     retrieve.add_argument("--task", required=True)
     retrieve.add_argument("--domain", required=True)
     retrieve.add_argument(
@@ -124,7 +135,10 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             commit=not args.no_commit,
         )
     if command == "retrieve":
+        from .skill_graph import parse_requirements
+
         return library.retrieve(
+            skill_requires=parse_requirements(args.requires),
             task=args.task,
             domain=args.domain,
             role=args.role,

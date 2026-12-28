@@ -636,6 +636,11 @@ class _Workflow:
                         role: {
                             "matches": result["matches"],
                             "estimated_tokens": result["estimated_tokens"],
+                            **(
+                                {"requires": result["requires"]}
+                                if "requires" in result
+                                else {}
+                            ),
                         }
                         for role, result in self.automatic.items()
                     }
@@ -760,6 +765,17 @@ def _composition_controls(
         }
         active[role] = {
             **remaining,
+            **(
+                {
+                    "requires": {
+                        child: deps
+                        for child, deps in result["requires"].items()
+                        if child != omitted
+                    }
+                }
+                if "requires" in result
+                else {}
+            ),
             "estimated_tokens": (
                 estimate_text_tokens({"skills": remaining["skills"]})
                 if remaining["skills"]
@@ -783,6 +799,9 @@ def run_research_workflow(
     skill_version: str | None = None,
     auto_skills: str | None = None,
     omit_skill: str | None = None,
+    skill_requires: Mapping[str, Sequence[str]] | None = None,
+    query_vector: Sequence[float] | None = None,
+    skill_vectors: Mapping[str, Sequence[float]] | None = None,
     video_client: Any = None,
     video_model: str | None = None,
     video_observation_refs: Sequence[str] = (),
@@ -816,13 +835,23 @@ def run_research_workflow(
     ):
         raise ResearchGitError("choose one workflow skill mode")
     automatic = None
-    if omit_skill is not None and auto_skills is None:
-        raise ResearchGitError("omitting a member requires automatic skills")
+    if auto_skills is None and any(
+        value is not None
+        for value in (omit_skill, skill_requires, query_vector, skill_vectors)
+    ):
+        raise ResearchGitError("composition options require automatic skills")
     if auto_skills is not None:
         from .skill_library import SkillLibrary
 
         automatic = SkillLibrary(repository)._retrieve_roles(
-            task, auto_skills, sorted(_SKILL_ROLES), 3, _SKILL_BUDGET
+            task,
+            auto_skills,
+            sorted(_SKILL_ROLES),
+            3,
+            _SKILL_BUDGET,
+            skill_requires=skill_requires,
+            query_vector=query_vector,
+            skill_vectors=skill_vectors,
         )
     skill = None
     if trial_skill is not None:

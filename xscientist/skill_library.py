@@ -6,7 +6,7 @@ import difflib
 import hashlib
 import re
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -679,9 +679,21 @@ class SkillLibrary:
         role: str = "inspector",
         limit: int = 3,
         budget_tokens: int = 1536,
+        skill_requires: Mapping[str, Sequence[str]] | None = None,
+        query_vector: Sequence[float] | None = None,
+        skill_vectors: Mapping[str, Sequence[float]] | None = None,
     ) -> dict:
         """Return complete verified templates and host-only match explanations."""
-        return self._retrieve_roles(task, domain, (role,), limit, budget_tokens)[role]
+        return self._retrieve_roles(
+            task,
+            domain,
+            (role,),
+            limit,
+            budget_tokens,
+            skill_requires=skill_requires,
+            query_vector=query_vector,
+            skill_vectors=skill_vectors,
+        )[role]
 
     def _retrieve_roles(
         self,
@@ -690,6 +702,10 @@ class SkillLibrary:
         roles: Sequence[str],
         limit: int,
         budget_tokens: int,
+        *,
+        skill_requires: Mapping[str, Sequence[str]] | None = None,
+        query_vector: Sequence[float] | None = None,
+        skill_vectors: Mapping[str, Sequence[float]] | None = None,
     ) -> dict:
         from .skill_retrieval import compose_skills
 
@@ -717,6 +733,9 @@ class SkillLibrary:
                     role=role,
                     limit=limit,
                     budget_tokens=budget_tokens,
+                    requires=skill_requires,
+                    query_vector=query_vector,
+                    skill_vectors=skill_vectors,
                 )
                 for match in result["matches"]:
                     match["selection_ref"] = pins[match["version_ref"]]

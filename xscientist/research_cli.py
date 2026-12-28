@@ -470,7 +470,7 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    from .skill_cli import add_skill_commands
+    from .skill_cli import add_skill_commands, add_skill_requirements
     from .video_cli import add_video_commands
 
     add_skill_commands(subparsers)
@@ -1971,6 +1971,7 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
         "--omit-skill", metavar="VERSION",
         help="Remove one leaf from an automatic composition for an isolated comparison."
     )
+    add_skill_requirements(workflow_run)
     video = workflow_run.add_argument_group("bounded video review")
     video.add_argument(
         "--video-model",
@@ -4529,6 +4530,8 @@ def main(
                     raise ResearchGitError(
                         "could not initialize the workflow video model"
                     ) from exc
+            from .skill_graph import parse_requirements
+
             report = run_research_workflow(
                 args.repo,
                 run_id=args.run_id,
@@ -4542,6 +4545,7 @@ def main(
                 skill_version=args.skill_version,
                 auto_skills=args.auto_skills,
                 omit_skill=args.omit_skill,
+                skill_requires=parse_requirements(args.requires) if args.requires else None,
                 video_client=video_client,
                 video_model=video_model,
                 video_observation_refs=args.video_observation_refs,

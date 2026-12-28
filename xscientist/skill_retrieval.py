@@ -5,51 +5,22 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-
-from ai_scientist.utils.semantic_memory import estimate_text_tokens
+from collections.abc import Mapping, Sequence
 
 from .research_git import ResearchGitError
+from .skill_graph import compose_ranked
+from .skill_semantic import (
+    ACTIONS,
+    CONCEPTS,
+    GENERIC,
+    VISUAL,
+    PrecomputedEmbeddings,
+    concept_similarity,
+    terms,
+)
 
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _ROLE_TYPE = {"inspector": "procedure_template", "repair_planner": "repair_strategy"}
-_CONTEXT = ("skill_id", "domain", "version_ref", "skill_artifact_hash", "markdown")
-
-# Deliberately small vocabulary. Keep unknown terms for literal name matches.
-_ALIASES = {
-    "inspect": "check checks checking inspect inspector inspection review audit verify validate compare 检查 评估 分析 检验 核对 核查 审查 复核 对照 比对 验证",
-    "repair": "fix fixes repair recover recovery retry debug troubleshoot 修复 修正 修补 补救 恢复 重试 排错 纠正",
-    "video": "videos frame frames footage clip clips timestamp timestamps 视频 录像 录屏 帧 画面 镜头 时间戳",
-    "calibrate": "calibration calibrated calibrating 校准 标定 校验 校正",
-    "sample": "samples sampling sampled 样本 采样 抽样",
-    "measure": "measurement measurements measuring 测量 量测",
-    "repeat": "replicate replication repeated 重复 复测 复现",
-    "evidence": "source sources observation observations 证据 观测 来源",
-    "failure": "failed fails failures error errors regression 失败 故障 错误 回归",
-    "execute": "execution run action actions 执行 运行",
-    "timeout": "timeout 超时",
-}
-_ALIASES_BY_WORD = {
-    word: concept for concept, aliases in _ALIASES.items() for word in aliases.split()
-}
-_HAN = re.compile(
-    "|".join(
-        sorted((w for w in _ALIASES_BY_WORD if not w.isascii()), key=len, reverse=True)
-    )
-)
-_ACTIONS = {"inspect", "repair", "execute"}
-_FILLER = set(
-    "a an the and or to for of in on this these that with against using please help me task skill skills results result data procedure template strategy 请 需要 帮我 数据 结果 任务 技能".split()
-)
-
-
-def _terms(text: str) -> set[str]:
-    normalized = unicodedata.normalize("NFKC", text).casefold()
-    normalized = _HAN.sub(lambda m: f" {_ALIASES_BY_WORD[m[0]]} ", normalized)
-    return {
-        _ALIASES_BY_WORD.get(word, word)
-        for word in re.findall(r"[a-z0-9]+|[\u3400-\u9fff]{2,}", normalized)
-        if word not in _FILLER
-    }
 
 
 def _slug(value: object) -> bool:
@@ -112,7 +83,7 @@ def _induced_terms(induction: dict | None) -> set[str]:
     count = induction.get("run_count")
     if type(count) is not int or not 2 <= count <= 8 or not isinstance(steps, list):
         return set()
-    terms = {step for step in steps if isinstance(step, str) and step in _ACTIONS}
+    terms = {step for step in steps if isinstance(step, str) and step in ACTIONS}
     if "video.inspect" in steps:
         terms.update(("inspect", "video"))
     return terms
@@ -132,32 +103,50 @@ def _procedure(markdown: str) -> str:
 
 
 def _match(
-    candidate: dict, task: str, query: set[str], role: str, procedure: str
+    candidate: dict,
+    task: str,
+    query: set[str],
+    role: str,
+    procedure: str,
+    embeddings: PrecomputedEmbeddings,
 ) -> dict | None:
     name = candidate["skill_id"]
-    name_terms = _terms(name)
-    # Repeated guard language and step numbers cannot establish relevance.
-    procedure_terms = (
-        _terms(procedure.partition("## failure handling")[0]) & _ALIASES.keys()
-    )
+    name_terms = terms(name)
+    # Neither generic guard language nor the numbering of steps is a topic.
+    procedure_terms = set()
+    body = procedure.partition("## failure handling")[0]
+    for sentence in re.split(r"[。.!?]", body):
+        features = terms(sentence)
+        # "Sampled video frames" does not mean a sample-review procedure.
+        if "video" in features:
+            features.discard("sample")
+        procedure_terms.update(features & (CONCEPTS | ACTIONS))
     if candidate["skill_type"] == "repair_strategy":
         procedure_terms.update(("repair", "failure"))
     exact = re.search(r"(?<![a-z0-9-])" + re.escape(name) + r"(?![a-z0-9-])", task)
-    topics = query - _ACTIONS
-    if topics and not name_terms - _ACTIONS:
+    topics = query - GENERIC
+    if not name_terms - GENERIC and "-" not in name:
         exact = False
+    if not topics and not exact:
+        return None
     named = topics & name_terms
     described = topics & procedure_terms
-    actions = query & _ACTIONS & (name_terms | procedure_terms)
-    # A generic verb cannot turn an unrelated subject into a match.
-    if not (exact or named or described or (actions and not topics)):
+    actions = query & ACTIONS & (name_terms | procedure_terms)
+    semantic = concept_similarity(query, name_terms, procedure_terms)
+    embedded = embeddings.similarity(candidate["skill_artifact_hash"])
+    # Keep imprecise semantic neighbors and weak external vectors from
+    # triggering a dispatch without a literal topic match.
+    if not (exact or named or described or semantic >= 0.4 or embedded >= 0.85):
         return None
     health = candidate["health"]
     samples, failures = health["samples"], health["failures"]
     signals = {
         "exact_id": 128 if exact else 0,
         "name_terms": 18 * min(3, len(named)),
-        "procedure_terms": 10 * min(3, len(described)),
+        "procedure_terms": 10
+        * min(3, len(described - VISUAL) + bool(described & VISUAL)),
+        "semantic_similarity": round(12 * semantic) if semantic >= 0.4 else 0,
+        "embedding_similarity": round(20 * embedded) if embedded >= 0.85 else 0,
         "operation": 8 if actions else 0,
         "role_fit": 10 if candidate["skill_type"] == _ROLE_TYPE[role] else 0,
         "shared_steps": 6 if query & _induced_terms(candidate.get("induction")) else 0,
@@ -168,6 +157,8 @@ def _match(
         "skill_id": name,
         "version_ref": candidate["version_ref"],
         "score": sum(signals.values()),
+        "semantic_score": semantic,
+        **({"embedding_score": embedded} if embedded else {}),
         "reasons": [reason for reason, points in signals.items() if points],
         "samples": samples,
         "failures": failures,
@@ -182,12 +173,18 @@ def compose_skills(
     role: str = "inspector",
     limit: int = 3,
     budget_tokens: int = 1536,
+    requires: Mapping[str, Sequence[str]] | None = None,
+    query_vector: Sequence[float] | None = None,
+    skill_vectors: Mapping[str, Sequence[float]] | None = None,
 ) -> dict:
     """Rank SkillLibrary.show results enriched with type and recent usage.
 
     The caller verifies the stored history and CAS bytes. Only the complete
     `skills` array enters role context. Match explanations stay on the host and
     never include query terms. No field is sent for an empty selection.
+
+    Optionally supply a query vector and precomputed vectors keyed by the
+    exact skill_artifact_hash. Missing entries use the offline matcher alone.
     """
     if (
         not isinstance(candidates, list)
@@ -205,7 +202,9 @@ def compose_skills(
         raise ResearchGitError("invalid automatic Skill retrieval request")
 
     task = unicodedata.normalize("NFKC", task).casefold()
-    query = _terms(task)
+    query = terms(task)
+    embeddings = PrecomputedEmbeddings(query_vector, skill_vectors)
+    eligible = {}
     ranked = []
     for candidate in candidates:
         if not _eligible(candidate, domain):
@@ -213,32 +212,19 @@ def compose_skills(
         procedure = _procedure(candidate["markdown"])
         if not procedure:
             continue
-        match = _match(candidate, task, query, role, procedure)
+        ref = candidate["version_ref"]
+        if ref in eligible:
+            if eligible[ref][0] != candidate:
+                raise ResearchGitError("ambiguous skill version in retrieval")
+            continue
+        eligible[ref] = (candidate, procedure)
+        match = _match(candidate, task, query, role, procedure, embeddings)
         if match is not None:
             ranked.append((match, candidate, procedure))
     ranked.sort(
         key=lambda row: (-row[0]["score"], row[0]["skill_id"], row[0]["version_ref"])
     )
 
-    skills, matches = [], []
-    procedures = set()
-    estimated_tokens = 0
-    for match, candidate, procedure in ranked:
-        if procedure in procedures or any(
-            row["skill_id"] == candidate["skill_id"]
-            or row["version_ref"] == candidate["version_ref"]
-            for row in skills
-        ):
-            continue
-        context = {key: candidate[key] for key in _CONTEXT}
-        context["mode"] = "automatic"
-        cost = estimate_text_tokens({"skills": [*skills, context]})
-        if cost > budget_tokens:
-            continue
-        skills.append(context)
-        matches.append(match)
-        procedures.add(procedure)
-        estimated_tokens = cost
-        if len(skills) == limit:
-            break
-    return {"skills": skills, "matches": matches, "estimated_tokens": estimated_tokens}
+    return compose_ranked(
+        ranked, eligible, requires=requires, limit=limit, budget_tokens=budget_tokens
+    )
