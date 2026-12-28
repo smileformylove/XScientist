@@ -757,6 +757,10 @@ def _temporal_priority(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return selected
 
 
+class _VideoFrameSelectionError(ResearchGitError):
+    """The supplied evidence and context budget cannot cover all requested refs."""
+
+
 def _build_video_evidence_pack(
     repo: str | Path,
     evidence_ids: Sequence[str],
@@ -861,7 +865,7 @@ def _build_video_evidence_pack(
         queues.append(_temporal_priority(candidates) if candidates else [])
 
     if requested_refs is not None and requested_refs != matched_refs:
-        raise ResearchGitError(
+        raise _VideoFrameSelectionError(
             "exact frame references are absent from the supplied video evidence or context budget"
         )
 

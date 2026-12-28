@@ -67,17 +67,14 @@ class _Timeline:
     pts: array
     keyframes: array
 
-    def seek(self, targets: Sequence[float], end: float) -> FrameSeek | None:
-        """Resolve first-at-or-after targets using actual decoded ticks, never FPS."""
-        base = Fraction(self.record["payload"]["time_base"])
+    @property
+    def time_base(self) -> Fraction:
+        return Fraction(self.record["payload"]["time_base"])
+
+    def resolve_pts(self, targets: Sequence[float], end: float) -> tuple[int, ...]:
+        """Map ordered targets to actual normalized display ticks, retaining repeats."""
+        base = self.time_base
         first = self.pts[0]
-        start_ticks = first + _first_tick(targets[0], base)
-        index = bisect_right(self.keyframes, start_ticks) - 1
-        if index < 0 or self.keyframes[index] <= max(0, first):
-            return None
-        # Round down to a microsecond so that the demuxer cannot seek past the keyframe.
-        micros = math.floor(self.keyframes[index] * base * 1_000_000)
-        seconds, fraction = divmod(micros, 1_000_000)
         expected = []
         for value in targets:
             ticks = first + _first_tick(value, base)
@@ -87,11 +84,24 @@ class _Timeline:
             normalized = self.pts[position] - first
             if float(normalized * base) >= end:
                 break
-            if not expected or normalized != expected[-1]:
-                expected.append(normalized)
+            expected.append(normalized)
+        return tuple(expected)
+
+    def seek(self, targets: Sequence[float], end: float) -> FrameSeek | None:
+        """Resolve first-at-or-after targets using actual decoded ticks, never FPS."""
+        base = self.time_base
+        first = self.pts[0]
+        start_ticks = first + _first_tick(targets[0], base)
+        index = bisect_right(self.keyframes, start_ticks) - 1
+        if index < 0 or self.keyframes[index] <= max(0, first):
+            return None
+        # Round down to a microsecond so that the demuxer cannot seek past the keyframe.
+        micros = math.floor(self.keyframes[index] * base * 1_000_000)
+        seconds, fraction = divmod(micros, 1_000_000)
+        expected = tuple(dict.fromkeys(self.resolve_pts(targets, end)))
         if not expected:
             return None
-        return FrameSeek(f"{seconds}.{fraction:06d}", first, base, tuple(expected))
+        return FrameSeek(f"{seconds}.{fraction:06d}", first, base, expected)
 
 
 def _probe_frames(source: Path, media: dict[str, Any]) -> tuple[str, bytearray]:

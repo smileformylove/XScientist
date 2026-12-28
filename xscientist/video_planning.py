@@ -13,9 +13,11 @@ from .research_vcs import ResearchRepository
 from .video_evidence import (
     TIME_ORIGIN,
     VIDEO_EVIDENCE_PROTOCOLS,
-    _cached_frame_derivation,
+    VIDEO_EVIDENCE_V2,
     _VideoArtifacts,
+    _VideoFrameSelectionError,
     _asset,
+    _build_video_evidence_pack,
     _frame_limit,
     _number,
     _video_evidence,
@@ -25,6 +27,101 @@ from .video_evidence import (
 )
 from .video_inspection import _inspection_records, inspect_video_evidence
 from .video_retrieval import search_video_evidence
+
+_INSPECTION_TOKENS = 4000
+
+
+def _event_frame_refs(
+    repository: ResearchRepository,
+    asset: dict[str, Any],
+    selector: dict[str, Any],
+    targets: list[float],
+    available: dict[tuple[Any, ...], dict[str, Any]],
+    evidence: dict[str, dict[str, Any]],
+    artifacts: _VideoArtifacts,
+) -> dict[str, Any]:
+    """Resolve the entire schedule from validated full-frame evidence or decode it."""
+    times = {timestamp for timestamp, _ in available}
+    if not times or max(times) < targets[-1]:
+        return {}
+    needed = set(targets)
+    proof = {}
+    if not needed <= times:
+        # A later frame is only admissible if the decoded source timeline
+        # proves that no other frame was displayed in between.
+        from .video_timeline import _find_timeline
+
+        timeline = _find_timeline(repository, asset, artifacts)
+        if timeline is None:
+            return {}
+        ticks = timeline.resolve_pts(targets, selector["end_seconds"])
+        if len(ticks) != len(targets):
+            return {}
+        base = timeline.time_base
+        resolved = [float(tick * base) for tick in ticks]
+        if any(
+            target in times and target != pts for target, pts in zip(targets, resolved)
+        ):
+            # A supposedly exact frame contradicts the source timeline.
+            return {}
+        needed = set(resolved)
+        if not needed <= times:
+            return {}
+        proof["timeline_ref"] = timeline.record["object_id"]
+
+    # The available map deduplicates by (timestamp, hash). A second hash for
+    # any required PTS invalidates even a prior, identically scheduled sample.
+    if sum(timestamp in needed for timestamp, _ in available) != len(needed):
+        return {}
+    # Prefer a single matching derivation. Otherwise take the evidence
+    # covering the most remaining points, breaking ties by stable object ID.
+    groups = {}
+    for ref, payload in evidence.items():
+        rows = {
+            frame["timestamp_seconds"]: frame
+            for frame in payload["frames"]
+            if frame["timestamp_seconds"] in needed
+        }
+        if rows:
+            groups[ref] = rows
+    refs = []
+    while needed:
+        ref = min(
+            groups,
+            key=lambda key: (
+                -len(groups[key].keys() & needed),
+                evidence[key]["protocol_kind"] != VIDEO_EVIDENCE_V2
+                or evidence[key]["selector"] != selector
+                or evidence[key]["sampling"]["requested_seconds"] != targets,
+                key,
+            ),
+        )
+        rows = groups.pop(ref)
+        refs.extend(
+            {"evidence_id": ref, **row} for ts, row in rows.items() if ts in needed
+        )
+        needed.difference_update(rows)
+    refs.sort(key=lambda frame: frame["timestamp_seconds"])
+    ids = sorted({row["evidence_id"] for row in refs})
+    for digest in {frame["artifact_hash"] for frame in refs}:
+        artifacts.frame_bytes(digest)
+    if len(ids) > 1:
+        # Never trade a missing event frame for a cache hit. A fragmented
+        # manifest with several long annotations can exceed the VLM budget.
+        try:
+            pack = _build_video_evidence_pack(
+                repository.path,
+                ids,
+                frame_refs=refs,
+                artifacts=artifacts,
+                max_frames=len(refs),
+                budget_tokens=_INSPECTION_TOKENS,
+            )
+        except _VideoFrameSelectionError:
+            return {}
+        if pack["frame_count"] != len(refs):
+            return {}
+    return {"frame_refs": refs, "evidence_ids": ids, **proof}
 
 
 def plan_video_inspection(
@@ -82,6 +179,7 @@ def plan_video_inspection(
     )
     artifacts.path(source["content_hash"])
     available: dict[tuple[Any, ...], dict[str, Any]] = {}
+    event_evidence = {}
     for item in _video_objects(repository, "evidence"):
         payload = item["payload"]
         if (
@@ -94,6 +192,8 @@ def plan_video_inspection(
         _video_evidence(repository, item)
         for frame in payload["frames"]:
             if start <= frame["timestamp_seconds"] < end:
+                if event_index_id is not None:
+                    event_evidence[item["object_id"]] = payload
                 key = (frame["timestamp_seconds"], frame["artifact_hash"])
                 available.setdefault(key, {**frame, "evidence_id": item["object_id"]})
     prior, omitted_receipts = _inspection_records(
@@ -143,10 +243,8 @@ def plan_video_inspection(
             "time_origin": TIME_ORIGIN,
             "stream_index": source["media"]["stream_index"],
         }
-        # Reuse the exact schedule, including targets that collapsed to one PTS.
-        # Density-based matching could replace a flash with a nearby dark frame.
-        cached = _cached_frame_derivation(
-            repository, asset, selector, targets, artifacts, explicit=True
+        cached = _event_frame_refs(
+            repository, asset, selector, targets, available, event_evidence, artifacts
         )
         action = {
             **event,
@@ -161,11 +259,8 @@ def plan_video_inspection(
         if cached:
             action.update(
                 tool="inspect_existing_evidence",
-                evidence_ids=[cached["object_id"]],
-                frame_refs=[
-                    {"evidence_id": cached["object_id"], **row}
-                    for row in cached["payload"]["frames"]
-                ],
+                max_frames=len(cached["frame_refs"]),
+                **cached,
             )
         else:
             action.update(tool="sample_interval", evidence_ids=[])
@@ -428,6 +523,8 @@ def run_video_inspection(
                 end_seconds=action["end_seconds"],
                 max_frames=action["max_frames"],
                 requested_seconds=action["target_seconds"] if "event" in plan else None,
+                # A rejected event cache can include a conflicting full schedule.
+                reuse_frames="event" not in plan,
                 allow_seek_fallback=(
                     preparation["decode_operations"] + remaining_decodes + 2
                     <= max_decodes
@@ -508,6 +605,7 @@ def run_video_inspection(
         client=client,
         model=model,
         max_frames=max_frames,
+        budget_tokens=_INSPECTION_TOKENS,
         frame_refs=refs,
         commit=commit,
         structured=structured,
