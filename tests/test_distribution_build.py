@@ -223,8 +223,10 @@ class DistributionBuildTests(unittest.TestCase):
                 "xscientist/skill_cli.py",
                 "xscientist/skill_distill.py",
                 "xscientist/skill_evaluation.py",
+                "xscientist/skill_health.py",
                 "xscientist/skill_library.py",
                 "xscientist/skill_lifecycle.py",
+                "xscientist/skill_retrieval.py",
                 "ai_scientist/protocol/video.py",
                 "ai_scientist/protocol/schemas/video_asset.schema.json",
                 "ai_scientist/protocol/schemas/video_evidence.schema.json",
@@ -470,12 +472,19 @@ class DistributionBuildTests(unittest.TestCase):
                         "from ai_scientist.resources import ("
                         "bfts_config_path, resolve_bfts_config_path); "
                         "from xscientist.skill_cli import run_skill_command; "
-                        "from xscientist.skill_distill import distill_skill; "
+                        "from xscientist.skill_distill import distill_skill, distill_skills; "
                         "from xscientist.skill_evaluation import evaluate_skill_pair; "
+                        "from xscientist.skill_health import skill_health; "
                         "from xscientist.skill_library import SkillLibrary; "
                         "from xscientist.skill_lifecycle import reduce_skill_history; "
+                        "from xscientist.skill_retrieval import compose_skills; "
+                        "from xscientist.research_workflow import research_workflow_contracts; "
                         "from ai_scientist.protocol.schemas import load_schema; "
                         "assert 'previous_ref' in load_schema('skill_event')['required']; "
+                        "assert 'induction' in load_schema('skill_event')['$defs']; "
+                        "assert all(map(callable, (distill_skills, compose_skills, skill_health))); "
+                        "assert 'skills' in research_workflow_contracts(auto_skills=True)"
+                        "['roles']['inspector']['input_schema']['properties']; "
                         "assert run_project is project; "
                         "assert resolve_bfts_config_path('bfts_config.yaml') "
                         "== bfts_config_path('default')"

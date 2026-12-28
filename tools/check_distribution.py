@@ -72,8 +72,10 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "xscientist/skill_cli.py",
             "xscientist/skill_distill.py",
             "xscientist/skill_evaluation.py",
+            "xscientist/skill_health.py",
             "xscientist/skill_library.py",
             "xscientist/skill_lifecycle.py",
+            "xscientist/skill_retrieval.py",
             "ai_scientist/protocol/video.py",
             "ai_scientist/protocol/schemas/video_asset.schema.json",
             "ai_scientist/protocol/schemas/video_evidence.schema.json",
@@ -235,10 +237,12 @@ from xscientist.cli import main as cli_main
 from xscientist.research_authority import require_independent_evaluator
 from xscientist.research_workflow import research_workflow_contracts
 from xscientist.skill_cli import add_skill_commands, run_skill_command
-from xscientist.skill_distill import distill_skill
+from xscientist.skill_distill import distill_skill, distill_skills
 from xscientist.skill_evaluation import evaluate_skill_pair
+from xscientist.skill_health import skill_health
 from xscientist.skill_library import SkillLibrary
 from xscientist.skill_lifecycle import reduce_skill_history
+from xscientist.skill_retrieval import compose_skills
 from xscientist.video_alignment import align_video_events
 from xscientist.video_catalog import list_video_observations
 from xscientist.video_crops import crop_video_evidence
@@ -262,10 +266,11 @@ assert all(callable(item) for item in (
 ))
 assert callable(require_independent_evaluator)
 assert all(callable(item) for item in (
-    add_skill_commands, run_skill_command, distill_skill, evaluate_skill_pair,
-    SkillLibrary, reduce_skill_history,
+    add_skill_commands, run_skill_command, distill_skill, distill_skills,
+    evaluate_skill_pair, skill_health, SkillLibrary, reduce_skill_history, compose_skills,
 ))
 assert "skill_event" in available_schemas()
+assert "induction" in load_schema("skill_event")["$defs"]
 skill_validator = schema_validator("skill_event")
 selection = {
     "protocol_kind": "xscientist.skill-event.v1",
@@ -286,6 +291,7 @@ assert "clock" in load_schema("research_run")["properties"]
 assert "run_snapshot_hash" in load_schema("video_replay_grant")["required"]
 assert "events" in load_schema("video_replay")["required"]
 assert "skill" in research_workflow_contracts(skill=True)["roles"]["inspector"]["input_schema"]["required"]
+assert "skills" in research_workflow_contracts(auto_skills=True)["roles"]["inspector"]["input_schema"]["properties"]
 assert "video" in research_workflow_contracts(video=True)["roles"]["judge"]["input_schema"]["required"]
 assert load_schema("manifest")["type"] == "object"
 assert "context_pack" in available_schemas()
@@ -313,10 +319,11 @@ assert demo_exit == 0
 assert demo["provider_used"] is False and demo["network_used"] is False
 assert demo["cost_usd"] == 0.0 and demo["dag"]["integrity_ok"] is True
 assert demo["autopilot_fixture"]["resumable"] is True
-skill_output = io.StringIO()
-with contextlib.redirect_stdout(skill_output):
-    assert cli_main(["research", "skill", "list", "--repo", str(demo_root), "--json"]) == 0
-assert json.loads(skill_output.getvalue())["skills"] == []
+for skill_args in (["list"], ["retrieve", "--domain", "samples", "--task", "check data"]):
+    skill_output = io.StringIO()
+    with contextlib.redirect_stdout(skill_output):
+        assert cli_main(["research", "skill", *skill_args, "--json", "--repo", str(demo_root)]) == 0
+    assert json.loads(skill_output.getvalue())["skills"] == []
 status_output = io.StringIO()
 with contextlib.redirect_stdout(status_output):
     status_exit = cli_main(["status", str(demo_root), "--json"])
