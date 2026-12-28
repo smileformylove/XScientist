@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from .research_git import ResearchGitError
-from .video_evidence import _frame_limit, _number
+from .video_evidence import _frame_limit, _number, _uniform_selection
 
 
 def _interval(row: dict, start: float, end: float) -> tuple[float, float] | None:
@@ -111,7 +111,7 @@ def event_sampling(
     add(round(first + 0.1, 9))
     # Alternate distant coarse samples with further ranked events. Ties favor
     # earlier times, and the half-open grid never proposes the end boundary.
-    grid = [start + width * (i / max_frames) for i in range(max_frames)]
+    grid = _uniform_selection(start, end, max_frames)
     while len(points) < max_frames:
         coarse = add(max(grid, key=distance))
         if not next_onset() and not coarse:

@@ -414,6 +414,15 @@ def _first_tick(seconds: float, time_base: Fraction) -> int:
     return tick + int(float(tick * time_base) < seconds)
 
 
+def _uniform_selection(start: float, end: float, count: int) -> list[float]:
+    # Interpolate decimal boundaries exactly before rounding once to float.
+    # The v1 manifest retains the original float formula for compatibility.
+    # Otherwise a computed 2.3000000000000003 would miss the frame at 2.3s.
+    left = Fraction(str(start))
+    step = (Fraction(str(end)) - left) / count
+    return [float(left + index * step) for index in range(count)]
+
+
 def _stream_time_base(value: str) -> Fraction:
     if not re.fullmatch(r"[1-9]\d{0,9}/[1-9]\d{0,9}", value):
         raise ResearchGitError("frame selection requires a positive video time base")
@@ -469,9 +478,10 @@ def _extract_frames(
             f"settb=expr={stream_base},setpts=PTS-{origin},"
             f"trim=start_pts={_first_tick(start, stream_base)}:end_pts={end_pts}"
         )
+        points = requested_seconds or _uniform_selection(start, end, count)
         selection = "+".join(
             f"gte(pts,{tick})*(isnan(prev_selected_pts)+lt(prev_selected_pts,{tick}))"
-            for tick in (_first_tick(point, stream_base) for point in targets)
+            for tick in (_first_tick(point, stream_base) for point in points)
         )
     filters = f"{interval},select='{selection}',scale=768:768:force_original_aspect_ratio=decrease,showinfo"
     output = _run_media_tool(
@@ -611,7 +621,13 @@ def record_video_evidence(
             from .video_timeline import _find_timeline
 
             timeline = _find_timeline(repository, asset, artifacts)
-            seek = timeline.seek(targets, end) if timeline else None
+            seek = (
+                timeline.seek(
+                    targets if explicit else _uniform_selection(start, end, count), end
+                )
+                if timeline
+                else None
+            )
             options = dict(
                 start=start, end=end, count=count, stream_index=selector["stream_index"]
             )

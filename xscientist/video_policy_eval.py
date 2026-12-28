@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -14,11 +15,13 @@ from .research_git import ResearchGitError
 from .research_vcs import ResearchRepository
 from .video_evidence import (
     _extract_frames,
+    _probe_video,
     _run_media_tool,
     prepare_video_evidence_prompt,
     record_video_evidence,
     register_video_asset,
 )
+from .video_focus import event_sampling
 from .video_inspection import _sent_pack
 from .video_observation import parse_video_response
 from .video_retrieval import search_video_evidence
@@ -26,7 +29,8 @@ from .video_retrieval import search_video_evidence
 VIDEO_POLICY_EVAL_PROTOCOL = "xscientist.video-policy-eval.v1"
 _FPS = 20
 _DURATION = 4
-_POLICIES = ("uniform", "triggered")
+_STREAM_BASE = Fraction(1, 1000)
+_POLICIES = ("uniform", "triggered", "ranked_event")
 _LIMITS = {"frames": 12, "decodes": 2, "calls": 2}
 # Each coarse log window is paired with the *same* set of offsets, including
 # events outside the window and an empty control. Positions are zero-based.
@@ -58,6 +62,8 @@ def _render(path: Path, onset: int, length: int) -> None:
         ],
         timeout=20,
     )
+    if _probe_video(path)["time_base"] != str(_STREAM_BASE):
+        raise ResearchGitError("unexpected time base for video evaluation fixture")
 
 
 def _bright_points(frames: list[tuple[Path, float]]) -> list[float]:
@@ -71,34 +77,56 @@ def _bright_points(frames: list[tuple[Path, float]]) -> list[float]:
     return points
 
 
+def _schedule(
+    policy: str, trigger: tuple[float, float]
+) -> list[tuple[float, float, int, list[float] | None]]:
+    """Give the ranked policy only the same coarse log window as the two-pass arm."""
+    budget = _LIMITS["frames"]
+    if policy == "uniform":
+        return [(0, _DURATION, budget, None)]
+    if policy == "triggered":
+        return [(0, _DURATION, budget - 4, None), (*trigger, 4, None)]
+    if policy != "ranked_event":
+        raise ResearchGitError("unknown video evaluation policy")
+    cue = {"segment_index": 0, "start_seconds": trigger[0], "end_seconds": trigger[1]}
+    plan = event_sampling(
+        [cue], start=0, end=_DURATION, max_frames=budget, relations=[]
+    )
+    targets = plan["target_seconds"]
+    if not 1 <= len(targets) <= budget:
+        raise ResearchGitError("event sampling exceeded the evaluation frame budget")
+    return [(0, _DURATION, len(targets), targets)]
+
+
 def _sample(source: Path, policy: str, trigger: tuple[float, float]) -> dict[str, Any]:
     """Charge attempted decodes and actual local observation batches separately."""
-    rounds = {
-        "uniform": [(0, _DURATION, _LIMITS["frames"])],
-        "triggered": [(0, _DURATION, _LIMITS["frames"] - 4), (*trigger, 4)],
-    }[policy]
+    requested: list[float] = []
     sampled: list[float] = []
     bright: list[float] = []
     decodes = calls = 0
     error = None
     try:
-        for start, end, count in rounds:
+        for start, end, count, targets in _schedule(policy, trigger):
             with tempfile.TemporaryDirectory(dir=source.parent) as directory:
                 decodes += 1
-                frames, _ = _extract_frames(
+                frames, times = _extract_frames(
                     source,
                     Path(directory),
                     start=start,
                     end=end,
                     count=count,
                     stream_index=0,
+                    stream_base=_STREAM_BASE,
+                    requested_seconds=targets,
                 )
+                requested.extend(times)
                 sampled.extend(timestamp for _, timestamp in frames)
                 calls += 1
                 bright.extend(_bright_points(frames))
     except (OSError, ResearchGitError):
         error = "sampling_failed"
     return {
+        "requested_seconds": requested,
         "sampled_seconds": sampled,
         "bright_seconds": bright,
         "frames": len(sampled),
@@ -215,7 +243,7 @@ def _protocol_probes(root: Path, source: Path) -> dict[str, bool]:
 
 
 def evaluate_video_policies() -> dict[str, Any]:
-    """Compare two fixed schedules using synthetic FFV1 clips and actual decoded PNGs."""
+    """Compare three policies using synthetic FFV1 clips and actual decoded PNGs."""
     for tool in ("ffmpeg", "ffprobe", "git"):
         if shutil.which(tool) is None:
             raise ResearchGitError(f"{tool} is required for video policy evaluation")
@@ -259,6 +287,7 @@ def evaluate_video_policies() -> dict[str, Any]:
         "limits_per_case": dict(_LIMITS),
         "fixture": {
             "fps": _FPS,
+            "time_base": str(_STREAM_BASE),
             "duration_seconds": _DURATION,
             "ffmpeg": version.splitlines()[0],
             "pillow": Image.__version__,
@@ -271,7 +300,8 @@ def evaluate_video_policies() -> dict[str, Any]:
         "model_accuracy": None,
         "limitations": (
             "Synthetic sampling only. Uniform uses 12 frames, triggered uses 8 then 4 "
-            "inside the supplied coarse window. Calls count local pixel batches. "
+            "inside the supplied coarse window. Ranked event uses the same cue "
+            "and one nonuniform pass. Calls count local pixel batches. "
             "Decode attempts and repeated timestamps are counted per case. Rates exclude "
             "failed trials and onset error covers hits only. Protocol probes are separate "
             "from policy budgets. No model or scientific claim was evaluated."
