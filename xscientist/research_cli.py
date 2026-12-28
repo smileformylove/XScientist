@@ -1936,6 +1936,9 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     workflow_contracts.add_argument(
         "--video", action="store_true", help="Show the opt-in video review contracts."
     )
+    workflow_contracts.add_argument(
+        "--skill", action="store_true", help="Show opt-in advisory skill contracts."
+    )
     workflow_run = workflow_subparsers.add_parser(
         "run", help="Let the coordinator choose the next step after each role result."
     )
@@ -1948,6 +1951,13 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
         "--record-clock",
         action="store_true",
         help="Store monotonic step receipt times for offline alignment. No screen or audio capture.",
+    )
+    skills = workflow_run.add_mutually_exclusive_group()
+    skills.add_argument(
+        "--trial-skill", metavar="VERSION", help="Try one candidate or reusable skill in a review."
+    )
+    skills.add_argument(
+        "--skill-version", metavar="VERSION", help="Require the exact currently selected skill."
     )
     video = workflow_run.add_argument_group("bounded video review")
     video.add_argument(
@@ -4490,7 +4500,9 @@ def main(
 
         if args.command == "workflow":
             if args.workflow_command == "contracts":
-                contracts = research_workflow_contracts(video=args.video)
+                contracts = research_workflow_contracts(
+                    video=args.video, skill=args.skill
+                )
                 selected = contracts["roles"][args.role] if args.role else contracts
                 print(json.dumps(selected, indent=2, ensure_ascii=False))
                 return 0
@@ -4513,6 +4525,8 @@ def main(
                 responder=_workflow_model_responder(args.model),
                 max_dispatches=args.max_dispatches,
                 record_clock=args.record_clock,
+                trial_skill=args.trial_skill,
+                skill_version=args.skill_version,
                 video_client=video_client,
                 video_model=video_model,
                 video_observation_refs=args.video_observation_refs,

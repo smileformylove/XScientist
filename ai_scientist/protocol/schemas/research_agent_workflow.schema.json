@@ -61,7 +61,20 @@
         }
       }
     },
+    "skill_context": {
+      "type": "object", "additionalProperties": false,
+      "required": ["skill_id", "domain", "version_ref", "skill_artifact_hash", "mode", "markdown"],
+      "properties": {
+        "skill_id": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+        "domain": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+        "version_ref": {"$ref": "#/$defs/id"},
+        "skill_artifact_hash": {"$ref": "#/$defs/digest"},
+        "mode": {"enum": ["selected", "trial"]},
+        "markdown": {"type": "string", "minLength": 1, "maxLength": 6144}
+      }
+    },
     "request": {
+      "dependentSchemas": {"skill": {"properties": {"role": {"enum": ["inspector", "repair_planner"]}}}},
       "type": "object",
       "additionalProperties": false,
       "required": ["protocol_kind", "role", "run_id", "task", "assignment", "target_ids", "available_targets", "context_ref", "context_hash", "context", "recent", "remaining_dispatches"],
@@ -73,6 +86,7 @@
         "assignment": {"$ref": "#/$defs/text"},
         "target_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
         "available_targets": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
+        "skill": {"$ref": "#/$defs/skill_context"},
         "context_ref": {"$ref": "#/$defs/id"},
         "context_hash": {"$ref": "#/$defs/digest"},
         "context": {"$ref": "#/$defs/context"},
