@@ -179,6 +179,12 @@ def aggregate_skill_contributions(
     repository: ResearchRepository, *, studies: Mapping[str, Sequence[str]]
 ) -> dict:
     """Replay a bounded set of run IDs. Accept no caller-supplied scores or reports."""
+    requests = _validate_studies(studies)
+    with _repository_read_lock(repository.path):
+        return _aggregate_snapshot(_StudySnapshot(repository), requests)
+
+
+def _validate_studies(studies: Mapping[str, Sequence[str]]) -> dict:
     if not isinstance(studies, Mapping) or not 1 <= len(studies) <= 32:
         raise ResearchGitError("expected 1 to 32 skill studies keyed by full run ID")
     requests = {}
@@ -189,33 +195,35 @@ def aggregate_skill_contributions(
             raise ResearchGitError("each workflow run must belong to one study")
         requests[full] = runs
         used.update((full, *runs))
+    return requests
 
+
+def _aggregate_snapshot(repo: _StudySnapshot, requests: dict) -> dict:
+    """Evaluate validated studies while sharing the caller's read lease."""
     sources, identities, groups = [], {}, defaultdict(lambda: defaultdict(list))
     actions = set()
-    with _repository_read_lock(repository.path):
-        repo = _StudySnapshot(repository)
-        for full, arms in sorted(requests.items()):
-            report = _evaluate_snapshot(repo, full_run=full, ablated_runs=arms)
-            for side in [
-                report["full"],
-                *(pair["ablated"] for pair in report["comparisons"]),
-            ]:
-                if actions.intersection(side["action_refs"]):
-                    raise ResearchGitError("skill studies cannot share action receipts")
-                actions.update(side["action_refs"])
-            sources.append(
-                {
-                    "full_run": full,
-                    "ablated_runs": list(arms),
-                    "case_hash": report["case_hash"],
-                    "report_hash": report["report_hash"],
-                }
-            )
-            for pair in report["comparisons"]:
-                identity = _identity(report, pair)
-                key = digest(identity)
-                identities[key] = identity
-                groups[key][report["case_hash"]].append(_observation(report, pair))
+    for full, arms in sorted(requests.items()):
+        report = _evaluate_snapshot(repo, full_run=full, ablated_runs=arms)
+        for side in [
+            report["full"],
+            *(pair["ablated"] for pair in report["comparisons"]),
+        ]:
+            if actions.intersection(side["action_refs"]):
+                raise ResearchGitError("skill studies cannot share action receipts")
+            actions.update(side["action_refs"])
+        sources.append(
+            {
+                "full_run": full,
+                "ablated_runs": list(arms),
+                "case_hash": report["case_hash"],
+                "report_hash": report["report_hash"],
+            }
+        )
+        for pair in report["comparisons"]:
+            identity = _identity(report, pair)
+            key = digest(identity)
+            identities[key] = identity
+            groups[key][report["case_hash"]].append(_observation(report, pair))
     result = {
         "protocol_kind": "xscientist.skill-contribution-statistics.v1",
         "study_count": len(sources),

@@ -697,6 +697,11 @@ class _Workflow:
                             "matches": result["matches"],
                             "estimated_tokens": result["estimated_tokens"],
                             **(
+                                {"dependency_hash": result["dependency_hash"]}
+                                if "dependency_hash" in result
+                                else {}
+                            ),
+                            **(
                                 {"requires": result["requires"]}
                                 if "requires" in result
                                 else {}
@@ -811,10 +816,20 @@ def _composition_controls(
         "base_hash": canonical_content_hash(controls),
         "requires": requires,
     }
+    if any("dependency_hash" in result for result in automatic.values()):
+        binding.update(
+            requires={},
+            dependency_hash=automatic["inspector"]["dependency_hash"],
+            role_requires={
+                role: result.get("requires", {}) for role, result in automatic.items()
+            },
+        )
     if omitted is None:
         return binding, automatic
     if not any(len(refs) >= 2 and omitted in refs for refs in versions.values()) or any(
-        omitted in deps for deps in requires.values()
+        omitted in deps
+        for result in automatic.values()
+        for deps in result.get("requires", {}).values()
     ):
         raise ResearchGitError("omit a single leaf version from a selected composition")
     active = {}
@@ -823,6 +838,8 @@ def _composition_controls(
             key: [item for item in result[key] if item["version_ref"] != omitted]
             for key in ("skills", "matches")
         }
+        if "dependency_hash" in result:
+            remaining["dependency_hash"] = result["dependency_hash"]
         if "requires" in result:
             remaining["requires"] = {
                 child: deps
@@ -852,6 +869,7 @@ def run_research_workflow(
     auto_skills: str | None = None,
     omit_skill: str | None = None,
     auto_improve: bool = False,
+    learn_dependencies: bool = False,
     skill_requires: Mapping[str, Sequence[str]] | None = None,
     query_vector: Sequence[float] | None = None,
     skill_vectors: Mapping[str, Sequence[float]] | None = None,
@@ -894,6 +912,10 @@ def run_research_workflow(
         raise ResearchGitError(
             "automatic revision requires selected or automatic use without omission"
         )
+    if type(learn_dependencies) is not bool or (
+        learn_dependencies and auto_skills is None
+    ):
+        raise ResearchGitError("dependency learning requires automatic skills")
     automatic = None
     if auto_skills is None and any(
         value is not None
@@ -910,6 +932,7 @@ def run_research_workflow(
             3,
             _SKILL_BUDGET,
             skill_requires=skill_requires,
+            learn_dependencies=learn_dependencies,
             query_vector=query_vector,
             skill_vectors=skill_vectors,
         )

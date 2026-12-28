@@ -4572,6 +4572,7 @@ def main(
                 skill_version=args.skill_version,
                 auto_skills=args.auto_skills,
                 omit_skill=args.omit_skill,
+                learn_dependencies=args.learn_dependencies,
                 auto_improve=args.auto_improve,
                 skill_requires=parse_requirements(args.requires) if args.requires else None,
                 video_client=video_client,

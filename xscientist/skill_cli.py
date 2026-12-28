@@ -10,6 +10,11 @@ from .skill_lifecycle import REASON_CODES
 
 def add_skill_requirements(parser: Any) -> None:
     parser.add_argument(
+        "--learn-dependencies",
+        action="store_true",
+        help="Use role-specific prerequisites suggested by verified paired omissions.",
+    )
+    parser.add_argument(
         "--requires",
         action="append",
         default=[],
@@ -72,6 +77,17 @@ def add_skill_commands(subparsers: Any) -> None:
     )
     reflect.add_argument("--version", required=True)
     reflect.add_argument("--run", required=True)
+
+    dependencies = command(
+        "dependencies", "Learn prerequisite suggestions from verified omission studies."
+    )
+    dependencies.add_argument("--domain", required=True)
+    dependencies.add_argument(
+        "--study",
+        action="append",
+        metavar="FULL_RUN=OMISSION_RUN",
+        help="Repeat for each arm, or omit to discover complete studies.",
+    )
 
     statistics = command(
         "statistics",
@@ -172,6 +188,11 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
         return library.improve(args.version, run_id=args.run, commit=not args.no_commit)
     if command == "reflect":
         return library.reflect(args.version, run_id=args.run)
+    if command == "dependencies":
+        return library.dependencies(
+            domain=args.domain,
+            studies=parse_studies(args.study) if args.study else None,
+        )
     if command == "statistics":
         return library.statistics(studies=parse_studies(args.study))
     if command == "contribution":
@@ -192,6 +213,7 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
 
         return library.retrieve(
             skill_requires=parse_requirements(args.requires),
+            learn_dependencies=args.learn_dependencies,
             task=args.task,
             domain=args.domain,
             role=args.role,

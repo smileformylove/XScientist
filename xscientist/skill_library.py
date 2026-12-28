@@ -326,6 +326,23 @@ class _Snapshot(ResearchRepository):
             raise ResearchGitError("workflow does not bind the active skill selection")
         return observed
 
+    def available_skills(self, domain: str) -> tuple[list, dict]:
+        """Resolve currently usable pins under the same lease used for planning."""
+        candidates = []
+        pins = {}
+        for name, events in sorted(self.groups.items()):
+            if events[0]["payload"]["domain"] != domain:
+                continue
+            state = self.verify(name)
+            ref = state["current_ref"]
+            if (
+                state["operating_available"]
+                and state["remaining_events"] > 1 + state["reserved_events"]
+            ):
+                candidates.append(self.read(ref, state))
+                pins[ref] = state["selection_ref"]
+        return candidates, pins
+
     def read(self, ref: str, state: dict) -> dict:
         """Check the exact CAS pointer and bytes before exposing a template."""
         row = self.version(ref)["payload"]
@@ -619,6 +636,14 @@ class SkillLibrary:
 
         return reflect_skill(self.repo, version_ref, run_id=run_id)
 
+    def dependencies(
+        self, *, domain: str, studies: Mapping[str, Sequence[str]] | None = None
+    ) -> dict:
+        """Suggest role-specific prerequisites from verified control runs."""
+        from .skill_learning import learn_skill_dependencies
+
+        return learn_skill_dependencies(self.repo, domain=domain, studies=studies)
+
     def statistics(self, *, studies: Mapping[str, Sequence[str]]) -> dict:
         """Summarize paired omissions across unique cases and exact versions."""
         from .skill_statistics import aggregate_skill_contributions
@@ -779,6 +804,7 @@ class SkillLibrary:
         role: str = "inspector",
         limit: int = 3,
         budget_tokens: int = 1536,
+        learn_dependencies: bool = False,
         skill_requires: Mapping[str, Sequence[str]] | None = None,
         query_vector: Sequence[float] | None = None,
         skill_vectors: Mapping[str, Sequence[float]] | None = None,
@@ -791,6 +817,7 @@ class SkillLibrary:
             limit,
             budget_tokens,
             skill_requires=skill_requires,
+            learn_dependencies=learn_dependencies,
             query_vector=query_vector,
             skill_vectors=skill_vectors,
         )[role]
@@ -803,29 +830,39 @@ class SkillLibrary:
         limit: int,
         budget_tokens: int,
         *,
+        learn_dependencies: bool = False,
         skill_requires: Mapping[str, Sequence[str]] | None = None,
         query_vector: Sequence[float] | None = None,
         skill_vectors: Mapping[str, Sequence[float]] | None = None,
     ) -> dict:
         from .skill_retrieval import compose_skills
 
+        if type(learn_dependencies) is not bool:
+            raise ResearchGitError("expected a boolean dependency learning flag")
+        if skill_requires is not None and not isinstance(skill_requires, Mapping):
+            raise ResearchGitError("expected a bounded skill dependency graph")
         with _repository_read_lock(self.repo.path):
-            snapshot = _Snapshot(self.repo)
-            candidates = []
-            pins = {}
-            for name, events in sorted(snapshot.groups.items()):
-                if events[0]["payload"]["domain"] != domain:
-                    continue
-                state = snapshot.verify(name)
-                ref = state["current_ref"]
-                if (
-                    state["operating_available"]
-                    and state["remaining_events"] > 1 + state["reserved_events"]
-                ):
-                    candidates.append(snapshot.read(ref, state))
-                    pins[ref] = state["selection_ref"]
+            if learn_dependencies:
+                from .skill_learning import _learn_snapshot
+                from .skill_statistics import _StudySnapshot
+
+                snapshot = _StudySnapshot(self.repo)
+            else:
+                snapshot = _Snapshot(self.repo)
+            candidates, pins = snapshot.available_skills(domain)
+            learning = (
+                _learn_snapshot(snapshot, domain, set(pins))
+                if learn_dependencies
+                else None
+            )
             results = {}
             for role in roles:
+                edges = skill_requires
+                if learning and role in learning["role_requires"]:
+                    edges = {
+                        **learning["role_requires"][role],
+                        **(skill_requires or {}),
+                    }
                 result = compose_skills(
                     candidates,
                     task=task,
@@ -833,10 +870,12 @@ class SkillLibrary:
                     role=role,
                     limit=limit,
                     budget_tokens=budget_tokens,
-                    requires=skill_requires,
+                    requires=edges,
                     query_vector=query_vector,
                     skill_vectors=skill_vectors,
                 )
+                if learning:
+                    result["dependency_hash"] = learning["report_hash"]
                 for match in result["matches"]:
                     match["selection_ref"] = pins[match["version_ref"]]
                 results[role] = result
