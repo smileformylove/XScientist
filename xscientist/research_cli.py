@@ -2478,6 +2478,11 @@ def main(
                         f"{row['scientific_status']}  "
                         f"findings={len(row['findings'])}  gaps={len(row['gaps'])}"
                     )
+                    if row.get("omitted_finding_count"):
+                        print(
+                            f"  Replay includes {row['omitted_finding_count']} "
+                            "additional findings from this observation."
+                        )
                     for finding in row["findings"]:
                         print(f"  {_display_text(finding['statement'])}")
                     for gap in row["gaps"]:

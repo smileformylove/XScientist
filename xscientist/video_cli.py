@@ -169,7 +169,18 @@ def add_video_commands(subparsers: Any) -> None:
         default=[],
         help="Repeat to include all sources of a joint inspection. Omit for all assets.",
     )
-    observations.add_argument("--limit", type=int, default=32)
+    observations.add_argument(
+        "--query",
+        help="Rank frame-cited findings for one --asset, for offline workflow replay.",
+    )
+    observations.add_argument("--start", type=float, help="Inclusive with --query.")
+    observations.add_argument("--end", type=float, help="Exclusive with --query.")
+    observations.add_argument(
+        "--budget-tokens", type=int, help="Offline replay budget with --query (4096)."
+    )
+    observations.add_argument(
+        "--limit", type=int, help="List up to 32 by default, or up to 4 with --query."
+    )
     run = commands.add_parser(
         "run",
         help="Retrieve, prepare bounded visual inputs, call a VLM and record execution feedback.",
@@ -191,7 +202,7 @@ def add_video_commands(subparsers: Any) -> None:
             metavar=("X", "Y", "WIDTH", "HEIGHT"),
             help="Normalized rectangle on the sampled frame, measured from the top left.",
         )
-    for command in (plan, run):
+    for command in (plan, run, observations):
         command.add_argument(
             "--event-index", help="Focus on events from this source-bound text index."
         )
@@ -422,10 +433,35 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             args.repo, asset_ids=args.asset, limit=args.limit
         )
     if args.video_command == "observations":
-        from .video_catalog import list_video_observations
+        from .research_git import ResearchGitError
+        from .video_catalog import list_video_observations, search_video_observations
 
+        if args.query is not None:
+            if len(args.asset) != 1:
+                raise ResearchGitError(
+                    "observation search requires exactly one --asset"
+                )
+            return search_video_observations(
+                args.repo,
+                args.asset[0],
+                args.query,
+                start_seconds=args.start if args.start is not None else 0,
+                end_seconds=args.end,
+                event_index_id=args.event_index,
+                limit=args.limit if args.limit is not None else 4,
+                budget_tokens=(
+                    args.budget_tokens if args.budget_tokens is not None else 4096
+                ),
+            )
+        if any(
+            value is not None
+            for value in (args.start, args.end, args.event_index, args.budget_tokens)
+        ):
+            raise ResearchGitError("observation search options require --query")
         return list_video_observations(
-            args.repo, asset_ids=args.asset, limit=args.limit
+            args.repo,
+            asset_ids=args.asset,
+            limit=args.limit if args.limit is not None else 32,
         )
     return {"assets": list_video_assets(args.repo)}
 
