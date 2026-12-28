@@ -224,6 +224,18 @@ def evaluate_skill_pair(
         for steps in (base, test)
     ):
         raise ResearchGitError("both skill evaluation runs must start with a plan")
+    if (
+        base[0]["payload"].get("skill_mode") is not None
+        or test[0]["payload"].get("skill_mode") not in {None, "trial"}
+        or any(
+            "skill_trials" in step["payload"]
+            for trace in (base, test)
+            for step in trace
+        )
+    ):
+        raise ResearchGitError(
+            "paired evaluation requires an isolated single-skill trial"
+        )
     case_hash = base[0]["payload"]["input_hash"]
     if case_hash != test[0]["payload"]["input_hash"]:
         raise ResearchGitError("skill runs must use the same plan input")

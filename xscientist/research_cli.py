@@ -139,8 +139,8 @@ def _workflow_model_responder(model: str) -> Responder:
 def _print_run_goal_view(view: Mapping[str, Any]) -> None:
     def print_steps(steps: Sequence[Mapping[str, Any]], indent: str) -> None:
         for step in steps:
-            trial = step["skill_trial"]
-            if not step["exception"] and trial is None:
+            trials = step.get("skill_trials") or ([step["skill_trial"]] if step["skill_trial"] else [])
+            if not step["exception"] and not trials:
                 continue
             details = [str(step["run_step_ref"])]
             if step["error_code"]:
@@ -149,7 +149,7 @@ def _print_run_goal_view(view: Mapping[str, Any]) -> None:
                 details.append(f"next={step['next_action']}")
             if step["requires_human"]:
                 details.append("requires-human")
-            if trial:
+            for trial in trials:
                 details.append(f"skill={trial['skill_id']} ({trial['use']})")
             if agent_call := step.get("agent_call"):
                 details.append(f"agent={agent_call['role']}")

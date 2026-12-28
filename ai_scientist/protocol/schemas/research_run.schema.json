@@ -51,6 +51,12 @@
         "handoff_step_refs": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"}}
       }
     },
+    "skill_mode": {"enum": ["trial", "selected", "automatic"]},
+    "skill_trials": {
+      "description": "Ordered activations when multiple skills share one action.",
+      "type": "array", "minItems": 2, "maxItems": 3, "uniqueItems": true,
+      "items": {"$ref": "#/properties/skill_trial", "properties": {"use": {"const": "activated"}}}
+    },
     "skill_trial": {
       "type": "object",
       "additionalProperties": false,
@@ -62,6 +68,18 @@
       }
     },
     "step_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  },
+  "dependentSchemas": {
+    "skill_trials": {
+      "not": {"required": ["skill_trial"]},
+      "properties": {
+        "action_ref": {"type": "string"},
+        "step_type": {"enum": ["inspect", "repair", "execute"]}
+      }
+    },
+    "skill_mode": {
+      "properties": {"sequence": {"const": 0}, "step_type": {"const": "plan"}}
+    }
   },
   "if": {
     "required": ["skill_trial"],

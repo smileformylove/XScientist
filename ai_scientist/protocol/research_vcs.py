@@ -1732,6 +1732,9 @@ def research_payload_issues(
             core = {key: value for key, value in payload.items() if key != "step_hash"}
             if payload["step_hash"] != canonical_content_hash(core):
                 issues.append("research run step_hash mismatch")
+            trials = payload.get("skill_trials", [])
+            if len({t["skill_id"] for t in trials}) != len(trials):
+                issues.append("multiple versions of one skill in a single action")
     protocol = payload.get("protocol_kind")
     if isinstance(protocol, str) and protocol.startswith("xscientist.skill-event."):
         if normalized_kind != "source_snapshot":
