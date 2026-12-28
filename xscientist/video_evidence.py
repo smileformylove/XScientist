@@ -483,6 +483,7 @@ def _extract_frames(
     seek: FrameSeek | None = None,
     requested_seconds: list[float] | None = None,
     stream_base: Fraction | None = None,
+    probe: bool = False,
 ) -> tuple[list[tuple[Path, float]], list[float]]:
     targets = requested_seconds or [
         start + (end - start) * index / count for index in range(count)
@@ -523,7 +524,13 @@ def _extract_frames(
             f"gte(pts,{tick})*(isnan(prev_selected_pts)+lt(prev_selected_pts,{tick}))"
             for tick in (_first_tick(point, stream_base) for point in points)
         )
-    filters = f"{interval},select='{selection}',scale=768:768:force_original_aspect_ratio=decrease,showinfo"
+    scale = (
+        "scale=48:32:flags=area,format=gray"
+        if probe
+        else "scale=768:768:force_original_aspect_ratio=decrease"
+    )
+    suffix = "pgm" if probe else "png"
+    filters = f"{interval},select='{selection}',{scale},showinfo"
     output = _run_media_tool(
         "ffmpeg",
         [
@@ -547,7 +554,7 @@ def _extract_frames(
             str(count),
             "-fps_mode",
             "passthrough",
-            str(destination / "%03d.png"),
+            str(destination / f"%03d.{suffix}"),
         ],
         timeout=120,
     )
@@ -567,7 +574,7 @@ def _extract_frames(
         raise ResearchGitError("video decoder reported invalid timestamps") from exc
     if seek is not None and (base != seek.time_base or ticks != seek.expected_pts):
         raise ResearchGitError("decoded frames do not match the indexed timeline")
-    frames = sorted(destination.glob("*.png"))
+    frames = sorted(destination.glob(f"*.{suffix}"))
     if not frames or len(frames) != len(timestamps) or len(frames) > count:
         raise ResearchGitError("video decoder did not return attributable frames")
     if any(not math.isfinite(t) or t < start - 1e-6 or t >= end for t in timestamps):
@@ -588,12 +595,19 @@ def record_video_evidence(
     reuse_frames: bool = True,
     allow_seek_fallback: bool = True,
     requested_seconds: Sequence[float] | None = None,
+    motion: bool = False,
     commit: bool = True,
 ) -> dict[str, Any]:
     """Bind an unverified observation to a source interval and actual decoded frames."""
     repository = ResearchRepository(repo)
     _ensure_direct_save_is_safe(repository, commit=commit)
     count = _frame_limit(max_frames)
+    if type(motion) is not bool or (
+        motion and (requested_seconds is not None or count < 4)
+    ):
+        raise ResearchGitError(
+            "motion sampling needs at least four slots and no explicit targets"
+        )
     start, end = _number(start_seconds, "start_seconds"), _number(
         end_seconds, "end_seconds", positive=True
     )
@@ -623,6 +637,15 @@ def record_video_evidence(
         "time_origin": TIME_ORIGIN,
         "stream_index": asset["payload"]["media"]["stream_index"],
     }
+    plan = None
+    if motion:
+        from .video_motion import motion_plan
+
+        plan = motion_plan(
+            source, source_hash, selector, asset["payload"]["media"]["time_base"], count
+        )
+        requested_seconds = plan["requested_seconds"]
+        count = len(requested_seconds)
     targets = [start + (end - start) * index / count for index in range(count)]
     explicit = requested_seconds is not None
     if explicit:
@@ -717,6 +740,11 @@ def record_video_evidence(
                     "ffmpeg", ["-version"], timeout=10
                 ).splitlines()[0],
             }
+        if (
+            plan
+            and [row["timestamp_seconds"] for row in rows] != plan["requested_seconds"]
+        ):
+            raise ResearchGitError("decoded frames do not match the motion probes")
         payload = {
             "protocol_kind": VIDEO_EVIDENCE_V2 if explicit else VIDEO_EVIDENCE_PROTOCOL,
             "result": result.strip(),
@@ -745,6 +773,8 @@ def record_video_evidence(
             "decoded_frames": 0 if cached else len(rows),
             "reused_frames": len(rows) if cached else 0,
         }
+        if plan:
+            saved["operation"]["motion_sampling"] = plan
         if timeline is not None:
             saved["operation"].update(
                 timeline_ref=timeline.record["object_id"],

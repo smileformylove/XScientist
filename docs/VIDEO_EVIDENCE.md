@@ -96,6 +96,34 @@ Reuse also works without FFmpeg. `--refresh` explicitly requests new decoding.
 JSON results include observed cache-hit, decoded-frame and reused-frame counts;
 these operation counters are separate from scientific observation content.
 
+### Sample motion under a frame budget
+
+For short transitions that a uniform grid might skip, run
+
+```bash
+xscientist research video observe --asset "$ASSET" --start 0 --end 5 \
+  --motion --max-frames 8 --result "Review motion around the turn" \
+  --repo ./study --json
+```
+
+Python accepts `motion=True` in `record_video_evidence`. Use 4–16 frame
+slots and omit `requested_seconds`. An extra FFmpeg pass samples up to
+eight 48×32 grayscale probes per slot. The score is mean absolute luma
+change divided by 255. Peaks must exceed both 0.01 and the median plus
+1.5 median absolute deviations. Keep well-separated peak pairs, reserve
+at least half the slots for coverage and fill the largest gaps. With no
+peaks use probes near the uniform grid. Camera movement or illumination
+can dominate the signal. A pulse between probes can still be missed.
+
+Only the selected full frames enter the research graph. The v2 evidence
+stores explicit targets and decoded times, which must agree exactly.
+`operation.motion_sampling` contains the source-bound plan hash, probe
+count, threshold and selected brackets. Save this JSON for auditing.
+Probes are temporary and rerun even on a full-frame cache hit. Reuse the
+saved explicit schedule through Python to skip probing. The frame limit
+bounds stored frames. A separate pass adds decoding time and can require
+reading from the beginning of the file.
+
 ## Time and Sampling
 
 Intervals are half-open `[start, end)` seconds relative to the first decoded

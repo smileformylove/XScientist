@@ -38,6 +38,7 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/video_deep.py",
     "xscientist/video_events.py",
     "xscientist/video_continuous.py",
+    "xscientist/video_motion.py",
     "xscientist/video_semantic.py",
     "xscientist/video_vectors.py",
 )
@@ -137,6 +138,7 @@ for command, options in (
     (("skill", "contribution"), ("--full-run", "--ablated-run")),
     (("skill", "improve"), ("--version", "--run")),
     (("video", "observations"), ("--query",)),
+    (("video", "observe"), ("--motion", "--max-frames")),
     (("video", "index-semantic"), ("--asset", "--out")),
     (("video", "search-semantic"), ("--asset", "--index", "--index-hash", "--budget-tokens")),
     (("video", "index-deep"), ("--asset", "--model-dir", "--out", "--previous-index", "--previous-index-hash")),

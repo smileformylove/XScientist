@@ -204,6 +204,11 @@ def add_video_commands(subparsers: Any) -> None:
     observe.add_argument("--result", required=True)
     observe.add_argument("--max-frames", type=int, default=4)
     observe.add_argument(
+        "--motion",
+        action="store_true",
+        help="Probe grayscale motion and retain transition brackets plus coverage (4-16 frame slots).",
+    )
+    observe.add_argument(
         "--refresh",
         action="store_true",
         help="Decode instead of reusing verified frames.",
@@ -523,6 +528,7 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             supports=args.supports,
             refutes=args.refutes,
             reuse_frames=not args.refresh,
+            motion=args.motion,
             commit=not args.no_commit,
         )
     if args.video_command == "context":
