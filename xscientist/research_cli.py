@@ -1936,8 +1936,12 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     workflow_contracts.add_argument(
         "--video", action="store_true", help="Show the opt-in video review contracts."
     )
-    workflow_contracts.add_argument(
+    modes = workflow_contracts.add_mutually_exclusive_group()
+    modes.add_argument(
         "--skill", action="store_true", help="Show opt-in advisory skill contracts."
+    )
+    modes.add_argument(
+        "--auto-skills", action="store_true", help="Show automatic composition contracts."
     )
     workflow_run = workflow_subparsers.add_parser(
         "run", help="Let the coordinator choose the next step after each role result."
@@ -1958,6 +1962,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     )
     skills.add_argument(
         "--skill-version", metavar="VERSION", help="Require the exact currently selected skill."
+    )
+    skills.add_argument(
+        "--auto-skills", metavar="DOMAIN",
+        help="Retrieve selected procedures for this task within one domain."
     )
     video = workflow_run.add_argument_group("bounded video review")
     video.add_argument(
@@ -4501,7 +4509,7 @@ def main(
         if args.command == "workflow":
             if args.workflow_command == "contracts":
                 contracts = research_workflow_contracts(
-                    video=args.video, skill=args.skill
+                    video=args.video, skill=args.skill, auto_skills=args.auto_skills
                 )
                 selected = contracts["roles"][args.role] if args.role else contracts
                 print(json.dumps(selected, indent=2, ensure_ascii=False))
@@ -4528,6 +4536,7 @@ def main(
                 responder_id=args.model,
                 trial_skill=args.trial_skill,
                 skill_version=args.skill_version,
+                auto_skills=args.auto_skills,
                 video_client=video_client,
                 video_model=video_model,
                 video_observation_refs=args.video_observation_refs,

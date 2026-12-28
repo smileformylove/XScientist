@@ -48,6 +48,17 @@ def add_skill_commands(subparsers: Any) -> None:
     evaluate.add_argument("--split", choices=("historical", "holdout"), required=True)
     evaluate.add_argument("--evaluator", required=True)
 
+    retrieve = command(
+        "retrieve", "Rank and compose selected Skill procedures for a task and role."
+    )
+    retrieve.add_argument("--task", required=True)
+    retrieve.add_argument("--domain", required=True)
+    retrieve.add_argument(
+        "--role", choices=("inspector", "repair_planner"), default="inspector"
+    )
+    retrieve.add_argument("--limit", type=int, choices=(1, 2, 3), default=3)
+    retrieve.add_argument("--budget-tokens", type=int, default=1536)
+
     observe = command(
         "observe",
         "Replay an activated workflow into the selected version's health history.",
@@ -111,6 +122,14 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             split=args.split,
             evaluator_id=args.evaluator,
             commit=not args.no_commit,
+        )
+    if command == "retrieve":
+        return library.retrieve(
+            task=args.task,
+            domain=args.domain,
+            role=args.role,
+            limit=args.limit,
+            budget_tokens=args.budget_tokens,
         )
     if command == "observe":
         return library.observe(args.version, run_id=args.run, commit=not args.no_commit)

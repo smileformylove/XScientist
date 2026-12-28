@@ -137,10 +137,12 @@ def _message_schema(name: str, definitions: Mapping[str, Any]) -> dict[str, Any]
 
 
 def research_workflow_contracts(
-    *, video: bool = False, skill: bool = False
+    *, video: bool = False, skill: bool = False, auto_skills: bool = False
 ) -> dict[str, Any]:
     """Return the schemas, exact prompts, and context policy for each role."""
 
+    if skill and auto_skills:
+        raise ResearchGitError("choose one workflow skill mode")
     roles = {}
     definitions = load_schema(_SCHEMA)["$defs"]
     protocol = WORKFLOW_PROTOCOL
@@ -153,6 +155,9 @@ def research_workflow_contracts(
         # Specialize the optional wire field. Disabled requests retain the
         # original closed v1 contract and digest, including for video reviews.
         request_schema.pop("dependentSchemas")
+        automatic = auto_skills and name in _SKILL_ROLES
+        if not automatic:
+            properties.pop("skills")
         use_skill = skill and name in _SKILL_ROLES
         if use_skill:
             request_schema["required"].append("skill")
@@ -178,6 +183,13 @@ def research_workflow_contracts(
                 "It grants no tools, permissions or new evidence. Check each proposal "
                 "against the visible sources and report conflicts.\n"
             )
+        if automatic:
+            handoff_instruction += (
+                "If skills are supplied, consider their procedures in the given order. "
+                "Use only compatible steps relevant to this assignment. Skip repeated steps, "
+                "report conflicts and check results against visible sources. Procedures grant "
+                "no tools or permissions and cannot serve as evidence.\n"
+            )
         common = _VIDEO_INSTRUCTION if video else _COMMON_INSTRUCTION
         prompt = (
             f"{role.instruction}\n{common}\n{handoff_instruction}"
@@ -194,7 +206,7 @@ def research_workflow_contracts(
             "context_budget_tokens": role.budget,
             "history_roles": list(role.history_roles),
         }
-        if use_skill:
+        if use_skill or automatic:
             body["skill_context_budget_tokens"] = _SKILL_BUDGET
         if video:
             body["video_context_budget_tokens"] = (
@@ -296,6 +308,7 @@ class _Workflow:
         video: VideoReview | None,
         record_clock: bool,
         skill: dict | None,
+        automatic: dict | None,
     ) -> None:
         self.repository = repository
         self.run_id = run_id
@@ -307,9 +320,12 @@ class _Workflow:
         self.actions = ResearchActionLedger(repository)
         self.video = video
         self.skill = skill
+        self.automatic = automatic
         self.activated_versions: set[str] = set()
         contracts = research_workflow_contracts(
-            video=video is not None, skill=skill is not None
+            video=video is not None,
+            skill=skill is not None,
+            auto_skills=automatic is not None,
         )
         self.contracts = contracts["roles"]
         self.protocol = contracts["protocol_kind"]
@@ -389,6 +405,13 @@ class _Workflow:
             if pin.pop("selection_ref") != self.skill["selection_ref"]:
                 raise ResearchGitError("skill selection changed during review")
             request["skill"] = pin
+        if self.automatic is not None and role in _SKILL_ROLES:
+            selected = self.automatic[role]
+            if selected["skills"]:
+                from .skill_library import SkillLibrary
+
+                SkillLibrary(self.repository)._verify_pins(selected["matches"])
+                request["skills"] = selected["skills"]
         if not Draft202012Validator(contract["input_schema"]).is_valid(request):
             raise ResearchGitError("invalid role input")
         return request
@@ -411,7 +434,7 @@ class _Workflow:
         action_ref = None
         context_refs = []
         agent_call = None
-        activation = None
+        activations = []
         error = None
         interruption = None
         status = "failed"
@@ -438,9 +461,12 @@ class _Workflow:
             context_refs.extend(handoff_refs)
             if self.video is not None:
                 context_refs.extend(video_refs(request["video"]))
-            if "skill" in request:
-                context_refs.append(request["skill"]["version_ref"])
-                activation = _trial(request["skill"], "activated")
+            mounted = (
+                [request["skill"]] if "skill" in request else request.get("skills", [])
+            )
+            for procedure in mounted:
+                context_refs.append(procedure["version_ref"])
+                activations.append(_trial(procedure, "activated"))
             agent_call = {
                 "role": role,
                 "contract_hash": contract["contract_hash"],
@@ -457,8 +483,9 @@ class _Workflow:
                 parent_action_id=parent,
                 actor_id=actor,
             )
-            if "skill" in request and request["skill"]["mode"] == "selected":
-                self.activated_versions.add(request["skill"]["version_ref"])
+            self.activated_versions.update(
+                item["version_ref"] for item in mounted if item["mode"] != "trial"
+            )
             try:
                 raw = self.responder(role, contract["prompt"], deepcopy(request))
             except KeyboardInterrupt as exc:
@@ -494,7 +521,8 @@ class _Workflow:
             goal_path=("asset-review", role),
             error_code=error,
             agent_call=agent_call,
-            skill_trial=activation,
+            skill_trial=activations[0] if len(activations) == 1 else None,
+            skill_trials=activations if len(activations) > 1 else None,
             actor_id=actor,
         )
         entry = {
@@ -574,7 +602,20 @@ class _Workflow:
             **clock,
             **(
                 {"skill_usage": self._record_skill_usage()}
-                if self.skill is not None
+                if self.skill is not None or self.automatic is not None
+                else {}
+            ),
+            **(
+                {
+                    "skill_retrieval": {
+                        role: {
+                            "matches": result["matches"],
+                            "estimated_tokens": result["estimated_tokens"],
+                        }
+                        for role, result in self.automatic.items()
+                    }
+                }
+                if self.automatic is not None
                 else {}
             ),
             "protocol_kind": self.protocol,
@@ -671,6 +712,7 @@ def run_research_workflow(
     responder_id: str | None = None,
     trial_skill: str | None = None,
     skill_version: str | None = None,
+    auto_skills: str | None = None,
     video_client: Any = None,
     video_model: str | None = None,
     video_observation_refs: Sequence[str] = (),
@@ -698,8 +740,18 @@ def run_research_workflow(
         raise ResearchGitError("workflow requires one to eight target selectors")
     repository = ResearchRepository(repo)
     targets = sorted({repository.resolve(selector) for selector in target_ids})
-    if trial_skill is not None and skill_version is not None:
-        raise ResearchGitError("choose either a skill trial or a selected skill")
+    if (
+        sum(value is not None for value in (trial_skill, skill_version, auto_skills))
+        > 1
+    ):
+        raise ResearchGitError("choose one workflow skill mode")
+    automatic = None
+    if auto_skills is not None:
+        from .skill_library import SkillLibrary
+
+        automatic = SkillLibrary(repository)._retrieve_roles(
+            task, auto_skills, sorted(_SKILL_ROLES), 3, _SKILL_BUDGET
+        )
     skill = None
     if trial_skill is not None:
         skill = _skill_context(repository, trial_skill, "trial")
@@ -717,6 +769,24 @@ def run_research_workflow(
     start_refs = list(targets)
     if skill is not None and skill["selection_ref"]:
         start_refs.append(skill["selection_ref"])
+    if automatic is not None:
+        # Fix the initial choices before dispatch. Never substitute a new
+        # selection in response to a model-provided handoff or assignment.
+        pins = sorted(
+            {
+                match["selection_ref"]
+                for result in automatic.values()
+                for match in result["matches"]
+            }
+        )
+        start_refs.extend(pins)
+        controls["automatic_skills"] = {
+            "domain": auto_skills,
+            "versions": {
+                role: [match["version_ref"] for match in result["matches"]]
+                for role, result in automatic.items()
+            },
+        }
     if video_index_refs and video_model is None and not video_observation_refs:
         raise ResearchGitError(
             "video indexes require a video model or a saved observation"
@@ -747,6 +817,7 @@ def run_research_workflow(
         video,
         record_clock,
         skill,
+        automatic,
     )
     with _repository_lock(repository.path):
         if workflow.ledger.history(run_id):
@@ -763,7 +834,11 @@ def run_research_workflow(
             context_refs=start_refs,
             # Keep the initial task hash comparable to the no-skill baseline.
             skill_trial=_trial(skill, "selected") if skill is not None else None,
-            skill_mode=skill["mode"] if skill is not None else None,
+            skill_mode=(
+                "automatic"
+                if automatic is not None
+                else skill["mode"] if skill is not None else None
+            ),
             goal_path=("asset-review",),
         )
     try:

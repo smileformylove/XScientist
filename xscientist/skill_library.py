@@ -560,6 +560,68 @@ class SkillLibrary:
                 ]
             return state
 
+    def retrieve(
+        self,
+        *,
+        task: str,
+        domain: str,
+        role: str = "inspector",
+        limit: int = 3,
+        budget_tokens: int = 1536,
+    ) -> dict:
+        """Return complete verified templates and host-only match explanations."""
+        return self._retrieve_roles(task, domain, (role,), limit, budget_tokens)[role]
+
+    def _retrieve_roles(
+        self,
+        task: str,
+        domain: str,
+        roles: Sequence[str],
+        limit: int,
+        budget_tokens: int,
+    ) -> dict:
+        from .skill_retrieval import compose_skills
+
+        with _repository_read_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            candidates = []
+            pins = {}
+            for name, events in sorted(snapshot.groups.items()):
+                if events[0]["payload"]["domain"] != domain:
+                    continue
+                state = snapshot.verify(name)
+                ref = state["current_ref"]
+                if ref is not None:
+                    candidates.append(snapshot.read(ref, state))
+                    pins[ref] = state["selection_ref"]
+            results = {}
+            for role in roles:
+                result = compose_skills(
+                    candidates,
+                    task=task,
+                    domain=domain,
+                    role=role,
+                    limit=limit,
+                    budget_tokens=budget_tokens,
+                )
+                for match in result["matches"]:
+                    match["selection_ref"] = pins[match["version_ref"]]
+                results[role] = result
+            return results
+
+    def _verify_pins(self, matches: list[dict]) -> None:
+        """Recheck all pins against the same locked snapshot before dispatch."""
+        with _repository_read_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            for match in matches:
+                state = snapshot.verify(match["skill_id"])
+                if (
+                    state["current_ref"] != match["version_ref"]
+                    or state["selection_ref"] != match["selection_ref"]
+                ):
+                    raise ResearchGitError("skill selection changed during review")
+                snapshot.read(match["version_ref"], state)
+
     def list_skills(self, *, domain: str | None = None) -> dict:
         with _repository_read_lock(self.repo.path):
             snapshot = _Snapshot(self.repo)
