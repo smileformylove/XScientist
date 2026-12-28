@@ -29,6 +29,37 @@ def add_video_commands(subparsers: Any) -> None:
         help="Index presentation timestamps and keyframes for verified seeks.",
     )
     timeline.add_argument("--asset", required=True)
+    template = commands.add_parser(
+        "replay-template",
+        help="Print a disabled local permission template for a clocked run.",
+    )
+    replay = commands.add_parser(
+        "replay",
+        help="Align clocked run receipts with authorized local frames, without a model.",
+    )
+    for command in (template, replay):
+        command.add_argument("--asset", required=True)
+        command.add_argument("--run", required=True)
+    replay.add_argument(
+        "--evidence",
+        action="append",
+        required=True,
+        help="Full-frame video evidence ID.",
+    )
+    replay.add_argument(
+        "--grant",
+        required=True,
+        help="Local JSON permission file with paired monotonic/video windows.",
+    )
+    replay.add_argument(
+        "--allow-replay", action="store_true", help="Allow this read-only comparison."
+    )
+    replay.add_argument(
+        "--tolerance-ms",
+        type=int,
+        default=100,
+        help="Maximum distance to a sampled frame (0-1000).",
+    )
     listing = commands.add_parser("list", help="List video asset indexes.")
     observe = commands.add_parser(
         "observe", help="Bind an observation to sampled frames in a video interval."
@@ -173,6 +204,8 @@ def add_video_commands(subparsers: Any) -> None:
     for command in (
         add,
         timeline,
+        template,
+        replay,
         listing,
         observe,
         crop,
@@ -225,6 +258,22 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
     if args.video_command == "add":
         return register_video_asset(
             args.repo, args.source, title=args.title, commit=not args.no_commit
+        )
+    if args.video_command == "replay-template":
+        from .video_replay import video_replay_template
+
+        return video_replay_template(args.repo, args.asset, args.run)
+    if args.video_command == "replay":
+        from .video_replay import replay_video_run
+
+        return replay_video_run(
+            args.repo,
+            args.asset,
+            args.run,
+            evidence_ids=args.evidence,
+            grant_path=args.grant,
+            allow_replay=args.allow_replay,
+            tolerance_ms=args.tolerance_ms,
         )
     if args.video_command == "index-timeline":
         from .video_timeline import index_video_timeline

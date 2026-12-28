@@ -2351,6 +2351,27 @@ def main(
             from .video_cli import run_video_command
 
             result = run_video_command(args)
+            if args.video_command == "replay-template":
+                _print_json(result)
+                return 0
+            if args.video_command == "replay":
+                if args.as_json:
+                    _print_json(result)
+                else:
+                    for event in result["events"]:
+                        frame = event["frame_ref"]
+                        sampled = f"{frame['timestamp_seconds']}s" if frame else "missing"
+                        signal = event.get("observed_status", "unknown")
+                        print(
+                            f"{event['step_ref']}  {event['step_type']}  "
+                            f"logged={event['step_status']}  frame={sampled}  observed={signal}"
+                        )
+                    print(
+                        f"Matched {result['matched_count']}  missing {result['missing_count']}  "
+                        f"omitted {result['omitted_count']}  conflicts {result['conflict_count']}"
+                    )
+                    print(result["limitations"])
+                return 3 if result["needs_review"] else 0
             if args.video_command == "evaluate-seeks":
                 if args.as_json:
                     _print_json(result)
