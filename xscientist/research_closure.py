@@ -688,6 +688,20 @@ def _effective_claim_frontier(
     return frontier, sorted(superseded)
 
 
+def _failed_computational_rerun(receipt: Mapping[str, Any]) -> bool:
+    """A completed nonzero rerun can count in an independent failure sample."""
+    return (
+        receipt.get("schema_version") == REPRODUCTION_RECEIPT_V2
+        and receipt.get("reproduction_level") == "computational_rerun"
+        and receipt.get("executed") is True
+        and receipt.get("verdict") == "failed"
+        and type(receipt.get("returncode")) is int
+        and receipt["returncode"] != 0
+        and receipt.get("timed_out") is False
+        and receipt.get("objects_complete") is True
+    )
+
+
 def _receipt_integrity_issues(
     reproduction: Mapping[str, Any],
     *,
@@ -696,8 +710,9 @@ def _receipt_integrity_issues(
     reproduction_target_ids: set[str],
     expected_claim_binding: Mapping[str, Any],
     producer_ids: set[str],
+    allow_failed: bool = False,
 ) -> list[str]:
-    """Validate a verified reproduction beyond its caller-supplied state."""
+    """Verify bindings. Only descriptive statistics can opt into failed runs."""
 
     payload = reproduction.get("payload") or {}
     receipt = payload.get("receipt")
@@ -907,7 +922,12 @@ def _receipt_integrity_issues(
         or receipt.get("reproduction_level") != "computational_rerun"
     ):
         issues.append("verified reproduction was not a computational rerun")
-    if (
+    failed_sample = (
+        allow_failed
+        and reproduction.get("state") == "failed"
+        and _failed_computational_rerun(receipt)
+    )
+    if not failed_sample and (
         receipt.get("verdict") != "passed"
         or receipt.get("returncode") != 0
         or receipt.get("timed_out") is True

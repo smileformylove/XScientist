@@ -6388,13 +6388,20 @@ class ResearchLifecycle:
             {"type": "reproduces", "target": object_id}
             for object_id in resolved_target_ids
         ]
+        from .research_closure import _failed_computational_rerun
+
+        independent_failure = (
+            bool(str(verifier_id or "").strip())
+            and _failed_computational_rerun(receipt_payload)
+            and any(item["kind"] == "claim" for item in reproduced_objects)
+        )
         independence = None
-        if verified:
+        if verified or independent_failure:
             independence = require_independent_evaluator(
                 self.repository,
                 evaluator_id=str(verifier_id or ""),
                 target_ids=resolved_target_ids,
-                label="verified reproduction",
+                label="verified reproduction" if verified else "failed reproduction",
             )
         payload = {
             key: receipt_payload[key]
@@ -6430,7 +6437,9 @@ class ResearchLifecycle:
             relations=relations,
             actor={
                 "actor_id": str(verifier_id or "reproduction-recorder"),
-                "authority": "independent_evaluator" if verified else "recorder",
+                "authority": (
+                    "independent_evaluator" if independence is not None else "recorder"
+                ),
             },
             provenance=(
                 {
