@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator
 
 from ai_scientist import vlm
 from ai_scientist.protocol.canonical_json import canonical_content_hash
+from ai_scientist.protocol.schemas import schema_validator
 from tests.test_video_inspection import provider
 from tests.test_video_retrieval import study, video_file
 from xscientist import research_cli
@@ -51,6 +52,9 @@ def test_cli_video_contracts_leave_default_v1_unchanged(capsys):
         assert "video" not in base["input_schema"]["properties"]
         assert contract["contract_hash"] != base["contract_hash"]
     decision = _inspect("rso-0123456789abcdef")
+    tool_schema = schema_validator("video_workflow")
+    tool_schema.validate(decision)
+    assert not tool_schema.is_valid({**decision, "status": "completed"})
     coordinator = contracts("--role", "coordinator", "--video")
     assert coordinator == video["roles"]["coordinator"]
     Draft202012Validator(coordinator["output_schema"]).validate(decision)
@@ -128,6 +132,7 @@ def test_cli_rejected_visual_citation_is_a_failed_action_and_visible_to_coordina
     assert first["video"]["results"] == []
     assert second["remaining_dispatches"] == 0
     assert second["video"] == report["video"]
+    schema_validator("video_workflow").validate(report["video"])
     [failure] = second["video"]["results"]
     assert failure["status"] == "failed"
     assert failure["error_code"] == "video_observation_rejected"

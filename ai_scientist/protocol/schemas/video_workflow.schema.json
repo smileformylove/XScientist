@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xscientist.io/protocol/research-agent-workflow.video.v1/schema.json",
   "title": "Video inspection request and scoped workflow context",
+  "type": "object",
   "oneOf": [{"$ref": "#/$defs/inspect_video"}, {"$ref": "#/$defs/video_context"}],
   "$defs": {
     "id": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
