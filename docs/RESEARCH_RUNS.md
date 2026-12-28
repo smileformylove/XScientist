@@ -122,6 +122,11 @@ and `activated` when the executor reports that the procedure ran.
 `activated` requires an existing action receipt. The goal view includes the
 exact artifact hash and the step outcome, including failures.
 
+For two or three procedures on one work action, the Python step API accepts
+an ordered `skill_trials` list of `activated` mappings. Use one version per
+skill and omit `skill_trial` on that step. Paired evaluation requires an
+isolated activation. A composition cannot earn credit for one member.
+
 These are observations supplied by the recording executor. Measure utility
 with paired runs under the same task, budget, and evaluator, and use the
 [harness audit](EVOLUTION_RUNTIME.md#0-audit-the-evolution-harness) for skill
@@ -160,9 +165,34 @@ checkpoint in a clean study. The Python entry point is
 `SkillLibrary(ResearchRepository("./study"))` from `xscientist`.
 Pass `commit=False` to its write methods for the same local behavior.
 
+### Derive a shared procedure from several runs
+
+For a new skill, repeat `--run` in the distillation command. Choose either
+the single-run example above or this one for the first version.
+
+```bash
+xscientist research skill distill --run training-01 --run training-02 \
+  --skill check-samples --domain measurement --producer agent:trainer \
+  --repo ./study --no-commit --json
+```
+
+Supply two to eight independently reviewed runs with distinct plan inputs,
+no shared action receipts and at most 128 steps in total. The Python method
+`library.distill(["training-01", "training-02"], ...)` accepts the same set.
+The library sorts the IDs and aligns operations across all runs, keeping
+their order. The alignment favors shared work over control steps and must
+include an `inspect`, `video.inspect` or `execute` operation.
+
+Read `induction.shared_steps` for the common procedure. `branches` records
+variations with their position and support. `repairs` records verified
+recoveries by operation and failure condition. Each `run_indices` entry
+indexes the sorted `source_run_ids` starting at zero. Only the shared steps
+and conditional recovery instructions enter the template. All training
+cases are excluded from the paired evaluations below.
+
 ### Compare two runs of a fresh task
 
-Choose a case outside the training run. Set `MODEL` and `TARGET` to the
+Choose a case outside the training set. Set `MODEL` and `TARGET` to the
 configured model and the evidence ID. These workflow commands call the
 configured provider. The evaluation itself is local and read-only on the
 input traces.
@@ -231,14 +261,94 @@ under `xscientist research`. Use
 to permanently withdraw a version. Both commands accept `--repo` and
 `--no-commit`. No fallback is chosen automatically.
 
-`show` permits historical inspection. `export` writes only the current verified
-procedure to stdout. Neither command installs scripts, adds tool grants or
-authorizes production changes. The library replays the source steps and paired
+`show` permits historical inspection. `export` writes the selected procedure
+to stdout while `operating_available` is true. Neither command installs scripts,
+adds tool grants or authorizes production changes. The library replays the source steps and paired
 measurements against [the event schema](../ai_scientist/protocol/schemas/skill_event.schema.json).
-Each skill has a linear history of up to 256 events. Check `remaining_events`
-in its history. If a version is selected, the last slot must withdraw it so
-the limit cannot leave a permanent active selection. Keep the corresponding
-CAS bytes with the research repository for later inspection or activation.
+Keep the corresponding CAS bytes with the research repository for inspection
+and activation.
+
+### Preview and compose skills for a review
+
+Preview the inspector's context locally. The output contains the complete
+Markdown in `skills`, the score and reasons in `matches`, and an estimated
+token count. Use `--limit` and `--budget-tokens` to lower the preview limits.
+
+```bash
+xscientist research skill retrieve --domain measurement --task "Check calibration samples" \
+  --role inspector --limit 2 --budget-tokens 1536 --repo ./study --json
+xscientist research workflow contracts --auto-skills --role inspector
+```
+
+The offline matcher checks the domain, selection history and artifact bytes.
+It scores task terms against skill IDs and procedure concepts using a small
+English and Chinese vocabulary. Role fit, shared operations and recent outcomes
+adjust the scores. Equivalent procedures are deduplicated. Each role gets at
+most three whole procedures within 1,536 estimated tokens. An unrelated task
+or an insufficient budget leaves the skill context empty.
+
+Enable retrieval for one review with `--auto-skills DOMAIN`. This sends the
+matched procedures to the configured model when a worker is dispatched.
+Omit the option to keep automatic retrieval off. The options `--auto-skills`,
+`--skill-version` and `--trial-skill` are mutually exclusive.
+
+```bash
+xscientist research workflow run review-02 --task "Check calibration samples" \
+  --target "$TARGET" --model "$MODEL" --auto-skills measurement --repo ./study --json
+```
+
+The workflow ranks once per role from the initial task. It rechecks each
+version and selection event before dispatch. A changed selection blocks the
+stale handoff. Only `inspector` and `repair_planner` can receive the ordered
+`skills` array. Scores stay on the host. Compare `skill_retrieval` in the JSON
+report with `skill_usage` to see which recommendations reached a work action.
+The text report prints the version, outcome, reason and available status for
+each observation, including a change to `retired`.
+Python callers can preview with `library.retrieve(task=..., domain=...)` and
+enable the same behavior with `run_research_workflow(..., auto_skills="measurement")`.
+
+### Monitor use and recover an interrupted observation
+
+A closed native review records local `observation` events for activated
+versions in selected or automatic mode. Checkpoint these with the run's
+receipts. Trials remain separate. Each observation binds the selection,
+case hash, workflow steps and activations. An activation proves the host
+supplied a procedure to a worker. The health signal measures workflow
+reliability and cannot establish scientific accuracy or causal impact.
+
+| Result | Evidence used for the version's health |
+| --- | --- |
+| `success` | A single version was used, the latest work passed independent review and the workflow completed. |
+| `failure` | A single version was used and the worker's invalid response remained unresolved at a failed, blocked or waiting stop. |
+| `inconclusive` | Multiple versions were used together, a service or budget interrupted the run, or the evidence was insufficient. |
+
+Under `xscientist.skill-health.v1`, only the first conclusive observation
+for each distinct case counts, in recording order. The window holds the
+last five such cases per version. Three or more failures in a full window
+retire the version and clear its selection in the same event. Look for
+`sustained_failures` in the decision history. Repeats and inconclusive
+observations remain auditable without affecting the window. Training and
+evaluation cases cannot contribute operating observations.
+
+```bash
+xscientist research skill history --skill check-samples --repo ./study --json
+xscientist research skill observe --version "$VERSION" --run review-02 \
+  --repo ./study --no-commit --json
+```
+
+Use `observe` to replay a run listed in `pending_runs` against its exact
+activated version if recording stopped after the terminal step. Repeating
+an existing observation returns its event ID. Missing observations pause
+reuse, export and reselection. When several observations are missing, replay
+`pending_runs` in order. Each terminal receipt links to the previous use so
+recovery preserves the original window. If `pending_order_known` is false,
+restore the original receipts before proceeding.
+
+Each skill has room for 256 events. Check `health`, `operating_available`,
+`reserved_events` and `remaining_events` in the history. Open workflow plans
+reserve observation capacity until their terminal step. The final slot is
+reserved for withdrawal. Historical versions and receipts remain available
+for inspection.
 
 ## Run a coordinator-led asset review
 

@@ -626,18 +626,22 @@ and [method-discovery protocol](https://github.com/smileformylove/XScientist/blo
 
 ### Reuse a reviewed procedure
 
-The source build can derive an advisory `SKILL.md` from a reviewed run.
-Compare a baseline and an activated trial on separate historical and holdout
-tasks before selecting a version. A subsequent regression withdraws the
-selection and preserves the receipts for inspection.
+The source build can derive an advisory `SKILL.md` from one reviewed run or
+the steps shared across two to eight independent runs. Compare a baseline
+and an isolated trial on historical and holdout tasks before selecting a
+version. Preview a composition locally, then opt into role-specific retrieval
+with `research workflow run ... --auto-skills measurement`. Three failures
+in the last five distinct conclusive cases retire the version automatically.
 
 ```bash
 xscientist research skill list --repo ./my-study
-xscientist research workflow contracts --skill --role inspector
+xscientist research skill retrieve --domain measurement --task "Check calibration samples" \
+  --role inspector --repo ./my-study --json
+xscientist research workflow contracts --auto-skills --role inspector
 ```
 
 See [the skill lifecycle and command examples](docs/RESEARCH_RUNS.md#distill-and-evaluate-a-reusable-skill)
-for distillation, evaluation, explicit reuse, rollback and retirement.
+for induction, evaluation, automatic or explicit reuse, recovery and rollback.
 
 ### Offline evolution harness audit
 
