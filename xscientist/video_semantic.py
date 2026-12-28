@@ -14,6 +14,7 @@ import os
 import re
 import unicodedata
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ from ai_scientist.utils.semantic_memory import estimate_text_tokens
 from .research_git import (
     ResearchGitError,
     _repository_common_git_dir,
+    _repository_read_lock,
     load_repository_config,
 )
 from .research_vcs import ResearchRepository
@@ -51,6 +53,7 @@ from .video_retrieval import OCR_PRODUCER, VIDEO_TEXT_PROTOCOL, _text_segments
 _PROTOCOL = "xscientist.video-semantic-index.v1"
 _MAX_INDEX_BYTES = 8 * 1024**2
 _MAX_FRAMES = 512
+_MIN_COSINE = 0.85
 
 # Keep visual labels separate from unknown words. Chinese phrases and English
 # inflections map to the same dimensions. Preserve unknown Han bigrams for OCR.
@@ -370,10 +373,11 @@ def index_video_semantic(
 ) -> dict[str, Any]:
     """Build a bounded snapshot from registered frame, cue and observation records."""
     repository = ResearchRepository(repo)
-    asset = _asset(repository, asset_id)
-    state = _snapshot(repository, asset, _VideoArtifacts(repository))
-    raw = state.encode()
-    _write_new(repository, out, raw)
+    with _repository_read_lock(repository.path):
+        asset = _asset(repository, asset_id)
+        state = _snapshot(repository, asset, _VideoArtifacts(repository))
+        raw = state.encode()
+        _write_new(repository, out, raw)
     return {**state.header, "index_hash": _digest(raw)}
 
 
@@ -409,6 +413,63 @@ def _point(frame):
     return frame["evidence_id"], frame["timestamp_seconds"], frame["artifact_hash"]
 
 
+def _embedding_scores(known, query, frames) -> tuple[dict, dict]:
+    """Validate all caller-provided vectors, including out-of-window entries."""
+    if query is None and frames is None:
+        return {}, {}
+    from .skill_semantic import PrecomputedEmbeddings
+
+    if (
+        not isinstance(query, Mapping)
+        or set(query) != {"space", "vector"}
+        or not isinstance(query["space"], str)
+        or not 1 <= len(query["space"]) <= 128
+        or not query["space"].strip()
+        or not isinstance(frames, Mapping)
+        or not 1 <= len(frames) <= _MAX_FRAMES
+        or not set(frames).issubset(known)
+    ):
+        raise ResearchGitError("provide paired embeddings for indexed video frames")
+    vectors = {}
+    for digest, entry in frames.items():
+        if (
+            not isinstance(entry, Mapping)
+            or set(entry) != {"space", "vector"}
+            or entry["space"] != query["space"]
+        ):
+            raise ResearchGitError("video embeddings must use one declared space")
+        vectors[digest] = entry["vector"]
+    try:
+        model = PrecomputedEmbeddings(query["vector"], vectors)
+        scores = {digest: model.similarity(digest) for digest in vectors}
+        # Only commitments leave this process. The search report cannot be
+        # replayed with different inputs while retaining the same report hash.
+        metadata = {
+            "space_hash": canonical_content_hash(query["space"]),
+            "dimensions": len(query["vector"]),
+            "frame_count": len(vectors),
+            "minimum_cosine": _MIN_COSINE,
+            "input_hash": canonical_content_hash(
+                {
+                    "query": list(query["vector"]),
+                    "frames": {
+                        key: canonical_content_hash(list(v))
+                        for key, v in vectors.items()
+                    },
+                }
+            ),
+        }
+    except (ResearchGitError, ValueError, TypeError, OverflowError):
+        raise ResearchGitError(
+            "invalid video embedding or incompatible dimensions"
+        ) from None
+    return scores, metadata
+
+
+def _score(query, features) -> float:
+    return round(len(query.intersection(features)) / len(query), 6) if query else 0.0
+
+
 def _cited(state, query, start, end):
     rows = defaultdict(list)
     # A workflow replays the whole receipt. Do not expose a comparison with
@@ -426,14 +487,13 @@ def _cited(state, query, start, end):
         ref = row["observation_ref"]
         if ref not in allowed:
             continue
-        score = len(query.intersection(row["features"])) / len(query)
         hit = {
             "observation_ref": ref,
             "finding_index": row["finding_index"],
             "statement": state.documents[ref, row["finding_index"]],
             "frame_refs": row["frame_refs"],
             "scientific_status": "unverified_model_response",
-            "score": round(score, 6),
+            "score": _score(query, row["features"]),
         }
         for point in row["frame_refs"]:
             rows[_point(point)].append(hit)
@@ -455,7 +515,7 @@ def _timed_text(state, query, frames):
             and segments[position]["start_seconds"] <= timestamp
         ):
             cue = segments[position]
-            score = len(query.intersection(cue["features"])) / len(query)
+            score = _score(query, cue["features"])
             if score and timestamp < cue["end_seconds"]:
                 key = cue["text_kind"], cue["ocr_evidence_id"]
                 heapq.heappush(queues[key], (-score, position))
@@ -487,7 +547,7 @@ def _timed_text(state, query, frames):
             matches.append(
                 {
                     **{k: v for k, v in cue.items() if k != "features"},
-                    "score": round(-negative, 6),
+                    "score": -negative,
                     "excerpt": excerpt,
                     "verification_status": "unverified_source_text",
                 }
@@ -495,8 +555,8 @@ def _timed_text(state, query, frames):
         yield row, matches
 
 
-def _rank(state, query, start, end):
-    if not query:
+def _rank(state, query, start, end, embeddings):
+    if not query and not embeddings:
         return []
     citations = _cited(state, query, start, end)
     frames = [
@@ -519,12 +579,13 @@ def _rank(state, query, start, end):
         findings = citations[_point(frame)]
         best = max(findings, key=lambda x: x["score"], default=None)
         scores = {
-            "visual": round(
-                len(query.intersection(_features(set(visual["tags"])))) / len(query), 6
-            ),
+            "visual": _score(query, _features(set(visual["tags"]))),
             "text": max((cue["score"] for cue in texts), default=0.0),
             "observation": best["score"] if best else 0.0,
         }
+        if embeddings:
+            score = embeddings.get(digest, 0.0)
+            scores["embedding"] = score if score >= _MIN_COSINE else 0.0
         if not any(scores.values()):
             continue
         ranked.append(
@@ -632,31 +693,52 @@ def search_video_semantic(
     end_seconds: float | None = None,
     limit: int = 4,
     budget_tokens: int = 4096,
+    query_embedding: Mapping[str, Any] | None = None,
+    frame_embeddings: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Return verified sample locators and unverified, replayable observations."""
+    """Return verified sample locators and unverified, replayable observations.
+
+    Optional embeddings are supplied by the caller, never fetched or saved.
+    The query and each entry keyed by PNG artifact hash have the same shape:
+    {"space": "encoder@revision", "vector": [0.1, 0.2, ...]}.
+    """
     if not isinstance(query, str) or not query.strip() or len(query) > 512:
         raise ResearchGitError("video semantic query must contain 1-512 characters")
     if type(limit) is not int or not 1 <= limit <= 4:
         raise ResearchGitError("video semantic result limit must be 1-4")
     if type(budget_tokens) is not int or not 1 <= budget_tokens <= 8192:
         raise ResearchGitError("video semantic budget must be 1-8192 tokens")
+    try:
+        query_hash = canonical_content_hash(query)
+    except ValueError:
+        raise ResearchGitError("invalid text in video semantic query") from None
     repository = ResearchRepository(repo)
-    asset = _asset(repository, asset_id)
-    duration = asset["payload"]["media"]["duration_seconds"]
-    start = _number(start_seconds, "start_seconds")
-    end = duration if end_seconds is None else _number(end_seconds, "end_seconds")
-    if not start < end <= duration:
-        raise ResearchGitError("semantic interval must be inside the video duration")
-    artifacts = _VideoArtifacts(repository)
-    state, digest = _load(repository, asset, artifacts, index, index_hash)
-    ranked = _rank(state, set(_features(_terms(query))), start, end)
+    with _repository_read_lock(repository.path):
+        asset = _asset(repository, asset_id)
+        duration = asset["payload"]["media"]["duration_seconds"]
+        start = _number(start_seconds, "start_seconds")
+        end = duration if end_seconds is None else _number(end_seconds, "end_seconds")
+        if not start < end <= duration:
+            raise ResearchGitError(
+                "semantic interval must be inside the video duration"
+            )
+        artifacts = _VideoArtifacts(repository)
+        state, digest = _load(repository, asset, artifacts, index, index_hash)
+        embeddings, metadata = _embedding_scores(
+            state.rgb, query_embedding, frame_embeddings
+        )
+        ranked = _rank(state, set(_features(_terms(query))), start, end, embeddings)
+        selected = _select(
+            repository, artifacts, state, ranked, query, limit, budget_tokens
+        )
     report = {
         **state.header,
         "protocol_kind": "xscientist.video-semantic-search.v1",
         "index_hash": digest,
-        "query_hash": canonical_content_hash(query),
+        "query_hash": query_hash,
         "selector": {"start_seconds": start, "end_seconds": end},
-        **_select(repository, artifacts, state, ranked, query, limit, budget_tokens),
+        **selected,
+        **({"embedding": metadata} if metadata else {}),
         "coverage_kind": "sparse_frames",
         "audio_inspected": False,
         "continuous_coverage_established": False,

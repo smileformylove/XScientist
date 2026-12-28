@@ -296,3 +296,90 @@ def test_modified_index_inventory_and_underlying_bytes_fail_closed(study, tmp_pa
                 repo.path, asset, "unrelated", index=fresh, index_hash=pin
             )
         blob.write_bytes(data)
+
+
+def test_embedding_only_hits_and_human_cli_output(study, tmp_path, capsys, monkeypatch):
+    from functools import partial
+
+    repo, asset = study
+    evidence = sample(repo, asset)
+    path = tmp_path / "semantic.json"
+    args = ["--asset", asset, "--repo", str(repo.path)]
+    capsys.readouterr()
+    assert main(["video", "index-semantic", "--out", str(path), *args]) == 0
+    shown = capsys.readouterr().out
+    assert "Index hash  sha256:" in shown and "frames=3" in shown
+    assert "text_segments=0" in shown and str(tmp_path) not in shown
+    raw = path.read_bytes()
+    frames = repo.get(evidence)["payload"]["frames"]
+    black, white = [p["artifact_hash"] for p in frames[:2]]
+    query = "private-lantern"
+    argv = ["video", "search-semantic", query, "--index", str(path), *args]
+    assert main(argv) == 0
+    assert "Matches 0" in capsys.readouterr().out
+
+    space = "private-encoder@revision"
+
+    def embedding(values):
+        return {"space": space, "vector": values}
+
+    # The public CLI accepts no vector files. Feed its renderer a result from
+    # the real SDK with caller-supplied vectors, without loading any model.
+    search = partial(
+        semantic.search_video_semantic,
+        query_embedding=embedding([1.0, 0]),
+        frame_embeddings={black: embedding([0.8, 0.6]), white: embedding([0.96, 0.28])},
+    )
+    report = search(repo.path, asset, query, index=path)
+    (item,) = report["results"]
+    assert item["frame_ref"]["artifact_hash"] == white
+    assert item["scores"] == {
+        "visual": 0.0,
+        "text": 0.0,
+        "observation": 0.0,
+        "embedding": 0.96,
+    }
+    assert report["embedding"]["space_hash"] == canonical_content_hash(space)
+    assert report["embedding"]["dimensions"] == 2
+    assert not search(repo.path, asset, query, index=path, end_seconds=1.35)["results"]
+    assert path.read_bytes() == raw
+    monkeypatch.setattr(semantic, "search_video_semantic", search)
+    assert main(argv) == 0
+    shown = capsys.readouterr().out
+    assert "1.350s" in shown and "embedding=0.960" in shown and evidence in shown
+    for private in (space, query, "0.28", str(tmp_path)):
+        assert private not in shown + json.dumps(report)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [1],
+        [1] * 4097,
+        [float("inf"), 1],
+        [float("nan"), 0],
+        [True, 2],
+        [0, 0],
+        [1, 2, 3],
+        None,
+        "12",
+    ],
+)
+def test_embedding_dimensions_and_finiteness_fail_closed(bad):
+    good = {"space": "joint", "vector": [1, 0]}
+    with pytest.raises(ResearchGitError, match="embedding"):
+        semantic._embedding_scores({"frame"}, good, {"frame": {**good, "vector": bad}})
+
+
+def test_embedding_space_and_source_must_be_explicit():
+    good = {"space": "joint", "vector": [1, 0]}
+    for query, frames in (
+        (None, {"frame": good}),
+        (good, None),
+        (good, {}),
+        (good, {"other": good}),
+        (good, {"frame": {**good, "space": "another"}}),
+        (good, {"frame": {**good, "extra": "hidden"}}),
+    ):
+        with pytest.raises(ResearchGitError, match="embedding"):
+            semantic._embedding_scores({"frame"}, query, frames)
