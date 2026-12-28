@@ -237,6 +237,13 @@ def _check_action(
     return action
 
 
+def _reviews_result(action: dict, refs: set[str], output_hash: str | None) -> bool:
+    """Bind a judgment to a work receipt or the exact output it assessed."""
+    return bool(refs.intersection(action["consumes"])) or (
+        output_hash is not None and output_hash == action["input_hash"]
+    )
+
+
 def _independent_review(
     repository: ResearchRepository, refs: list[str], targets: set[str]
 ) -> bool:
@@ -339,6 +346,7 @@ def distill_skill(
     actions, receipts = {}, {}
     reviewed = False
     targets = set()
+    last_output = None
     for row in rows:
         step = row["payload"]
         kind, status = step["step_type"], step["status"]
@@ -376,9 +384,19 @@ def distill_skill(
             continue
         if name == "workflow.coordinator" and kind == "plan":
             continue
-        reviewed = kind == "judge"
-        if kind in {"inspect", "execute"} or name == "workflow.judge":
+        # A workflow judge may directly review the original source without
+        # delegation to a worker. Once work exists, the review must cover it.
+        direct_review = name == "workflow.judge" and not targets
+        reviewed = kind == "judge" and (
+            direct_review or _reviews_result(action, targets, last_output)
+        )
+        if (
+            kind in {"inspect", "execute"}
+            or direct_review
+            or (kind == "repair" and targets)
+        ):
             targets = {row["object_id"], ref, *action["produces"]}
+            last_output = action["output_hash"]
         procedure.append(_PROCEDURE[operation])
 
     _check_recovery(rows, receipts)

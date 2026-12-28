@@ -21,7 +21,12 @@ from .research_authority import require_independent_evaluator
 from .research_git import ResearchGitError
 from .research_run import ResearchRunLedger
 from .research_vcs import ResearchRepository
-from .skill_distill import _check_action, _check_recovery, _check_step_edges
+from .skill_distill import (
+    _check_action,
+    _check_recovery,
+    _check_step_edges,
+    _reviews_result,
+)
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 _WORK = {"execute", "inspect", "repair"}
@@ -112,10 +117,7 @@ def _measure(
             if (
                 last_work
                 and receipt["status"] == "completed"
-                and (
-                    targets.intersection(receipt["consumes"])
-                    or last_work["output_hash"] == receipt["input_hash"]
-                )
+                and _reviews_result(receipt, targets, last_work["output_hash"])
             ):
                 reviewer = _principal(step)
         else:

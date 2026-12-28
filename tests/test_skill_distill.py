@@ -109,8 +109,9 @@ def test_same_procedure_discards_run_specific_content_and_keeps_provenance(tmp_p
 def test_action_order_changes_the_template(tmp_path):
     repo = _repo(tmp_path)
     for run_id, order in (("a", ("inspect", "execute")), ("b", ("execute", "inspect"))):
-        for kind in (*order, "judge"):
-            _action(repo, run_id, kind)
+        for kind in order:
+            latest = _action(repo, run_id, kind)
+        _action(repo, run_id, "judge", refs=[latest["object_id"]])
         _stop(repo, run_id)
     a, b = (_distill(repo, key)["markdown"] for key in ("a", "b"))
     assert a.index("Compare each") < a.index("action inputs")
@@ -192,7 +193,7 @@ def test_bound_action_retry_needs_fresh_review(tmp_path):
     original = repo.get(failed["payload"]["action_ref"])["payload"]
     ledger.begin("review-inspect", "inspect", original["input_hash"], retry=True)
     finished = ledger.finish("review-inspect", "completed", {"result": "ok"})
-    ResearchRunLedger(repo).append(
+    retry = ResearchRunLedger(repo).append(
         "review",
         "retry",
         "inspect",
@@ -201,7 +202,7 @@ def test_bound_action_retry_needs_fresh_review(tmp_path):
         action_ref=finished["object_id"],
         output_value=finished["payload"]["output_hash"],
     )
-    _action(repo, "review", "judge")
+    _action(repo, "review", "judge", refs=[retry["object_id"]])
     _stop(repo, "review")
     strategy = _distill(repo)
     assert strategy["skill_type"] == "repair_strategy"
@@ -338,10 +339,20 @@ def test_real_judge_only_workflow_has_a_completed_source_review(tmp_path):
     assert result["markdown"].count("Review the findings") == 1
 
 
+def test_a_judge_of_an_earlier_result_cannot_validate_the_latest_work(tmp_path):
+    repo = _repo(tmp_path)
+    old = _action(repo, "review", "inspect")
+    _action(repo, "review", "execute")
+    _action(repo, "review", "judge", refs=[old["object_id"]])
+    _stop(repo, "review")
+    with pytest.raises(ResearchGitError, match="judge"):
+        _distill(repo)
+
+
 def test_video_instructions_come_from_the_bound_action_type(tmp_path):
     repo = _repo(tmp_path)
-    _action(repo, "review", "video.inspect", step_type="inspect")
-    _action(repo, "review", "judge")
+    sample = _action(repo, "review", "video.inspect", step_type="inspect")
+    _action(repo, "review", "judge", refs=[sample["object_id"]])
     _stop(repo, "review")
     text = _distill(repo)["markdown"]
     assert "sampled video frames" in text and "timestamps" in text
