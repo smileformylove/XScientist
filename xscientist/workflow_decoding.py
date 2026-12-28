@@ -10,6 +10,8 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
+
 from .research_workflow import _unambiguous_object, research_workflow_contracts
 
 
@@ -83,7 +85,32 @@ def _coordinator(schema, request):
     return {"anyOf": choices}
 
 
-def _judge(schema, request):
+def resolve_paired_test(value, request):
+    """Resolve only an explicit reference to the validated test in this request."""
+    if isinstance(value, str):
+        if len(value) > 20000:
+            raise ValueError("structured response too large")
+        value = json.loads(value, object_pairs_hook=_unambiguous_object)
+    if not isinstance(value, dict) or value.get("verdict") != "sufficient":
+        return value
+    measurement = request["measurement"]
+    comparison = value.get("comparison")
+    if (
+        request.get("role") != "judge"
+        or measurement.get("inference") != "mcnemar_exact_two_sided"
+        or request["task_scope"]["measurement_hash"] != digest(measurement)
+        or "p_value" not in measurement
+        or not isinstance(comparison, dict)
+        or "p_value" in comparison
+        or comparison.get("p_value_ref") != request["task_scope"]["measurement_hash"]
+        or comparison.get("source_id") != measurement["source_id"]
+    ):
+        raise ValueError("expected only a reference to the recorded paired test")
+    fields = {k: v for k, v in comparison.items() if k != "p_value_ref"}
+    return {**value, "comparison": {**fields, "p_value": measurement["p_value"]}}
+
+
+def _judge(schema, request, reference_paired_test):
     # Compile the conditional host schema to disjoint grammar branches. A
     # negative verdict must remain possible even when measurements are present.
     props = schema["properties"]
@@ -112,6 +139,12 @@ def _judge(schema, request):
             measure = request["measurement"]
             if "p_value" not in measure:
                 fields.pop("p_value")
+            elif reference_paired_test:
+                fields.pop("p_value")
+                fields["p_value_ref"] = {
+                    "type": "string",
+                    "const": request["task_scope"]["measurement_hash"],
+                }
             fields["source_id"] = {"const": measure["source_id"]}
             fields["inference"] = {"const": measure["inference"]}
             positive["comparison"] = {
@@ -232,7 +265,11 @@ def decode_workflow_response(text: str, response_format: dict) -> dict:
 
 
 def workflow_response_format(
-    role: str, request: Mapping[str, Any], *, provider: str = "ollama"
+    role: str,
+    request: Mapping[str, Any],
+    *,
+    provider: str = "ollama",
+    reference_paired_test: bool = False,
 ) -> dict:
     """Build a per-request grammar, keeping Ollama's original wire format."""
     if role != request["role"]:
@@ -258,7 +295,7 @@ def workflow_response_format(
     if role == "coordinator":
         schema = _coordinator(schema, request)
     elif role == "judge":
-        schema = _judge(schema, request)
+        schema = _judge(schema, request, reference_paired_test)
     elif role == "repair_planner":
         sources = [s["object_id"] for s in request["context"]["sources"]]
         schema["properties"]["source_ids"] = (

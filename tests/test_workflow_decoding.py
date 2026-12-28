@@ -12,7 +12,8 @@ from xscientist.research_cli import _workflow_model_responder
 from xscientist.research_git import ResearchGitError
 from xscientist.research_workflow import _result, research_workflow_contracts
 from xscientist.workflow_comparison import _project
-from xscientist.workflow_decoding import workflow_response_format
+from xscientist.workflow_decoding import workflow_response_format, resolve_paired_test
+from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
 
 SOURCE = "rso-0123456789abcdef"
 STEP = "rso-fedcba9876543210"
@@ -120,6 +121,42 @@ def test_each_role_has_a_video_and_plain_grammar(role):
     _validator(req)
     req["video"] = {}
     _validator(req)
+
+
+@pytest.mark.parametrize("provider", ["ollama", "openai", "openai_compat"])
+def test_measured_paired_reference_is_explicit_scoped_and_exact(provider):
+    req = _request("judge")
+    m = req["measurement"] = {"source_id": SOURCE, **_project(PAIRED, KEYS, True)}
+    pin = digest(m)
+    req["task_scope"] = {"measurement_hash": pin}
+    wire = workflow_response_format(
+        "judge", req, provider=provider, reference_paired_test=True
+    )["json_schema"]["schema"]
+    reply = _judgment(m)
+    del reply["summary"]
+    ref = deepcopy(reply)
+    del ref["comparison"]["p_value"]
+    ref["comparison"]["p_value_ref"] = pin
+    gate = Draft202012Validator(wire)
+    gate.validate(ref if provider == "ollama" else {"result": ref})
+    assert resolve_paired_test(json.dumps(ref), req) == reply
+    assert resolve_paired_test({"verdict": "needs_evidence"}, req) == {
+        "verdict": "needs_evidence"
+    }
+    for fields in (
+        {"p_value": 0.9},
+        {"p_value_ref": digest("different")},
+        {"source_id": STEP},
+        {"p_value": m["p_value"]},
+    ):
+        with pytest.raises(ValueError):
+            resolve_paired_test(
+                {**ref, "comparison": {**ref["comparison"], **fields}}, req
+            )
+    with pytest.raises(ValueError):
+        resolve_paired_test(reply, req)
+    with pytest.raises(ValueError):
+        resolve_paired_test(ref, {**req, "measurement": {**m, "p_value": 0.4}})
 
 
 def test_provider_gets_schema_only_when_selected(monkeypatch):

@@ -106,7 +106,9 @@ def _display_text(value: Any) -> str:
     return redact_sensitive_text(str(value))
 
 
-def _workflow_model_responder(model: str, *, structured_output: bool = False) -> Responder:
+def _workflow_model_responder(
+    model: str, *, structured_output: bool = False, reference_paired_test: bool = False
+) -> Responder:
     try:
         from ai_scientist.llm import create_client, get_response_from_llm
     except ImportError as exc:
@@ -117,7 +119,9 @@ def _workflow_model_responder(model: str, *, structured_output: bool = False) ->
     if structured_output:
         from ai_scientist.llm import supports_workflow_schema
         from ai_scientist.utils.provider_registry import resolve_model_provider
-        from .workflow_decoding import decode_workflow_response, workflow_response_format
+        from .workflow_decoding import (
+            decode_workflow_response, resolve_paired_test, workflow_response_format,
+        )
 
         try:
             spec = resolve_model_provider(model)
@@ -137,9 +141,20 @@ def _workflow_model_responder(model: str, *, structured_output: bool = False) ->
 
     def respond(_role: str, prompt: str, request: Mapping[str, Any]) -> str | dict:
         options = {}
+        by_reference = (
+            structured_output and reference_paired_test and _role == "judge"
+            and "p_value" in request.get("measurement", {})
+        )
         if structured_output:
             options["response_format"] = workflow_response_format(
-                _role, request, provider=spec.provider
+                _role, request, provider=spec.provider,
+                reference_paired_test=by_reference,
+            )
+        if by_reference:
+            prompt += (
+                " Paired-test transport rule supersedes the numeric p_value instruction. "
+                "For sufficient, put task_scope.measurement_hash in comparison.p_value_ref. "
+                "Omit p_value. The host resolves the exact recorded value."
             )
         with contextlib.redirect_stdout(sys.stderr):
             result, _ = get_response_from_llm(
@@ -151,7 +166,9 @@ def _workflow_model_responder(model: str, *, structured_output: bool = False) ->
                 **options,
             )
         if structured_output and spec.provider != "ollama":
-            return decode_workflow_response(result, options["response_format"])
+            result = decode_workflow_response(result, options["response_format"])
+        if by_reference:
+            return resolve_paired_test(result, request)
         return result
 
     return respond
@@ -1979,6 +1996,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
         help="Request per-role JSON Schema from Ollama, OpenAI Chat or openai_compat. Host checks still apply.",
     )
     workflow_run.add_argument("--max-dispatches", type=int, default=4)
+    workflow_run.add_argument(
+        "--reference-paired-test", action="store_true",
+        help="Let a structured judge cite the checked measurement hash instead of copying a p-value.",
+    )
     workflow_run.add_argument(
         "--autonomous", action="store_true",
         help="Use the bounded evidence coordinator. The model handles specialist reviews.",
@@ -4655,6 +4676,13 @@ def main(
                 selected = contracts["roles"][args.role] if args.role else contracts
                 print(json.dumps(selected, indent=2, ensure_ascii=False))
                 return 0
+            if args.reference_paired_test and not (
+                args.structured_output and args.require_paired_test and args.compare_accuracy
+            ):
+                raise ResearchGitError(
+                    "--reference-paired-test requires --structured-output, "
+                    "--compare-accuracy and --require-paired-test"
+                )
             video_client, video_model = None, None
             if args.video_model is not None:
                 try:
@@ -4675,12 +4703,17 @@ def main(
                 autonomous=args.autonomous,
                 target_ids=args.target,
                 responder=(
+                    _workflow_model_responder(args.model, structured_output=True, reference_paired_test=True)
+                    if args.reference_paired_test else
                     _workflow_model_responder(args.model, structured_output=True)
                     if args.structured_output else _workflow_model_responder(args.model)
                 ),
                 max_dispatches=args.max_dispatches,
                 record_clock=args.record_clock,
-                responder_id=(args.model + ":workflow-schema-v1" if args.structured_output else args.model),
+                responder_id=(
+                    args.model + ":paired-reference-v1" if args.reference_paired_test
+                    else args.model + ":workflow-schema-v1" if args.structured_output else args.model
+                ),
                 trial_skill=args.trial_skill,
                 skill_version=args.skill_version,
                 auto_skills=args.auto_skills,
