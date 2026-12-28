@@ -56,7 +56,24 @@ def add_video_commands(subparsers: Any) -> None:
                     "--model-dir", required=True, help="Trusted local CLIP directory."
                 )
         indexed.extend((vectors, neighbors))
-    for neighbors in indexed[1::2]:
+    events = commands.add_parser(
+        "search-events", help="Find sustained or ordered events across sampled videos."
+    )
+    events.add_argument("query", nargs="?", help="A sustained event.")
+    events.add_argument(
+        "--step", action="append", help="Repeat for 2 to 6 ordered steps."
+    )
+    events.add_argument(
+        "--max-gap", type=float, default=2.0, help="Max seconds between matches."
+    )
+    events.add_argument("--min-samples", type=int, default=2)
+    events.add_argument(
+        "--model-dir", help="Trusted local CLIP directory for a deep index."
+    )
+    events.add_argument(
+        "--min-score", type=float, help="Minimum per-sample match score."
+    )
+    for neighbors in (*indexed[1::2], events):
         neighbors.add_argument(
             "--asset",
             action="append",
@@ -285,6 +302,7 @@ def add_video_commands(subparsers: Any) -> None:
         add,
         timeline,
         *indexed,
+        events,
         semantic,
         lookup,
         template,
@@ -395,6 +413,25 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             limit=args.limit,
             budget_tokens=args.budget_tokens,
             **options,
+        )
+    if args.video_command == "search-events":
+        from .video_events import search_video_events
+
+        return search_video_events(
+            args.repo,
+            args.query,
+            steps=args.step or (),
+            index=args.index,
+            index_hash=args.index_hash,
+            asset_ids=args.asset,
+            start_seconds=args.start,
+            end_seconds=args.end,
+            max_gap_seconds=args.max_gap,
+            min_samples=args.min_samples,
+            limit=args.limit,
+            budget_tokens=args.budget_tokens,
+            model_dir=args.model_dir,
+            min_score=args.min_score,
         )
     if args.video_command == "index-semantic":
         from .video_semantic import index_video_semantic

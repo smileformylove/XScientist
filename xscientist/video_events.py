@@ -1,0 +1,396 @@
+"""Find ordered runs of sparse, verified frame locators across video assets.
+
+Only the search index and the live repository supply samples. A hit is a
+retrieval hint. The interval between two sampled PTS is never observed here.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
+from ai_scientist.utils.semantic_memory import estimate_text_tokens
+
+from .research_git import ResearchGitError, _repository_read_lock
+from .research_vcs import ResearchRepository
+from .video_evidence import TIME_ORIGIN, _VideoArtifacts, _number
+from .video_semantic import (
+    _MAX_FRAMES,
+    _cited,
+    _features,
+    _point,
+    _sample_key,
+    _score,
+    _terms,
+    _timed_text,
+    _visual,
+)
+from .video_vectors import _ids, _load
+
+
+def _queries(query, steps, deep):
+    if (
+        isinstance(steps, (str, bytes))
+        or not isinstance(steps, Sequence)
+        or (query is None and not 2 <= len(steps) <= 6)
+        or (query is not None and steps)
+    ):
+        raise ResearchGitError("provide one text query or 2-6 ordered event steps")
+    values = [query] if query is not None else list(steps)
+    if any(not isinstance(v, str) or not v.strip() or len(v) > 512 for v in values):
+        raise ResearchGitError("each event query must contain 1-512 characters")
+    try:
+        commitment = digest(query if query is not None else values)
+    except ValueError:
+        raise ResearchGitError("invalid text in video event query") from None
+    labels = values if deep else [tuple(_features(_terms(v))) for v in values]
+    if not all(labels):
+        raise ResearchGitError("each event step needs at least one searchable term")
+    if any(a == b for a, b in zip(labels, labels[1:])):
+        raise ResearchGitError("use min_samples for adjacent identical event steps")
+    return labels, commitment
+
+
+def _gap(first, second):
+    # Respect inclusive decimal thresholds at boundaries such as 0.3 -> 0.4.
+    return float(Decimal(str(second)) - Decimal(str(first)))
+
+
+def _visuals(state, frames, gap):
+    previous, visuals = {}, {}
+    for row in frames:
+        frame = row["frame_ref"]
+        key = _sample_key(frame, row["region"])
+        if key in visuals:
+            continue
+        timestamp, roi = key
+        prior = previous.get(roi)
+        before = None
+        if prior and _gap(prior["timestamp_seconds"], timestamp) <= gap:
+            before = state.rgb[prior["artifact_hash"]]
+        visual = _visual(state.rgb[frame["artifact_hash"]], before)
+        if "change" in visual["tags"]:
+            visual["previous_frame_ref"] = prior
+        visuals[key] = visual
+        previous[roi] = frame
+    return visuals
+
+
+def _localized_cues(state, query, frames):
+    # Limit *after* spatial filtering. Two high-scoring global captions
+    # must not displace a crop's own timestamped OCR match.
+    full = [row for row in frames if not row["region"]]
+    cropped = [row for row in frames if row["region"]]
+    if full:
+        yield from _timed_text(state, query, full)
+    if cropped:
+        ocr = [cue for cue in state.segments if cue["ocr_evidence_id"]]
+        yield from _timed_text(replace(state, segments=ocr), query, cropped)
+
+
+def _text_hits(state, frames, visuals, terms, start, end, minimum):
+    """Keep exact locators only. Multi-frame prose does not localize a step."""
+    query = set(terms)
+    citations = _cited(state, query, start, end)
+    for row, cues in _localized_cues(state, query, frames):
+        frame = row["frame_ref"]
+        visual = visuals[_sample_key(frame, row["region"])]
+        score = _score(query, _features(set(visual["tags"])))
+        sources = {}
+        if score >= minimum:
+            tags = [
+                tag for tag in visual["tags"] if query.intersection(_features({tag}))
+            ]
+            sources["visual"] = {"score": score, "tags": tags}
+            if {"flash", "change"}.intersection(tags):
+                sources["visual"]["previous_frame_ref"] = visual["previous_frame_ref"]
+        for cue in cues:
+            if cue["score"] >= minimum:
+                sources["text"] = {
+                    key: cue[key]
+                    for key in ("index_ref", "segment_index", "text_kind", "score")
+                }
+                break
+        findings = (
+            hit for hit in citations[_point(frame)] if len(hit["frame_refs"]) == 1
+        )
+        best = max(findings, key=lambda hit: hit["score"], default=None)
+        if best and best["score"] >= minimum:
+            sources["observation"] = {
+                key: best[key] for key in ("observation_ref", "finding_index", "score")
+            }
+        if sources:
+            yield row, sources
+
+
+def _deep_hits(frames, scores, minimum):
+    for row in frames:
+        score = scores[row["frame_ref"]["artifact_hash"]]
+        if score >= minimum:
+            yield row, {"embedding": {"score": score}}
+
+
+def _timelines(state, labels, embeddings, start, end, gap, minimum):
+    """Resolve all steps at every PTS before applying any event limit."""
+    frames = [
+        row
+        for row in state.frames
+        if start <= row["frame_ref"]["timestamp_seconds"] < end
+    ]
+    visuals = {} if embeddings else _visuals(state, frames, gap)
+    # Duplicated samples may carry different citations. Prefer the strongest
+    # supported locator for each step, retaining separate times and regions.
+    candidates = defaultdict(dict)
+    for label in dict.fromkeys(labels):
+        matches = (
+            _deep_hits(frames, embeddings[label], minimum)
+            if embeddings
+            else _text_hits(state, frames, visuals, label, start, end, minimum)
+        )
+        for row, sources in matches:
+            frame = row["frame_ref"]
+            options = candidates[_sample_key(frame, row["region"])]
+            strength = max(source["score"] for source in sources.values())
+            rank = (strength, len(sources))
+            if label not in options or rank > options[label][0]:
+                options[label] = (
+                    rank,
+                    {"frame_ref": frame, "score": strength, "sources": sources},
+                )
+
+    # Keep *misses* too. A sampled negative is a boundary even within max_gap.
+    timelines = defaultdict(dict)
+    for row in frames:
+        key = _sample_key(row["frame_ref"], row["region"])
+        timestamp, roi = key
+        if timestamp in timelines[roi]:
+            continue
+        choices = candidates[key]
+        best = max((rank for rank, hit in choices.values()), default=None)
+        winners = [
+            (label, hit) for label, (rank, hit) in choices.items() if rank == best
+        ]
+        # A single ambiguous cue such as "red and blue" cannot establish order.
+        timelines[roi][timestamp] = winners[0] if len(winners) == 1 else None
+    return timelines
+
+
+def _sequences(timeline, labels, gap, minimum):
+    """Match adjacent, maximal runs. Do not reuse an endpoint in another event."""
+    runs = []
+    previous = None
+    for timestamp, hit in timeline.items():
+        if not hit or (previous is not None and _gap(previous, timestamp) > gap):
+            runs.append((None, []))
+        previous = timestamp
+        if not hit:
+            continue
+        label, sample = hit
+        if not runs or runs[-1][0] != label:
+            runs.append((label, []))
+        runs[-1][1].append(sample)
+    i, n = 0, len(labels)
+    while i + n <= len(runs):
+        window = runs[i : i + n]
+        if [key for key, _ in window] == labels:
+            groups = [samples for _, samples in window]
+            if sum(map(len, groups)) >= minimum:
+                yield groups
+                i += n
+                continue
+        i += 1
+
+
+def _event(state, roi, groups, commitment):
+    samples = [
+        {"step_index": step, **row}
+        for step, group in enumerate(groups)
+        for row in group
+    ]
+    timestamps = [row["frame_ref"]["timestamp_seconds"] for row in samples]
+    means = [sum(h["score"] for h in group) / len(group) for group in groups]
+    # Long runs should still fit in context. Preserve both observed endpoints
+    # per step and commit to the complete trace so it can be recomputed.
+    shown = samples
+    if len(samples) > 16:
+        shown = [
+            {"step_index": step, **hit}
+            for step, group in enumerate(groups)
+            for hit in ([group[0], group[-1]] if len(group) > 1 else group)
+        ]
+    result = {
+        "asset_id": state.header["asset_id"],
+        "source_content_hash": state.header["source_content_hash"],
+        "stream_index": state.header["stream_index"],
+        "roi": dict(roi) if roi else None,
+        "query_hash": commitment,
+        "start_seconds": timestamps[0],
+        "end_seconds": timestamps[-1],
+        "max_observed_gap_seconds": max(
+            (_gap(a, b) for a, b in zip(timestamps, timestamps[1:])), default=0
+        ),
+        "sample_count": len(samples),
+        "step_sample_counts": list(map(len, groups)),
+        "step_scores": [round(mean, 6) for mean in means],
+        "score": round(sum(means) / len(means), 6),
+        "samples": shown,
+        "omitted_sample_count": len(samples) - len(shown),
+        "trace_hash": digest(samples),
+    }
+    return {**result, "event_hash": digest(result)}
+
+
+def search_video_events(
+    repo: str | Path,
+    query: str | None = None,
+    *,
+    steps: Sequence[str] = (),
+    index: str | Path,
+    index_hash: str | None = None,
+    asset_ids: Sequence[str] = (),
+    start_seconds: float = 0,
+    end_seconds: float | None = None,
+    max_gap_seconds: float = 2.0,
+    min_samples: int = 2,
+    min_score: float | None = None,
+    limit: int = 4,
+    budget_tokens: int = 4096,
+    model_dir: str | Path | None = None,
+    encoder: Any = None,
+) -> dict[str, Any]:
+    """Find one text cue or a sequence of 2-6 steps on [start, end).
+
+    The first and last matched PTS are inclusive event bounds. Every step
+    requires a distinct sample. The minimum count is for the whole event.
+    A local deep index uses raw cosine scores in place of lexical features.
+    """
+    selected = _ids(asset_ids, required=False)
+    if model_dir is not None and encoder is not None:
+        raise ResearchGitError("provide a model directory or a local encoder")
+    deep = model_dir is not None or encoder is not None
+    labels, commitment = _queries(query, steps, deep)
+    if type(limit) is not int or not 1 <= limit <= 16:
+        raise ResearchGitError("video event limit must be 1-16")
+    if type(budget_tokens) is not int or not 1 <= budget_tokens <= 8192:
+        raise ResearchGitError("video event budget must be 1-8192 tokens")
+    if type(min_samples) is not int or not 1 <= min_samples <= _MAX_FRAMES:
+        raise ResearchGitError(f"video event sample minimum must be 1-{_MAX_FRAMES}")
+    start = _number(start_seconds, "start_seconds")
+    end = None if end_seconds is None else _number(end_seconds, "end_seconds")
+    gap = _number(max_gap_seconds, "max_gap_seconds", positive=True)
+    if min_score is None:
+        min_score = 0.25 if deep else 1.0
+    minimum = _number(min_score, "min_score", positive=True)
+    if minimum > 1:
+        raise ResearchGitError("video event minimum score must be at most 1")
+
+    repository = ResearchRepository(repo)
+    with _repository_read_lock(repository.path):
+        artifacts = _VideoArtifacts(repository)
+        if deep:
+            from .video_deep import _load as load_deep, _text_scores
+
+            live, states, pin, active = load_deep(
+                repository,
+                artifacts,
+                index,
+                index_hash,
+                model_dir=model_dir,
+                encoder=encoder,
+            )
+        else:
+            live, states, pin = _load(repository, artifacts, index, index_hash)
+        if not set(selected) <= states.keys():
+            raise ResearchGitError("requested asset is outside the video event index")
+        assets = selected or sorted(states)
+        duration = max(live["assets"][asset]["duration_seconds"] for asset in assets)
+        if end is None:
+            end = duration
+        if not start < end <= duration:
+            raise ResearchGitError(
+                "video event interval must be within the selected duration"
+            )
+        embeddings = {}
+        if deep:
+            embeddings = {
+                label: _text_scores(live, active, label)
+                for label in dict.fromkeys(labels)
+            }
+        events = []
+        for asset in assets:
+            state = states[asset]
+            timelines = _timelines(state, labels, embeddings, start, end, gap, minimum)
+            for roi, timeline in timelines.items():
+                for groups in _sequences(timeline, labels, gap, min_samples):
+                    events.append(_event(state, roi, groups, commitment))
+
+    events.sort(
+        key=lambda e: (
+            -e["score"],
+            -e["sample_count"],
+            e["max_observed_gap_seconds"],
+            e["asset_id"],
+            e["start_seconds"],
+            e["event_hash"],
+        )
+    )
+    results = []
+    skipped = cost = 0
+    for event in events:
+        if len(results) >= limit:
+            break
+        tokens = estimate_text_tokens({"results": [*results, event]})
+        if tokens > budget_tokens:
+            skipped += 1
+            continue
+        results.append(event)
+        cost = tokens
+    report = {
+        "protocol_kind": "xscientist.video-event-search.v1",
+        "index_hash": pin,
+        "time_origin": TIME_ORIGIN,
+        "mode": "deep" if deep else "text",
+        "query_hash": commitment,
+        "step_count": len(labels),
+        "asset_ids": assets,
+        "selector": {"start_seconds": start, "end_seconds": end},
+        "max_gap_seconds": gap,
+        "min_samples": min_samples,
+        "min_score": minimum,
+        "limit": limit,
+        "budget_tokens": budget_tokens,
+        "estimated_tokens": cost,
+        "event_count": len(events),
+        "omitted_count": len(events) - len(results),
+        "skipped_for_budget": skipped,
+        "results": results,
+        "coverage_kind": "sparse_frames",
+        "continuous_coverage_established": False,
+        "audio_inspected": False,
+        "score_kind": "cosine" if deep else "best_source_term_coverage",
+        "limitations": (
+            "Bounds use first and last matched PTS. Unsampled intervals remain unknown. "
+            "A miss, tied step or excessive gap breaks the run. Scores average sample "
+            "scores per step, then weight steps equally. Text and model hits are "
+            "unverified. Cosine cutoffs require calibration for the selected model."
+        ),
+    }
+    if deep:
+        report.update(
+            {
+                k: live[k]
+                for k in (
+                    "vector_space",
+                    "dimensions",
+                    "space_hash",
+                    "model_hash",
+                    "preprocessing_hash",
+                )
+            }
+        )
+    return {**report, "search_hash": digest(report)}

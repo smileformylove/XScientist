@@ -2481,6 +2481,15 @@ def main(
                     f"observations={result['observation_count']}  findings={result['finding_count']}"
                 )
                 print(f"Index hash  {result['index_hash']}")
+            elif args.video_command == "search-events":
+                for item in result["results"]:
+                    print(
+                        f"{item['asset_id']}  {item['start_seconds']:.3f}s – "
+                        f"{item['end_seconds']:.3f}s  samples={item['sample_count']}  "
+                        f"score={item['score']:.3f}  {item['event_hash']}"
+                    )
+                print(f"Events {result['event_count']}  omitted {result['omitted_count']}")
+                print(_display_text(result["limitations"]))
             elif args.video_command in {"search-semantic", "search-vectors", "search-deep"}:
                 for item in result["results"]:
                     source = f"{item['asset_id']}  " if "asset_id" in item else ""
