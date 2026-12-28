@@ -870,6 +870,9 @@ def _build_video_evidence_pack(
             if artifacts.path(frame["artifact_hash"]).stat().st_size > MAX_FRAME_BYTES:
                 raise ResearchGitError("video frame exceeds the context byte limit")
             included.add(key)
+    # A row with no submitted image must not disclose another source's
+    # observations or influence a response attributed to the remaining sources.
+    items[:] = [row for row in items if row["frames"]]
     for row in items:
         row["frames"].sort(key=lambda frame: frame["timestamp_seconds"])
     core.update(omitted_evidence_count=len(seen) - len(items))

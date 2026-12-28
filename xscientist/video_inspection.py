@@ -68,6 +68,8 @@ def _sent_pack(content: list[dict[str, Any]]) -> dict[str, Any]:
             raise ValueError("invalid pack commitment")
         unique = {}
         for item in pack["items"]:
+            if not item["frames"]:
+                raise ValueError("empty evidence row in provider manifest")
             for frame in item["frames"]:
                 unique.setdefault(_frame_key(item, frame), frame["artifact_hash"])
         images = [
@@ -155,8 +157,6 @@ def inspect_video_evidence(
     pack = _sent_pack(history[-2]["content"])
     items = []
     for item in pack["items"]:
-        if not item["frames"]:
-            continue
         evidence = repository.get(item["evidence_id"])
         _video_evidence(repository, evidence)
         items.append(
