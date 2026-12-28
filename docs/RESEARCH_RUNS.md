@@ -930,8 +930,12 @@ xscientist research workflow run paired-review --repo ./study --target "$EVIDENC
 ```
 
 The host projects the two measures into the Judge's `measurement` input.
-A `sufficient` verdict requires the visible source ID, the exact checked
-summary and a `comparison` object. For example, 143 and 50 correct predictions
+A `sufficient` verdict requires the visible source ID and a `comparison`
+object. Omit `summary` for this verdict. The host renders the summary from
+the checked measurement. An explicitly supplied summary must match it
+exactly. Other verdicts still require an explanation. A completed repair
+replaces the rejected Judge call in the active handoff while both attempts
+remain in the ledger. For example, 143 and 50 correct predictions
 out of 150 give these fields.
 
 ```json

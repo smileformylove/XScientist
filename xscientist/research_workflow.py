@@ -185,11 +185,16 @@ def research_workflow_contracts(
     # Specialize nested judge handoffs too. The default role schemas, prompts
     # and their hashes must remain byte-for-byte compatible with existing runs.
     judgment = definitions["judge"]
+    judgment.pop("anyOf")
     if compare_accuracy:
         judgment["then"].setdefault("required", []).append("comparison")
         judgment["then"]["properties"]["handoff"] = False
-        judgment["else"] = {"properties": {"comparison": False}}
+        judgment["else"] = {
+            "required": ["summary"],
+            "properties": {"comparison": False},
+        }
     else:
+        judgment["required"].insert(0, "summary")
         judgment["properties"].pop("comparison")
     for name, role in _ROLES.items():
         request_schema = _message_schema("request", definitions)
@@ -253,8 +258,14 @@ def research_workflow_contracts(
         common = _VIDEO_INSTRUCTION if video else _COMMON_INSTRUCTION
         if name == "coordinator":
             common = _COORDINATOR_INSTRUCTION
+        instruction = role.instruction
+        if strict_judge:
+            instruction = (
+                "Assess whether the cited evidence answers the task. Check the "
+                "recorded values and report gaps or contradictions. A verdict is advisory."
+            )
         prompt = (
-            f"{role.instruction}\n{common}\n{handoff_instruction}"
+            f"{instruction}\n{common}\n{handoff_instruction}"
             f"Output schema:\n{json.dumps(result_schema, separators=(',', ':'))}"
         )
         body = {
@@ -304,6 +315,9 @@ def _result(
     request: Mapping[str, Any],
     schema: Mapping[str, Any],
 ) -> dict[str, Any]:
+    repair_role = role == "coordinator" or (
+        role == "judge" and "measurement" in request
+    )
     if isinstance(value, str):
         if len(value) > 20000:
             raise ValueError("response is too large")
@@ -311,15 +325,13 @@ def _result(
         try:
             value = json.loads(fenced.group(1) if fenced else value)
         except json.JSONDecodeError:
-            if role == "coordinator" and redact_sensitive_text(value) != value:
+            if repair_role and redact_sensitive_text(value) != value:
                 raise ResponseIssue(
                     "private_value", "response contains private values"
                 ) from None
             raise
     violation = next(Draft202012Validator(schema).iter_errors(value), None)
-    if (role == "coordinator" or violation is None) and redact_sensitive_payload(
-        value
-    ) != value:
+    if (repair_role or violation is None) and redact_sensitive_payload(value) != value:
         raise ResponseIssue("private_value", "response contains private values")
     if (
         role == "coordinator"
@@ -380,6 +392,10 @@ def _result(
         )
     if role == "judge" and "measurement" in request:
         validate_comparison(value, request)
+        if value["verdict"] == "sufficient":
+            # Summaries in subsequent handoffs and receipts always come from the
+            # host, after checking every required field of the submitted comparison.
+            value = {**value, "summary": request["measurement"]["summary"]}
     canonical_content_hash(value)
     return deepcopy(value)
 
@@ -494,8 +510,19 @@ class _Workflow:
         available = self.targets if role == "coordinator" else targets
         visible_sources = _visible_source_ids(context)
         scope = set(available)
+        # Keep the failed call in the ledger. A completed Judge correction
+        # supersedes only its own failed attempt in the active handoff.
+        resolved = {
+            call["repair_of"]
+            for call in self.calls
+            if call["role"] == "judge"
+            and call["status"] == "completed"
+            and "repair_of" in call
+        }
         prior = []
         for entry in self.calls:
+            if entry["step_ref"] in resolved:
+                continue
             if entry["role"] not in contract["history_roles"]:
                 continue
             result = entry["result"]
@@ -538,6 +565,17 @@ class _Workflow:
                 request["assignment"] += (
                     " No prior steps. Omit basis_step_refs. For a first delegation, "
                     "use only action, role, assignment and target_ids."
+                )
+            if (
+                self.measurement
+                and prior
+                and prior[-1]["role"] == "judge"
+                and prior[-1].get("result", {}).get("verdict") == "sufficient"
+            ):
+                request["assignment"] += (
+                    " The latest Judge verdict is sufficient and the comparison "
+                    "has been checked. If the task is answered, return only action "
+                    "stop and reason. Delegate again only for a specific unresolved gap."
                 )
             if repair_issue:
                 request["repair"] = {

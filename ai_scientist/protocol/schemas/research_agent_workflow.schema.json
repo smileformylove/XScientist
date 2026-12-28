@@ -289,7 +289,11 @@
     },
     "judge": {
       "type": "object", "additionalProperties": false,
-      "required": ["summary", "verdict", "source_ids"],
+      "required": ["verdict", "source_ids"],
+      "anyOf": [
+        {"required": ["summary"]},
+        {"required": ["comparison"], "properties": {"verdict": {"const": "sufficient"}}}
+      ],
       "properties": {
         "summary": {"$ref": "#/$defs/text"},
         "handoff": {"$ref": "#/$defs/handoff"},

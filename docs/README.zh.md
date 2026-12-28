@@ -226,7 +226,9 @@ xscientist research workflow run compare-01 --repo ./my-study --target "$EVIDENC
 ```
 
 评审员收到 `measurement`，判定 `sufficient` 时必须提交 `comparison` 并引用可见的证据。
-系统复核百分制数值、按原始比率计算的带符号百分点差、方向、单位、推断类型和摘要。
+系统复核百分制数值、按原始比率计算的带符号百分点差、方向、单位和推断类型。
+判定充分时可省略 `summary`，系统会生成核验后的摘要。若提供摘要则必须与核验结果完全一致。
+评审纠错成功后，主 Agent 收到修正后的结果，失败记录仍可从账本追溯。
 若要求推断，可加 `--require-paired-test`。此时两份记录都必须具备样本量、正确数和
 配对不一致计数等数据，以复算双侧精确 McNemar 检验。不会从两个准确率推测配对关系。
 详见[协议字段与示例](RESEARCH_RUNS.md#validate-an-accuracy-comparison)。

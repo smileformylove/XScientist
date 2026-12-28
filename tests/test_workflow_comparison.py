@@ -360,6 +360,68 @@ def test_coordinator_and_judge_share_one_correction(study):
     assert report["calls"][-1]["response_issue"] == "missing_fields"
 
 
+def test_checked_judge_without_prose_supersedes_only_failed_handoff(study):
+    _, source, _ = study
+    held = []
+
+    def respond(role, prompt, request):
+        held.append(request)
+        if role == "coordinator":
+            if not request["recent"]:
+                return _delegate("judge", source)
+            return {"action": "stop", "reason": "Reviewed."}
+        result = _judgment(request["measurement"])
+        del result["summary"]
+        if not request.get("measurement_repair"):
+            result["comparison"]["difference"] = 0
+        return result
+
+    report = _run(study, "render", respond, auto_repair=True, max_dispatches=1)
+    assert report["status"] == "completed" and report["repairs_used"] == 1
+    _, failed, fixed, closing = report["calls"]
+    assert failed["response_issue"] == "comparison_mismatch"
+    assert fixed["repair_of"] == failed["step_ref"]
+    assert fixed["summary"] == held[1]["measurement"]["summary"] == report["reason"]
+    assert held[-1]["available_step_refs"] == [fixed["step_ref"]]
+    assert [r["step_ref"] for r in held[-1]["recent"]] == [fixed["step_ref"]]
+    assert "stop and reason" in held[-1]["assignment"]
+    assert closing["result"]["action"] == "stop"
+
+
+@pytest.mark.parametrize("malformed", [True, False])
+def test_private_judge_cannot_request_repair(study, malformed):
+    _, source, _ = study
+
+    def respond(role, prompt, request):
+        if role == "coordinator":
+            return _delegate("judge", source)
+        return (
+            "email sensitive@example.org {"
+            if malformed
+            else {"summary": "email sensitive@example.org"}
+        )
+
+    report = _run(
+        study, "private-judge-" + str(int(malformed)), respond, auto_repair=True
+    )
+    assert report["status"] == "blocked" and report["repairs_used"] == 0
+    assert report["calls"][-1]["response_issue"] == "private_value"
+    assert "sensitive@example.org" not in json.dumps(report)
+
+
+def test_plain_and_inconclusive_judgments_still_require_summary():
+    for enabled in (True, False):
+        schema = research_workflow_contracts(compare_accuracy=enabled)["roles"][
+            "judge"
+        ]["output_schema"]
+        assert not Draft202012Validator(schema).is_valid(
+            {"verdict": "needs_evidence", "source_ids": []}
+        )
+        assert not Draft202012Validator(schema).is_valid(
+            {"verdict": "sufficient", "source_ids": ["rso-0123456789abcdef"]}
+        )
+
+
 def test_wrong_measurement_and_unsupported_claim_cannot_close(study):
     repo, source, _ = study
     requests = []

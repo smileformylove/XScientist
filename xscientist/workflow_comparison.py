@@ -22,22 +22,23 @@ _MAX_N = 1_000_000_000
 _MAX_DISCORDANT = 1000
 
 JUDGE_INSTRUCTION = (
-    "For a sufficient verdict copy measurement.summary exactly into summary, "
-    "cite measurement.source_id in source_ids and return comparison. "
+    "For sufficient, return verdict, source_ids and comparison. Omit summary. "
+    "The host will render it from verified fields. If provided it must equal "
+    "measurement.summary exactly. Cite measurement.source_id in source_ids. "
     "Copy source_id, candidate, baseline, unit, difference, difference_unit and "
     "inference from measurement into comparison. Add direction as higher, lower "
     "or equal for candidate relative to baseline. Include p_value only when "
     "provided in measurement. Do not add other keys to comparison. "
     "Never infer a test from marginal accuracies. If evidence is inadequate, "
-    "return needs_evidence or needs_repair without comparison. "
+    "return needs_evidence or needs_repair with summary and without comparison. "
     "If measurement_repair is present, address that error."
 )
 JUDGE_REPAIR_HINTS = {
     "invalid_json": "Return a single JSON object without commentary.",
-    "missing_fields": "Include summary, verdict, source_ids and the required comparison for sufficient.",
+    "missing_fields": "For sufficient include verdict, source_ids and comparison. Omit summary.",
     "unexpected_fields": "Use only fields from the judge schema.",
     "comparison_mismatch": "Check all comparison fields against measurement, including direction and signed difference.",
-    "comparison_summary": "Copy measurement.summary exactly. Do not add claims or a handoff for sufficient.",
+    "comparison_summary": "Omit summary and handoff for sufficient. Submit the checked comparison fields.",
     "comparison_inference": "Use only the recorded inference and its p_value, if present.",
 }
 
@@ -247,7 +248,7 @@ def validate_comparison(value: dict, request: dict) -> None:
         raise ResponseIssue(
             "source_scope", "comparison evidence is outside the visible targets"
         )
-    if value["summary"] != measured["summary"]:
+    if "summary" in value and value["summary"] != measured["summary"]:
         raise ResponseIssue(
             "comparison_summary", "summary does not match the checked statement"
         )
