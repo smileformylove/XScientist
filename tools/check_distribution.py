@@ -68,6 +68,22 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "xscientist/research_actions.py",
             "xscientist/research_run.py",
             "xscientist/research_workflow.py",
+            "ai_scientist/protocol/video.py",
+            "ai_scientist/protocol/schemas/video_asset.schema.json",
+            "ai_scientist/protocol/schemas/video_evidence.schema.json",
+            "ai_scientist/protocol/schemas/video_inspection.schema.json",
+            "ai_scientist/protocol/schemas/video_observation.schema.json",
+            "ai_scientist/protocol/schemas/video_text_index.schema.json",
+            "ai_scientist/protocol/schemas/video_text_segments.schema.json",
+            "ai_scientist/protocol/schemas/video_workflow.schema.json",
+            "xscientist/video_catalog.py",
+            "xscientist/video_cli.py",
+            "xscientist/video_evidence.py",
+            "xscientist/video_inspection.py",
+            "xscientist/video_observation.py",
+            "xscientist/video_planning.py",
+            "xscientist/video_retrieval.py",
+            "xscientist/video_workflow.py",
             "xscientist/research_belief.py",
             "xscientist/research_authority.py",
             "xscientist/research_evolution.py",
@@ -197,6 +213,8 @@ from xscientist import (
 )
 from xscientist.cli import main as cli_main
 from xscientist.research_authority import require_independent_evaluator
+from xscientist.research_workflow import research_workflow_contracts
+from xscientist.video_catalog import list_video_observations
 from ai_scientist.protocol.schemas import available_schemas, load_schema
 from ai_scientist.resources import bfts_config_path, latex_template_dir
 assert xscientist.__version__
@@ -208,6 +226,8 @@ assert all(callable(item) for item in (
     save_workspace_checkpoint,
 ))
 assert callable(require_independent_evaluator)
+assert callable(list_video_observations)
+assert "video" in research_workflow_contracts(video=True)["roles"]["judge"]["input_schema"]["required"]
 assert load_schema("manifest")["type"] == "object"
 assert "context_pack" in available_schemas()
 assert bfts_config_path("default").is_file()
