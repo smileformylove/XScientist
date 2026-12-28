@@ -10,10 +10,13 @@ from ai_scientist.protocol.research_vcs import research_payload_issues
 from ai_scientist.utils.evolution_harness import bind_skill_backtest
 from tests.test_research_workflow import _repo
 from tests.test_skill_evaluation import record_run
+from xscientist.research_actions import ResearchActionLedger
 from xscientist.research_authority import require_independent_evaluator
 from xscientist.research_git import ResearchGitError
+from xscientist.research_run import ResearchRunLedger
 from xscientist.research_vcs import ResearchRepository
-from xscientist.skill_library import SkillLibrary
+from xscientist.skill_evaluation import evaluate_skill_pair
+from xscientist.skill_library import SkillLibrary, _relations
 from xscientist.skill_lifecycle import reduce_skill_history
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="Git is required")
@@ -122,3 +125,112 @@ def test_history_rechecks_authenticity_after_raw_record(
         assert state["versions"][0]["holdout_verified"] is True
     with pytest.raises(ResearchGitError, match=reason):
         SkillLibrary(repo).history("check")
+
+
+def _reindex_work(repo, run, *sources):
+    """Use old work receipts under a new plan, then obtain a fresh review."""
+    steps = ResearchRunLedger(repo)
+    steps.append(
+        run, "plan", "plan", "completed", "another task", output_value={"plan": 1}
+    )
+    for source in sources:
+        work = steps.history(source)[1]
+        row = work["payload"]
+        steps.append(
+            run,
+            source,
+            "execute",
+            "completed",
+            row["input_hash"],
+            output_value=row["output_hash"],
+            action_ref=row["action_ref"],
+            skill_trial=row.get("skill_trial"),
+            actor_id=work["actor"]["actor_id"],
+        )
+    actions = ResearchActionLedger(repo)
+    actor = "agent:review"
+    name = f"{run}-judge"
+    actions.begin(name, "judge", row["output_hash"], actor_id=actor)
+    receipt = actions.finish(
+        name, "completed", "reviewed", consumed_seconds=1, actor_id=actor
+    )
+    steps.append(
+        run,
+        "judge",
+        "judge",
+        "completed",
+        row["output_hash"],
+        output_value="reviewed",
+        actor_id=actor,
+        action_ref=receipt["object_id"],
+    )
+    steps.append(
+        run, "stop", "stop", "completed", {}, output_value={"status": "completed"}
+    )
+
+
+def test_reused_trial_actions_rejected_before_append_and_on_raw_replay(
+    tmp_path, evaluation
+):
+    prefix, original = evaluation
+    repo = ResearchRepository(shutil.copytree(prefix, tmp_path / "study"))
+    library = SkillLibrary(repo)
+    prior = repo.record(
+        "source_snapshot",
+        original["payload"],
+        state="completed",
+        actor=original["actor"],
+        relations=original["relations"],
+    )
+    version = original["payload"]["version_ref"]
+    record_run(repo, "other-base", "another task", seconds=12)
+    _reindex_work(repo, "other-trial", "trial")
+    options = dict(
+        baseline_run="other-base",
+        trial_run="other-trial",
+        split="historical",
+        evaluator_id="human:auditor",
+    )
+    # In isolation this looks like a successful, disjoint case.
+    pair = evaluate_skill_pair(repo, repo.get(version), **options)
+    assert pair["backtest"]["passed"]
+    with pytest.raises(ResearchGitError, match="reuse actions"):
+        library.evaluate(version, **options, commit=False)
+    assert library.history("check")["head_ref"] == prior.object_id
+
+    # A raw writer can bypass append but verification must enforce the same rule.
+    row = {
+        k: v
+        for k, v in original["payload"].items()
+        if k not in {"content_hash", "source_hash"}
+    }
+    row.update(sequence=2, previous_ref=prior.object_id, evaluation=pair)
+    row["content_hash"] = digest(row)
+    row["source_hash"] = digest(row)
+    repo.record(
+        "source_snapshot",
+        row,
+        state="completed",
+        actor=original["actor"],
+        relations=_relations(row),
+    )
+    with pytest.raises(ResearchGitError, match="reuse actions"):
+        library.history("check")
+
+
+def test_training_action_cannot_enter_a_different_source_run(tmp_path, evaluation):
+    prefix, original = evaluation
+    repo = ResearchRepository(shutil.copytree(prefix, tmp_path / "study"))
+    library = SkillLibrary(repo)
+    # An extra operation makes the new template different from the original.
+    _reindex_work(repo, "train-again", "train", "baseline")
+    with pytest.raises(ResearchGitError, match="reuse actions"):
+        library.distill(
+            "train-again",
+            skill_id="check",
+            domain="calibration",
+            producer_id="agent:trainer",
+            parent_ref=original["payload"]["version_ref"],
+            commit=False,
+        )
+    assert library.history("check")["event_count"] == 1

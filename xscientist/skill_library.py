@@ -132,6 +132,28 @@ class _Snapshot(ResearchRepository):
             raise ResearchGitError("unknown skill version, expected a full version ID")
         return self.versions[ref]
 
+    def check_action_owners(self, state: dict) -> None:
+        """One action and all its attempts belong to one run in this history."""
+        runs = set()
+        for version in state["versions"]:
+            runs.add(version["source_run_id"])
+            for pair in version["evaluations"]:
+                runs.update((pair["baseline_run"], pair["trial_run"]))
+        # Limit the check to admitted runs. A pending or unrelated run must
+        # not invalidate a verified history. Reusing the same baseline is OK.
+        owners = {}
+        for item in self.objects(kind="research_run"):
+            step = item["payload"]
+            run = step.get("run_id")
+            ref = step.get("action_ref")
+            if run not in runs or not ref:
+                continue
+            # Distillation and pair evaluation already validated the receipts
+            # and their retry chains. Different attempts share the action ID.
+            action = self.get(ref)["payload"]["action_id"]
+            if owners.setdefault(action, run) != run:
+                raise ResearchGitError("skill history cannot reuse actions across runs")
+
     def verify(self, skill_id: str) -> dict:
         events = self.groups.get(skill_id)
         if not events:
@@ -175,6 +197,7 @@ class _Snapshot(ResearchRepository):
                     raise ResearchGitError(
                         "skill evaluation does not match its run receipts"
                     )
+        self.check_action_owners(state)
         return state
 
     def read(self, ref: str, state: dict) -> dict:
@@ -269,6 +292,8 @@ class SkillLibrary:
         except ResearchObjectError as exc:
             raise ResearchGitError(str(exc)) from exc
         state = reduce_skill_history([*events, proposed])
+        if event in {"version", "evaluation"}:
+            snapshot.check_action_owners(state)
         _ensure_direct_save_is_safe(self.repo, commit=commit)
         head = _head(self.repo.path)
         pointers = []
