@@ -32,8 +32,39 @@ from .video_evidence import (
 )
 
 VIDEO_TEXT_PROTOCOL = "xscientist.video-text-index.v1"
+OCR_PRODUCER = "xscientist.tesseract"
 TEXT_KINDS = ("transcript", "ocr", "caption", "shot")
 MAX_TEXT_BYTES = 2 * 1024**2
+
+
+def _point_end(timestamp: float, end: float) -> float:
+    """Encode a sampled point in the non-empty half-open segment schema."""
+    return min(timestamp + 0.000001, end)
+
+
+def _validate_ocr_frames(
+    repository: ResearchRepository,
+    asset_id: str,
+    evidence_id: str,
+    segments: list[dict[str, Any]],
+    artifacts: _VideoArtifacts,
+) -> None:
+    evidence = repository.get(evidence_id)
+    asset = _video_evidence(repository, evidence)
+    payload = evidence["payload"]
+    if asset["object_id"] != asset_id:
+        raise ResearchGitError("OCR frames belong to a different video asset")
+    points = {frame["timestamp_seconds"] for frame in payload["frames"]}
+    end = payload["selector"]["end_seconds"]
+    for segment in segments:
+        timestamp = segment["start_seconds"]
+        if timestamp not in points or segment["end_seconds"] != _point_end(
+            timestamp, end
+        ):
+            raise ResearchGitError("OCR marker is not bound to a sampled frame")
+        points.remove(timestamp)
+    for frame in payload["frames"]:
+        artifacts.path(frame["artifact_hash"])
 
 
 def _read_segments(path: str | Path) -> dict[str, Any]:
@@ -57,6 +88,7 @@ def register_video_text_index(
     text_kind: str,
     producer: str,
     producer_version: str,
+    frame_evidence_id: str | None = None,
     commit: bool = True,
 ) -> dict[str, Any]:
     """Import already normalized tool output; no ASR, OCR or model call is run."""
@@ -75,7 +107,25 @@ def register_video_text_index(
     if issues:
         raise ResearchGitError("; ".join(issues))
     original = asset["payload"]["content_hash"]
-    _VideoArtifacts(repository).path(original)
+    artifacts = _VideoArtifacts(repository)
+    artifacts.path(original)
+    relations = [{"type": "derived_from", "target": asset["object_id"]}]
+    if producer.strip() == OCR_PRODUCER or frame_evidence_id is not None:
+        if (
+            producer.strip() != OCR_PRODUCER
+            or text_kind != "ocr"
+            or not frame_evidence_id
+        ):
+            raise ResearchGitError(
+                "local OCR indexes require their sampled frame evidence"
+            )
+        evidence_id = repository.resolve(frame_evidence_id, kind="evidence")
+        _validate_ocr_frames(
+            repository, asset["object_id"], evidence_id, body["segments"], artifacts
+        )
+        relations.append(
+            {"type": "derived_from", "target": evidence_id, "role": "ocr_frames"}
+        )
     raw = canonical_json_bytes(body)
     digest = "sha256:" + hashlib.sha256(raw).hexdigest()
     payload = {
@@ -102,7 +152,7 @@ def register_video_text_index(
             files=[
                 (snapshot, f"video-text/{digest[7:]}.json", "application/json", digest)
             ],
-            relations=[{"type": "derived_from", "target": asset["object_id"]}],
+            relations=relations,
             commit=commit,
         )
 
@@ -136,6 +186,19 @@ def _text_segments(
     )
     if issues or len(body["segments"]) != payload["segment_count"]:
         raise ResearchGitError("video text segment count or temporal binding mismatch")
+    if payload["producer"]["name"] == OCR_PRODUCER:
+        refs = [
+            row["target"]
+            for row in item["relations"]
+            if row["type"] == "derived_from" and row.get("role") == "ocr_frames"
+        ]
+        if payload["text_kind"] != "ocr" or len(refs) != 1:
+            raise ResearchGitError(
+                "local OCR index lacks unique sampled frame evidence"
+            )
+        _validate_ocr_frames(
+            repository, asset["object_id"], refs[0], body["segments"], artifacts
+        )
     return asset, body["segments"]
 
 

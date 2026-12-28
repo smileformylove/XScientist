@@ -2361,12 +2361,16 @@ def main(
                     _print_json(payload)
                 else:
                     _print_saved_object("video asset/evidence", result, as_json=False)
+                    if "operation" in result:
+                        _print_json(result["operation"])
                     if "response" in result:
                         print(_display_text(result["response"]))
                     if "observation" in result:
                         _print_json(result["observation"])
             elif args.as_json:
                 _print_json(result)
+            elif "operation" in result:
+                _print_json(result["operation"])
             elif "assets" in result:
                 for item in result["assets"]:
                     print(

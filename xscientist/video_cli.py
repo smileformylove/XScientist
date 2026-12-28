@@ -47,6 +47,22 @@ def add_video_commands(subparsers: Any) -> None:
     )
     text.add_argument("--producer", required=True)
     text.add_argument("--producer-version", required=True)
+    ocr = commands.add_parser(
+        "extract-ocr",
+        help="Read sparse local frames with Tesseract and index text cues.",
+    )
+    ocr.add_argument("--asset", required=True)
+    ocr.add_argument("--start", type=float, default=0)
+    ocr.add_argument("--end", type=float)
+    ocr.add_argument("--max-frames", type=int, default=8)
+    ocr.add_argument(
+        "--language",
+        default="eng",
+        help="Installed Tesseract languages, e.g. eng+chi_sim.",
+    )
+    ocr.add_argument(
+        "--psm", type=int, default=6, help="Tesseract page segmentation mode (3-13)."
+    )
     search = commands.add_parser(
         "search", help="Retrieve content-bound video intervals offline."
     )
@@ -120,6 +136,7 @@ def add_video_commands(subparsers: Any) -> None:
         observe,
         context,
         text,
+        ocr,
         search,
         plan,
         inspect,
@@ -129,7 +146,7 @@ def add_video_commands(subparsers: Any) -> None:
     ):
         command.add_argument("--repo", default=".")
         command.add_argument("--json", action="store_true", dest="as_json")
-    for command in (add, observe, text, inspect, run):
+    for command in (add, observe, text, ocr, inspect, run):
         command.add_argument("--no-commit", action="store_true")
 
 
@@ -176,6 +193,19 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             text_kind=args.kind,
             producer=args.producer,
             producer_version=args.producer_version,
+            commit=not args.no_commit,
+        )
+    if args.video_command == "extract-ocr":
+        from .video_extractors import extract_video_ocr
+
+        return extract_video_ocr(
+            args.repo,
+            args.asset,
+            start_seconds=args.start,
+            end_seconds=args.end,
+            max_frames=args.max_frames,
+            language=args.language,
+            psm=args.psm,
             commit=not args.no_commit,
         )
     if args.video_command == "search":
