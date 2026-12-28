@@ -43,13 +43,13 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["role", "contract_hash", "prompt_hash", "context_hash"],
-      "dependentSchemas": {"repair_of": {"properties": {"role": {"const": "coordinator"}}}},
+      "dependentSchemas": {"repair_of": {"properties": {"role": {"enum": ["coordinator", "judge"]}}}},
       "properties": {
         "role": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
         "contract_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "prompt_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "context_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-        "repair_of": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$", "description": "Prior rejected coordinator step for one bounded correction."},
+        "repair_of": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$", "description": "Prior rejected workflow step for one bounded correction."},
         "handoff_step_refs": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"}}
       }
     },
@@ -61,7 +61,7 @@
         "result_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
       }
     },
-    "response_issue": {"enum": ["missing_fields", "unexpected_fields", "invalid_json", "private_value", "source_scope", "video_scope", "invalid_contract"]},
+    "response_issue": {"enum": ["missing_fields", "unexpected_fields", "invalid_json", "private_value", "source_scope", "video_scope", "invalid_contract", "comparison_mismatch", "comparison_summary", "comparison_inference"]},
     "skill_omission": {"$ref": "#/$defs/version_ref"},
     "skill_controls": {
       "type": "object", "additionalProperties": false,
@@ -134,9 +134,11 @@
     },
     "response_issue": {
       "required": ["error_code", "agent_call"],
+      "if": {"properties": {"response_issue": {"pattern": "^comparison_"}}},
+      "then": {"properties": {"agent_call": {"properties": {"role": {"const": "judge"}}}}},
       "properties": {
         "action_ref": {"type": "string"}, "status": {"const": "failed"},
-        "agent_call": {"properties": {"role": {"enum": ["inspector", "repair_planner", "coordinator"]}}},
+        "agent_call": {"properties": {"role": {"enum": ["inspector", "repair_planner", "coordinator", "judge"]}}},
         "error_code": {"const": "workflow_invalid_response"}
       }
     },

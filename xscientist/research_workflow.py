@@ -34,6 +34,12 @@ from .video_workflow import (
     video_instruction,
     video_refs,
 )
+from .workflow_comparison import (
+    JUDGE_INSTRUCTION,
+    JUDGE_REPAIR_HINTS,
+    load_measurement,
+    validate_comparison,
+)
 
 WORKFLOW_PROTOCOL = "xscientist.research-agent-workflow.v1"
 _SCHEMA = "research_agent_workflow"
@@ -158,18 +164,33 @@ def _message_schema(name: str, definitions: Mapping[str, Any]) -> dict[str, Any]
 
 
 def research_workflow_contracts(
-    *, video: bool = False, skill: bool = False, auto_skills: bool = False
+    *,
+    video: bool = False,
+    skill: bool = False,
+    auto_skills: bool = False,
+    compare_accuracy: bool = False,
 ) -> dict[str, Any]:
     """Return the schemas, exact prompts, and context policy for each role."""
 
     if skill and auto_skills:
         raise ResearchGitError("choose one workflow skill mode")
     roles = {}
-    definitions = load_schema(_SCHEMA)["$defs"]
+    if type(compare_accuracy) is not bool:
+        raise ResearchGitError("compare_accuracy contract flag must be a boolean")
+    definitions = deepcopy(load_schema(_SCHEMA)["$defs"])
     protocol = WORKFLOW_PROTOCOL
     if video:
         definitions = video_definitions(definitions)
         protocol = VIDEO_WORKFLOW_PROTOCOL
+    # Specialize nested judge handoffs too. The default role schemas, prompts
+    # and their hashes must remain byte-for-byte compatible with existing runs.
+    judgment = definitions["judge"]
+    if compare_accuracy:
+        judgment["then"].setdefault("required", []).append("comparison")
+        judgment["then"]["properties"]["handoff"] = False
+        judgment["else"] = {"properties": {"comparison": False}}
+    else:
+        judgment["properties"].pop("comparison")
     for name, role in _ROLES.items():
         request_schema = _message_schema("request", definitions)
         properties = request_schema["properties"]
@@ -181,6 +202,12 @@ def research_workflow_contracts(
         else:
             properties.pop("available_step_refs")
             properties.pop("repair")
+        strict_judge = compare_accuracy and name == "judge"
+        if strict_judge:
+            request_schema["required"].append("measurement")
+        else:
+            properties.pop("measurement")
+            properties.pop("measurement_repair")
         automatic = auto_skills and name in _SKILL_ROLES
         if not automatic:
             properties.pop("skills")
@@ -204,6 +231,8 @@ def research_workflow_contracts(
             if name != "coordinator"
             else ""
         )
+        if strict_judge:
+            handoff_instruction = JUDGE_INSTRUCTION + "\n"
         if video:
             handoff_instruction += video_instruction(name) + "\n"
         if use_skill:
@@ -321,6 +350,13 @@ def _result(
                     if violation.path and violation.path[0] == "basis_step_refs":
                         raise ResponseIssue("source_scope", "invalid handoff list")
                     break
+        if (
+            role == "judge"
+            and "measurement" in request
+            and violation.path
+            and violation.path[0] == "comparison"
+        ):
+            raise ResponseIssue("comparison_mismatch", "invalid comparison structure")
         code = {
             "required": "missing_fields",
             "dependentRequired": "missing_fields",
@@ -342,6 +378,8 @@ def _result(
         raise ResponseIssue(
             "source_scope", "response cites a source outside the visible context"
         )
+    if role == "judge" and "measurement" in request:
+        validate_comparison(value, request)
     canonical_content_hash(value)
     return deepcopy(value)
 
@@ -400,6 +438,7 @@ class _Workflow:
         automatic: dict | None,
         omit_skill: str | None,
         auto_repair: bool,
+        measurement: dict | None,
     ) -> None:
         self.repository = repository
         self.run_id = run_id
@@ -407,6 +446,7 @@ class _Workflow:
         self.targets = targets
         self.responder = responder
         self.remaining = limit
+        self.measurement = measurement
         self.auto_repair = auto_repair
         self.repair_used = False
         self.ledger = ResearchRunLedger(repository, record_clock=record_clock)
@@ -420,6 +460,7 @@ class _Workflow:
             video=video is not None,
             skill=skill is not None,
             auto_skills=automatic is not None,
+            compare_accuracy=measurement is not None,
         )
         self.contracts = contracts["roles"]
         self.protocol = contracts["protocol_kind"]
@@ -502,6 +543,22 @@ class _Workflow:
                 request["repair"] = {
                     "issue": repair_issue,
                     "instruction": _REPAIR_HINTS[repair_issue],
+                }
+        if self.measurement and role == "judge":
+            source = self.measurement["source_id"]
+            if (
+                source not in targets
+                or source not in visible_sources
+                or source in snapshot["archived_history_ids"]
+            ):
+                raise ResearchGitError(
+                    "the assigned judge must see the comparison evidence"
+                )
+            request["measurement"] = self.measurement
+            if repair_issue:
+                request["measurement_repair"] = {
+                    "issue": repair_issue,
+                    "instruction": JUDGE_REPAIR_HINTS[repair_issue],
                 }
         if self.skill is not None and role in _SKILL_ROLES:
             # Re-read the pin before each activation. A previous dispatch may
@@ -622,9 +679,33 @@ class _Workflow:
             else:
                 try:
                     output = _result(role, raw, request, contract["output_schema"])
+                    if self.measurement and (
+                        output.get("verdict") == "sufficient"
+                        or output.get("action") == "stop"
+                    ):
+                        # A responder may have outlived the pinned evidence.
+                        pair = self.measurement
+                        current = load_measurement(
+                            self.repository,
+                            self.targets,
+                            (
+                                pair["source_id"],
+                                pair["candidate_metric"],
+                                pair["baseline_metric"],
+                            ),
+                            "p_value" in pair,
+                        )
+                        if current != pair:
+                            raise ResearchGitError(
+                                "comparison no longer matches its evidence"
+                            )
+                except ResearchGitError:
+                    output = None
+                    error = "workflow_measurement_changed"
                 except (ValueError, RecursionError) as exc:
+                    output = None
                     error = "workflow_invalid_response"
-                    if activations or role == "coordinator":
+                    if activations or role == "coordinator" or "measurement" in request:
                         response_issue = (
                             exc.issue
                             if isinstance(exc, ResponseIssue)
@@ -728,7 +809,12 @@ class _Workflow:
         return usage
 
     def finish(
-        self, status: str, reason: str, *, code: str | None = None
+        self,
+        status: str,
+        reason: str,
+        *,
+        code: str | None = None,
+        comparison: dict | None = None,
     ) -> dict[str, Any]:
         last_ref = self.calls[-1]["step_ref"] if self.calls else None
         refs = [last_ref] if last_ref else []
@@ -815,6 +901,11 @@ class _Workflow:
             "reason": reason,
             "terminal_step_ref": terminal["object_id"],
             "calls": self.calls,
+            **(
+                {"comparison": {**self.measurement, **comparison}}
+                if self.measurement and comparison and status == "completed"
+                else {}
+            ),
             **({"repairs_used": int(self.repair_used)} if self.auto_repair else {}),
             **(
                 {
@@ -873,7 +964,16 @@ class _Workflow:
                     and last_worker["role"] == "judge"
                     and (last_worker["result"] or {}).get("verdict") == "sufficient"
                 ):
-                    return self.finish("completed", choice["reason"])
+                    reason = choice["reason"]
+                    if self.measurement:
+                        # A coordinator cannot replace the checked statement with
+                        # a new, unsupported free-text claim at the stop boundary.
+                        reason = last_worker["result"]["summary"]
+                    return self.finish(
+                        "completed",
+                        reason,
+                        comparison=last_worker["result"].get("comparison"),
+                    )
                 return self.finish(
                     "blocked", choice["reason"], code="workflow_judgment_required"
                 )
@@ -905,6 +1005,26 @@ class _Workflow:
                 choice["target_ids"],
                 parent=decision["action_id"],
             )
+            if self.measurement and choice["role"] == "judge":
+                if (
+                    self.auto_repair
+                    and not self.repair_used
+                    and last_worker.get("response_issue") in JUDGE_REPAIR_HINTS
+                ):
+                    self.repair_used = True
+                    last_worker = self.call(
+                        "judge",
+                        choice["assignment"],
+                        choice["target_ids"],
+                        parent=last_worker["action_id"],
+                        repair=last_worker,
+                    )
+                if last_worker["result"] is None:
+                    return self.finish(
+                        "blocked",
+                        "Judge could not validate the requested comparison.",
+                        code=last_worker["summary"],
+                    )
 
 
 def _composition_controls(
@@ -978,6 +1098,8 @@ def run_research_workflow(
     responder: Responder,
     max_dispatches: int = 4,
     auto_repair: bool = False,
+    compare_accuracy: Sequence[str] | None = None,
+    require_paired_test: bool = False,
     record_clock: bool = False,
     responder_id: str | None = None,
     trial_skill: str | None = None,
@@ -1003,10 +1125,16 @@ def run_research_workflow(
 
     Passing only video_observation_refs allows replay without a new visual call.
     Both modes require an explicit source asset among the target IDs.
-    auto_repair permits one additional coordinator call for a correctable
-    response error across the whole workflow. Dispatch budgets do not change.
+    compare_accuracy selects an evidence ID, candidate and baseline *_accuracy
+    keys. require_paired_test also checks a recorded exact two-sided McNemar test.
+    auto_repair permits one additional call shared by the coordinator and the
+    optional quantitative judge. Dispatch budgets do not change.
     """
 
+    if type(require_paired_test) is not bool or (
+        require_paired_test and compare_accuracy is None
+    ):
+        raise ResearchGitError("require_paired_test requires compare_accuracy")
     if type(auto_repair) is not bool:
         raise ResearchGitError("auto_repair must be a boolean")
     if type(max_dispatches) is not int or not 1 <= max_dispatches <= _MAX_DISPATCHES:
@@ -1022,6 +1150,11 @@ def run_research_workflow(
         raise ResearchGitError("workflow requires one to eight target selectors")
     repository = ResearchRepository(repo)
     targets = sorted({repository.resolve(selector) for selector in target_ids})
+    measurement = (
+        load_measurement(repository, targets, compare_accuracy, require_paired_test)
+        if compare_accuracy is not None
+        else None
+    )
     if (
         sum(value is not None for value in (trial_skill, skill_version, auto_skills))
         > 1
@@ -1084,6 +1217,8 @@ def run_research_workflow(
         "responder_id": responder_id,
         **({"auto_repair": True} if auto_repair else {}),
     }
+    if measurement:
+        controls["measurement_hash"] = canonical_content_hash(measurement)
     start_refs = list(targets)
     if skill is not None and skill["selection_ref"]:
         start_refs.append(skill["selection_ref"])
@@ -1139,6 +1274,7 @@ def run_research_workflow(
         active,
         omit_skill,
         auto_repair,
+        measurement,
     )
     with _repository_lock(repository.path):
         if workflow.ledger.history(run_id):

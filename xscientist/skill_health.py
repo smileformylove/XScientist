@@ -135,24 +135,26 @@ def _verify_terminal_decisions(steps: list[dict], *, required: bool) -> None:
         agent = call.get("agent_call", {})
         if "repair_of" in agent:
             from .research_workflow import _REPAIR_HINTS
+            from .workflow_comparison import JUDGE_REPAIR_HINTS
 
             failed = steps[index - 1]
             previous = failed["payload"]
-            # Exclude one rejected coordinator decision only from the adjacency
+            hints = JUDGE_REPAIR_HINTS if agent["role"] == "judge" else _REPAIR_HINTS
+            # Exclude one rejected response only from the adjacency
             # check. It still counts as a disruption for skill attribution.
             if (
                 repaired
                 or not calls
                 or agent["repair_of"] != failed["object_id"]
-                or agent["role"] != "coordinator"
-                or previous.get("response_issue") not in _REPAIR_HINTS
+                or agent["role"] not in {"coordinator", "judge"}
+                or previous.get("response_issue") not in hints
                 or previous["status"] != "failed"
                 or previous.get("error_code") != "workflow_invalid_response"
                 or agent != {**previous["agent_call"], "repair_of": failed["object_id"]}
                 or set(call["context_refs"])
                 != {*previous["context_refs"], failed["object_id"]}
             ):
-                raise ResearchGitError("unbound coordinator repair")
+                raise ResearchGitError(f"unbound {agent['role']} repair")
             calls.pop()
             repaired = True
         calls.append(call)
@@ -294,6 +296,7 @@ def measure_skill_use(
                 )
                 or (
                     role != "coordinator"
+                    and "repair_of" not in step["agent_call"]
                     and (
                         previous["step_type"] != "delegate"
                         or previous["status"] != "completed"

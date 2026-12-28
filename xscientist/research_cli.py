@@ -1936,6 +1936,9 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     workflow_contracts.add_argument(
         "--video", action="store_true", help="Show the opt-in video review contracts."
     )
+    workflow_contracts.add_argument(
+        "--compare-accuracy", action="store_true", help="Show the structured paired accuracy review contract."
+    )
     modes = workflow_contracts.add_mutually_exclusive_group()
     modes.add_argument(
         "--skill", action="store_true", help="Show opt-in advisory skill contracts."
@@ -1952,8 +1955,16 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     workflow_run.add_argument("--model", required=True)
     workflow_run.add_argument("--max-dispatches", type=int, default=4)
     workflow_run.add_argument(
+        "--compare-accuracy", nargs=3, metavar=("EVIDENCE_ID", "CANDIDATE_KEY", "BASELINE_KEY"),
+        help="Require a checked comparison of two *_accuracy ratios from one targeted evidence record.",
+    )
+    workflow_run.add_argument(
+        "--require-paired-test", action="store_true",
+        help="Require and verify a recorded two-sided exact McNemar test for --compare-accuracy.",
+    )
+    workflow_run.add_argument(
         "--auto-repair", action="store_true",
-        help="Allow one additional coordinator call to repair a recoverable protocol error.",
+        help="Allow one corrective call shared by the coordinator and the optional comparison judge.",
     )
     workflow_run.add_argument(
         "--record-clock",
@@ -4594,7 +4605,8 @@ def main(
         if args.command == "workflow":
             if args.workflow_command == "contracts":
                 contracts = research_workflow_contracts(
-                    video=args.video, skill=args.skill, auto_skills=args.auto_skills
+                    video=args.video, skill=args.skill, auto_skills=args.auto_skills,
+                    compare_accuracy=args.compare_accuracy,
                 )
                 selected = contracts["roles"][args.role] if args.role else contracts
                 print(json.dumps(selected, indent=2, ensure_ascii=False))
@@ -4630,6 +4642,8 @@ def main(
                 auto_improve=args.auto_improve,
                 auto_revise_outcomes=args.auto_revise_outcomes,
                 auto_repair=args.auto_repair,
+                compare_accuracy=args.compare_accuracy,
+                require_paired_test=args.require_paired_test,
                 skill_requires=parse_requirements(args.requires) if args.requires else None,
                 video_client=video_client,
                 video_model=video_model,
@@ -4647,6 +4661,12 @@ def main(
                         f"{report['run_id']} {report['status']}  {report['reason']}"
                     )
                 )
+                if "comparison" in report:
+                    comparison = report["comparison"]
+                    print(_display_text(
+                        f"Evidence {comparison['source_id']} "
+                        f"candidate={comparison['candidate_metric']} baseline={comparison['baseline_metric']}"
+                    ))
                 if "clock" in report:
                     _print_json(report["clock"])
                 for item in report.get("video", {}).get("results", []):

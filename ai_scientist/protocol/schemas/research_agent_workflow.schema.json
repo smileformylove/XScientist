@@ -85,11 +85,59 @@
         "markdown": {"type": "string", "minLength": 1, "maxLength": 6144}
       }
     },
+    "percent": {"type": "number", "minimum": 0, "maximum": 100},
+    "accuracy_fields": {
+      "type": "object",
+      "required": ["source_id", "candidate", "baseline", "unit", "difference", "difference_unit", "inference"],
+      "properties": {
+        "source_id": {"$ref": "#/$defs/id"},
+        "candidate": {"$ref": "#/$defs/percent"}, "baseline": {"$ref": "#/$defs/percent"},
+        "unit": {"const": "percent"},
+        "difference": {"type": "number", "minimum": -100, "maximum": 100},
+        "difference_unit": {"const": "percentage_points"},
+        "inference": {"enum": ["descriptive_only", "mcnemar_exact_two_sided"]},
+        "p_value": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+      },
+      "if": {"properties": {"inference": {"const": "mcnemar_exact_two_sided"}}},
+      "then": {"required": ["p_value"]},
+      "else": {"properties": {"p_value": false}}
+    },
+    "comparison": {
+      "allOf": [{"$ref": "#/$defs/accuracy_fields"}],
+      "required": ["direction"],
+      "properties": {"direction": {"enum": ["higher", "lower", "equal"]}},
+      "unevaluatedProperties": false
+    },
+    "measurement": {
+      "allOf": [{"$ref": "#/$defs/accuracy_fields"}],
+      "required": ["candidate_metric", "baseline_metric", "summary"],
+      "properties": {
+        "candidate_metric": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}_accuracy$"},
+        "baseline_metric": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}_accuracy$"},
+        "summary": {"$ref": "#/$defs/text"},
+        "candidate_only": {"type": "integer", "minimum": 0, "maximum": 1000},
+        "baseline_only": {"type": "integer", "minimum": 0, "maximum": 1000},
+        "n": {"type": "integer", "minimum": 1, "maximum": 1000000000}
+      },
+      "if": {"properties": {"inference": {"const": "mcnemar_exact_two_sided"}}},
+      "then": {"required": ["n", "candidate_only", "baseline_only"]},
+      "else": {"properties": {"n": false, "candidate_only": false, "baseline_only": false}},
+      "unevaluatedProperties": false
+    },
+    "measurement_repair": {
+      "type": "object", "additionalProperties": false, "required": ["issue", "instruction"],
+      "properties": {
+        "issue": {"enum": ["invalid_json", "missing_fields", "unexpected_fields", "comparison_mismatch", "comparison_summary", "comparison_inference"]},
+        "instruction": {"$ref": "#/$defs/text"}
+      }
+    },
     "request": {
       "dependentSchemas": {
         "skill": {"properties": {"role": {"enum": ["inspector", "repair_planner"]}}, "not": {"required": ["skills"]}},
         "skills": {"properties": {"role": {"enum": ["inspector", "repair_planner"]}}},
         "skill_requires": {"required": ["skills"]},
+        "measurement": {"properties": {"role": {"const": "judge"}}},
+        "measurement_repair": {"required": ["measurement"]},
         "available_step_refs": {"properties": {"role": {"const": "coordinator"}}},
         "repair": {"required": ["available_step_refs"], "properties": {"role": {"const": "coordinator"}}}
       },
@@ -115,6 +163,8 @@
             "instruction": {"$ref": "#/$defs/text"}
           }
         },
+        "measurement": {"$ref": "#/$defs/measurement"},
+        "measurement_repair": {"$ref": "#/$defs/measurement_repair"},
         "skill": {"$ref": "#/$defs/skill_context"},
         "skill_requires": {
           "description": "Each key is a version in skills. Its listed prerequisites must appear earlier in skills.",
@@ -243,6 +293,7 @@
       "properties": {
         "summary": {"$ref": "#/$defs/text"},
         "handoff": {"$ref": "#/$defs/handoff"},
+        "comparison": {"$ref": "#/$defs/comparison"},
         "verdict": {"enum": ["sufficient", "needs_evidence", "needs_repair"]},
         "source_ids": {"$ref": "#/$defs/ids", "maxItems": 8}
       },
