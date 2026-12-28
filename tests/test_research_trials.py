@@ -5,6 +5,8 @@ import pytest
 from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
 
 from xscientist.research_git import ResearchGitError
+from xscientist.research_method_assets import record_method_outcome
+from tests.test_research_method_assets import _measurement, _commit
 from xscientist.research_trials import (
     run_method_trial,
     propose_research_method,
@@ -44,6 +46,12 @@ def test_study_trial_from_real_ledger_to_next_decision(tmp_path):
     assert other["rows"][1]["evidence_ids"] == [run["evidence_id"]]
     with pytest.raises(ResearchGitError, match="already"):
         run_method_trial(**opts, quality=1, evaluate=lambda _: pytest.fail())
+    with pytest.raises(ResearchGitError, match="already"):
+        run_method_trial(
+            **{**opts, "domain": "renamed-v1"},
+            quality=1,
+            evaluate=lambda _: pytest.fail(),
+        )
     with pytest.raises(ResearchGitError, match="stale"):
         run_method_trial(
             **opts,
@@ -88,3 +96,47 @@ def test_do_not_checkpoint_concurrent_changes(tmp_path):
     with pytest.raises(ResearchGitError, match="clean research"):
         run_method_trial(repo.path, **OPTIONS, quality=1, evaluate=change)
     assert repo.status()["head"] == old
+
+
+def test_imports_and_trials_share_one_method_source_identity(tmp_path):
+    repo = _repo(tmp_path)
+    first = _measurement(repo)
+    other = _measurement(repo, {"domain": "renamed"})
+    _commit(repo)
+    original = record_method_outcome(repo, **first)
+    with pytest.raises(ResearchGitError, match="conflicting"):
+        record_method_outcome(repo, **other)
+    _commit(repo)
+    before = repo.status()["head"]
+    assert not record_method_outcome(repo, **first).created
+    with pytest.raises(ResearchGitError, match="conflicting"):
+        record_method_outcome(repo, **other)
+    for domain in ("digits", "renamed"):
+        with pytest.raises(ResearchGitError, match="already"):
+            run_method_trial(
+                repo.path,
+                methods=[first["method"]],
+                domain=domain,
+                source_hash=first["source_hash"],
+                quality=1,
+                evaluate=lambda _: pytest.fail(),
+            )
+    assert repo.status()["head"] == before
+    assert [o["object_id"] for o in repo.objects(kind="observation")] == [
+        original.object_id
+    ]
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_incomplete_checkpoint_cannot_claim_a_learned_result(
+    tmp_path, monkeypatch, committed
+):
+    from types import SimpleNamespace
+    from xscientist.research_trials import _checkpoint
+
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(
+        type(repo), "commit", lambda *a, **k: SimpleNamespace(committed=committed)
+    )
+    with pytest.raises(ResearchGitError, match="incomplete method checkpoint"):
+        _checkpoint(repo, "evidence", "Record outcome", ["rso-" + "a" * 16])

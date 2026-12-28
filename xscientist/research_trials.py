@@ -17,8 +17,16 @@ from .research_commands import (
     save_evidence,
     save_experiment,
 )
-from .research_git import ResearchGitError, _repository_lock
-from .research_method_assets import method_history, record_method_outcome
+from .research_git import (
+    ResearchGitError,
+    _repository_lock,
+    research_object_introduction_order,
+)
+from .research_method_assets import (
+    _require_fresh_trial,
+    method_history,
+    record_method_outcome,
+)
 from .research_method_learning import rank_research_methods
 from .research_run import ResearchRunLedger
 from .research_vcs import ResearchRepository
@@ -136,6 +144,16 @@ def _judge(role, prompt, request):
     }
 
 
+def _checkpoint(repository, stage, subject, required):
+    checkpoint = repository.commit(stage=stage, subject=subject)
+    if not checkpoint.committed or not set(required).issubset(
+        research_object_introduction_order(repository.path)
+    ):
+        raise ResearchGitError(
+            "incomplete method checkpoint, inspect the study before retry"
+        )
+
+
 def run_method_trial(
     repo,
     *,
@@ -178,6 +196,7 @@ def run_method_trial(
         run_id = "method-" + digest([source_hash, domain, plan["selected"]])[7:31]
         if ResearchRunLedger(repository).history(run_id):
             raise ResearchGitError("method trial already reviewed on this source")
+        _require_fresh_trial(repository, plan["selected"], source_hash)
 
     # Release the repository lease for the user-supplied computation.
     metrics = _metrics(plan, evaluate(plan["selected"]), quality)
@@ -225,7 +244,12 @@ def run_method_trial(
             raise ResearchGitError(
                 "trial review incomplete, inspect pending study before retry"
             )
-        repository.commit(stage="review", subject="Check paired method measurements")
+        _checkpoint(
+            repository,
+            "review",
+            "Check paired method measurements",
+            [attempt, evidence, review["terminal_step_ref"]],
+        )
         outcome = record_method_outcome(
             repository,
             method=method,
@@ -236,8 +260,11 @@ def run_method_trial(
             quality=quality,
             evidence_id=evidence,
         )
-        repository.commit(
-            stage="evidence", subject="Record a replicated method outcome"
+        _checkpoint(
+            repository,
+            "evidence",
+            "Record a replicated method outcome",
+            [outcome.object_id],
         )
         result = {
             "protocol_kind": "xscientist.research-method-trial.v1",

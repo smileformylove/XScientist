@@ -64,11 +64,16 @@ class _Graph:
         )
         self.order = research_object_introduction_order(repo.path)
         self.objects = {}
+        self.pending = []
         for item in repo.objects():
             ref = item["object_id"]
             if ref in self.order:
                 _check(ref not in self.objects, "duplicate committed research ID")
                 self.objects[ref] = item
+            elif item["payload"].get("protocol_kind") == _OUTCOME:
+                # Pending results cannot inform selection. A second record in
+                # the same batch must still agree before the batch is committed.
+                self.pending.append(item)
         _check(
             self.order.keys() == self.objects.keys(),
             "incomplete committed research graph",
@@ -199,12 +204,87 @@ def _outcome(graph, evidence_id):
     return payload, relations
 
 
+def _observations(graph, *, include_pending=False):
+    for ref in sorted(graph.order, key=lambda r: (graph.order[r], r)):
+        item = graph.objects[ref]
+        if (
+            ref not in graph.inactive
+            and item["payload"].get("protocol_kind") == _OUTCOME
+        ):
+            yield item
+    if include_pending:
+        yield from graph.pending
+
+
+def _replay(graph, item):
+    """Return all datasets for an active, reproducible observation."""
+    payload = item["payload"]
+    row = payload.get("metrics")
+    _check(
+        item["kind"] == "observation"
+        and item["state"] == "completed"
+        and isinstance(row, dict),
+        "invalid method observation",
+    )
+    if any(r["target"] in graph.inactive for r in item["relations"]):
+        return None
+    evidence = graph.active(row.get("evidence_id"), "evidence")
+    if any(
+        r["target"] in graph.inactive and r["type"] == "derived_from"
+        for r in evidence["relations"]
+    ):
+        return None
+    if any(
+        rel["target"] in graph.inactive
+        for link in item["relations"]
+        if link["type"] == "cites"
+        for rel in graph.active(link["target"], "evidence")["relations"]
+    ):
+        return None
+    expected, links = _outcome(graph, evidence["object_id"])
+    _check(
+        digest(expected) == digest(payload)
+        and sorted(links, key=digest) == sorted(item["relations"], key=digest),
+        "method observation failed evidence replay",
+    )
+    attempt = next(
+        r["target"] for r in evidence["relations"] if r["type"] == "derived_from"
+    )
+    return graph.objects[attempt]["provenance"]["dataset_hashes"]
+
+
+def _agree(first, row):
+    _check(
+        all(first[k] == v for k, v in row.items() if k != "evidence_id"),
+        "conflicting method outcomes for this source",
+    )
+
+
+def _check_repeat(graph, method, source_hash, *, recording=None):
+    """Apply one method/source identity across trials, imports and domains."""
+    for item in _observations(graph, include_pending=recording is not None):
+        row = item["payload"].get("metrics")
+        _check(isinstance(row, dict), "invalid method observation")
+        if (row.get("method"), row.get("source_hash")) != (method, source_hash):
+            continue
+        if _replay(graph, item) is None:
+            continue
+        _check(recording is not None, "method trial already reviewed on this source")
+        _agree(row, recording)
+
+
+def _require_fresh_trial(repo, method, source_hash):
+    """Check imports as well as earlier trial runs under the trial write lease."""
+    _check_repeat(_Graph(repo), method, source_hash)
+
+
 def record_method_outcome(
     repo, *, method, domain, source_hash, gain, replication_gain, quality, evidence_id
 ):
     """Record an observation in the working study. Commit it before reuse."""
     with _repository_lock(repo.path):
-        payload, relations = _outcome(_Graph(repo), evidence_id)
+        graph = _Graph(repo)
+        payload, relations = _outcome(graph, evidence_id)
         values = payload["metrics"]
         _check(
             (method, domain, source_hash)
@@ -217,6 +297,7 @@ def record_method_outcome(
             ),
             "outcome differs from committed measurements",
         )
+        _check_repeat(graph, method, source_hash, recording=values)
         return repo.record(
             "observation", payload, state="completed", relations=relations
         )
@@ -237,59 +318,21 @@ def method_history(repo, *, domain, source_hash, methods, include_other_domains=
     with _repository_read_lock(repo.path):
         graph = _Graph(repo)
         unique = {}
-        for ref in sorted(graph.order, key=lambda r: (graph.order[r], r)):
-            item = graph.objects[ref]
-            payload = item["payload"]
-            if ref in graph.inactive or payload.get("protocol_kind") != _OUTCOME:
-                continue
-            row = payload.get("metrics")
-            _check(
-                item["kind"] == "observation"
-                and item["state"] == "completed"
-                and isinstance(row, dict),
-                "invalid method observation",
-            )
+        for item in _observations(graph):
+            row = item["payload"].get("metrics")
+            _check(isinstance(row, dict), "invalid method observation")
             if (
-                row.get("source_hash") == source_hash
-                or row.get("method") not in methods
+                row.get("method") not in methods
+                or row.get("source_hash") == source_hash
             ):
                 continue
             if not include_other_domains and row.get("domain") != domain:
                 continue
-            if any(r["target"] in graph.inactive for r in item["relations"]):
-                continue
-            evidence = graph.active(row.get("evidence_id"), "evidence")
-            if any(
-                r["target"] in graph.inactive and r["type"] == "derived_from"
-                for r in evidence["relations"]
-            ):
-                continue
-            if any(
-                rel["target"] in graph.inactive
-                for link in item["relations"]
-                if link["type"] == "cites"
-                for rel in graph.active(link["target"], "evidence")["relations"]
-            ):
-                continue
-            expected, links = _outcome(graph, evidence["object_id"])
-            _check(
-                digest(expected) == digest(payload)
-                and sorted(links, key=digest) == sorted(item["relations"], key=digest),
-                "method observation failed evidence replay",
-            )
-            attempt = next(
-                r["target"]
-                for r in evidence["relations"]
-                if r["type"] == "derived_from"
-            )
-            if source_hash in graph.objects[attempt]["provenance"]["dataset_hashes"]:
+            sources = _replay(graph, item)
+            if sources is None or source_hash in sources:
                 continue
             key = (row["method"], row["source_hash"])
-            first = unique.setdefault(key, row)
-            _check(
-                all(first[k] == v for k, v in row.items() if k != "evidence_id"),
-                "conflicting method outcomes for this source",
-            )
+            _agree(unique.setdefault(key, row), row)
         return list(unique.values())
 
 
