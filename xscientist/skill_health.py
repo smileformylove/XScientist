@@ -126,6 +126,34 @@ def _mounted(repository, step, allowed, finished):
     return set(mounted)
 
 
+def _verify_terminal_decisions(steps: list[dict], *, required: bool) -> None:
+    """A completed judge call alone cannot certify a sufficient verdict."""
+    calls = [item["payload"] for item in steps[1:-1]]
+    if not required and not any("workflow_decision" in call for call in calls):
+        # Existing health receipts predate disposition commitments.
+        return
+    for call in calls:
+        role = call.get("agent_call", {}).get("role")
+        if role in {"judge", "coordinator"} and call["status"] == "completed":
+            if "workflow_decision" not in call:
+                raise ResearchGitError("missing bound workflow decision")
+    stop = steps[-1]["payload"]
+    final = calls[-1].get("workflow_decision", {}).get("decision")
+    previous = (
+        calls[-2].get("workflow_decision", {}).get("decision")
+        if len(calls) > 1
+        else None
+    )
+    if (stop["status"] == "completed") != (
+        final == "stop" and previous == "sufficient"
+    ):
+        raise ResearchGitError("workflow stop disagrees with the final judgment")
+    if (stop["status"] == "waiting") != (final == "wait") or (
+        stop.get("error_code") == "workflow_judgment_required" and final != "stop"
+    ):
+        raise ResearchGitError("workflow stop disagrees with the coordinator")
+
+
 def measure_skill_use(
     repository: ResearchRepository,
     version: dict,
@@ -174,6 +202,7 @@ def measure_skill_use(
         or any("skill_mode" in s["payload"] for s in steps[1:])
     ):
         raise ResearchGitError("skill health requires a closed native workflow")
+    _verify_terminal_decisions(steps, required=allow_ablation)
     if "skill_omission" in plan and not allow_ablation:
         raise ResearchGitError("an ablation cannot affect operating skill health")
     allowed = _selection(repository, version, plan)

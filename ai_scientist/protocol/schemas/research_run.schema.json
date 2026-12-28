@@ -52,6 +52,13 @@
       }
     },
     "skill_mode": {"enum": ["trial", "selected", "automatic"]},
+    "workflow_decision": {
+      "type": "object", "additionalProperties": false, "required": ["decision", "result_hash"],
+      "properties": {
+        "decision": {"enum": ["delegate", "inspect_video", "stop", "wait", "sufficient", "needs_evidence", "needs_repair"]},
+        "result_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+      }
+    },
     "response_issue": {"enum": ["missing_fields", "unexpected_fields", "invalid_json", "private_value", "source_scope", "video_scope", "invalid_contract"]},
     "skill_omission": {"$ref": "#/$defs/version_ref"},
     "skill_controls": {
@@ -97,6 +104,22 @@
   },
   "dependentRequired": {"skill_omission": ["skill_controls"]},
   "dependentSchemas": {
+    "workflow_decision": {
+      "required": ["agent_call"],
+      "properties": {"action_ref": {"type": "string"}, "status": {"const": "completed"}},
+      "oneOf": [
+        {"properties": {
+          "agent_call": {"properties": {"role": {"const": "judge"}}},
+          "step_type": {"const": "judge"},
+          "workflow_decision": {"properties": {"decision": {"enum": ["sufficient", "needs_evidence", "needs_repair"]}}}
+        }},
+        {"properties": {
+          "agent_call": {"properties": {"role": {"const": "coordinator"}}},
+          "step_type": {"enum": ["plan", "delegate"]},
+          "workflow_decision": {"properties": {"decision": {"enum": ["stop", "wait", "delegate", "inspect_video"]}}}
+        }}
+      ]
+    },
     "response_issue": {
       "required": ["error_code", "agent_call"],
       "properties": {

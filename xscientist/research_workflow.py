@@ -462,7 +462,7 @@ class _Workflow:
         context_refs = []
         agent_call = None
         activations = []
-        response_issue = None
+        response_issue = decision = recorded_output = None
         error = None
         interruption = None
         status = "failed"
@@ -541,10 +541,30 @@ class _Workflow:
                         )
                 else:
                     status = "completed"
+            # Preserve a verifiable disposition without keeping private model text.
+            # Historical runs and isolated trials retain the raw result digest.
+            if (
+                output
+                and role in {"judge", "coordinator"}
+                and (
+                    self.automatic is not None
+                    or self.skill
+                    and self.skill["mode"] == "selected"
+                )
+            ):
+                decision = {
+                    "decision": output["verdict" if role == "judge" else "action"],
+                    "result_hash": canonical_content_hash(output),
+                }
+            recorded_output = (
+                {"response_issue": response_issue}
+                if response_issue
+                else decision or output
+            )
             action = self.actions.finish(
                 action_id,
                 status,
-                {"response_issue": response_issue} if response_issue else output,
+                recorded_output,
                 error_code=error,
                 actor_id=actor,
             )
@@ -559,9 +579,8 @@ class _Workflow:
             step_type,
             status,
             call_input,
-            output_value=(
-                {"response_issue": response_issue} if response_issue else output
-            ),
+            output_value=recorded_output,
+            workflow_decision=decision,
             response_issue=response_issue,
             action_ref=action_ref,
             context_refs=context_refs,

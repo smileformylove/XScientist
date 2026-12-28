@@ -1736,6 +1736,10 @@ def research_payload_issues(
                 {"response_issue": payload["response_issue"]}
             ):
                 issues.append("worker failure diagnosis hash mismatch")
+            if "workflow_decision" in payload and payload["output_hash"] != canonical_content_hash(
+                payload["workflow_decision"]
+            ):
+                issues.append("workflow decision hash mismatch")
             trials = payload.get("skill_trials", [])
             if len({t["skill_id"] for t in trials}) != len(trials):
                 issues.append("multiple versions of one skill in a single action")

@@ -150,6 +150,7 @@ def _step_payload(
     skill_trials: Sequence[Mapping[str, Any]] | None,
     skill_mode: str | None,
     skill_controls: Mapping[str, Any] | None,
+    workflow_decision: Mapping[str, Any] | None,
     response_issue: str | None,
     skill_omission: str | None,
     agent_call: Mapping[str, Any] | None,
@@ -183,6 +184,8 @@ def _step_payload(
         payload["skill_mode"] = skill_mode
     if skill_controls is not None:
         payload["skill_controls"] = dict(skill_controls)
+    if workflow_decision is not None:
+        payload["workflow_decision"] = dict(workflow_decision)
     if response_issue is not None:
         payload["response_issue"] = response_issue
     if skill_omission is not None:
@@ -239,6 +242,7 @@ class ResearchRunLedger:
         skill_trials: Sequence[Mapping[str, Any]] | None = None,
         skill_mode: str | None = None,
         skill_controls: Mapping[str, Any] | None = None,
+        workflow_decision: Mapping[str, Any] | None = None,
         response_issue: str | None = None,
         skill_omission: str | None = None,
         agent_call: Mapping[str, Any] | None = None,
@@ -260,8 +264,10 @@ class ResearchRunLedger:
         if not isinstance(goal_path, Sequence) or isinstance(goal_path, (str, bytes)):
             raise ResearchGitError("goal_path must be a sequence of goal IDs")
         for label, value in (
-            ("skill_trial", skill_trial), ("agent_call", agent_call),
+            ("skill_trial", skill_trial),
+            ("agent_call", agent_call),
             ("skill_controls", skill_controls),
+            ("workflow_decision", workflow_decision),
         ):
             if value is not None and not isinstance(value, Mapping):
                 raise ResearchGitError(f"{label} must be a mapping")
@@ -325,6 +331,7 @@ class ResearchRunLedger:
                 skill_trials=skill_trials,
                 skill_mode=skill_mode,
                 skill_controls=skill_controls,
+                workflow_decision=workflow_decision,
                 response_issue=response_issue,
                 skill_omission=skill_omission,
                 agent_call=agent_call,
@@ -511,7 +518,14 @@ def build_research_run_goal_view(
                 "action_ref": payload["action_ref"],
                 "context_refs": payload["context_refs"],
                 "skill_trial": payload.get("skill_trial"),
-                **{k: payload[k] for k in ("skill_trials", "skill_mode", "skill_controls", "skill_omission", "response_issue") if k in payload},
+                **{
+                    key: payload[key]
+                    for key in (
+                        "skill_trials", "skill_mode", "skill_controls", "skill_omission",
+                        "response_issue", "workflow_decision",
+                    )
+                    if key in payload
+                },
                 **({"agent_call": payload["agent_call"]} if "agent_call" in payload else {}),
             }
         )
