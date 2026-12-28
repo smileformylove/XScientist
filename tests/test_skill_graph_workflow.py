@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from ai_scientist.utils.semantic_memory import estimate_text_tokens
 from tests.test_research_workflow import _delegate, _repo
 from tests.test_skill_auto_workflow import _DOMAIN, _TASK, _select_pair, requires_git
 from tests.test_skill_workflow import _activation
@@ -48,12 +49,18 @@ def test_workflow_orders_prerequisites_and_only_allows_leaf_omission(
 
     result = cli("skill", "retrieve", "--domain", _DOMAIN)
     assert result["requires"] == graph
+    assert result["estimated_tokens"] == estimate_text_tokens(
+        {"skills": result["skills"], "skill_requires": graph}
+    )
+    assert result["estimated_tokens"] > default["estimated_tokens"]
     assert result["skills"] == default["skills"][::-1]
     assert "prerequisite" in result["matches"][0]["reasons"]
 
     requests = []
 
     def respond(role, _prompt, request):
+        if role != "inspector":
+            assert "skill_requires" not in request
         if role == "coordinator":
             if not request["recent"]:
                 return _delegate("inspector", target)
@@ -61,6 +68,11 @@ def test_workflow_orders_prerequisites_and_only_allows_leaf_omission(
                 return _delegate("judge", target)
             return {"action": "stop", "reason": "Reviewed the calibration."}
         if role == "inspector":
+            assert "skill_requires" in _prompt
+            if request["run_id"] == "ordered":
+                assert request["skill_requires"] == graph
+            else:
+                assert "skill_requires" not in request
             requests.append(request["skills"])
             return {
                 "summary": "The values match.",

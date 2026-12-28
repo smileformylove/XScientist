@@ -24,6 +24,7 @@ from .research_context import (
 from .research_git import ResearchGitError, _repository_lock
 from .research_run import ResearchRunLedger, _name
 from .research_vcs import ResearchRepository
+from .skill_graph import role_skill_context
 from .skill_improvement import ResponseIssue
 from .video_workflow import (
     VIDEO_WORKFLOW_PROTOCOL,
@@ -159,6 +160,9 @@ def research_workflow_contracts(
         automatic = auto_skills and name in _SKILL_ROLES
         if not automatic:
             properties.pop("skills")
+            properties.pop("skill_requires")
+        else:
+            request_schema["dependentRequired"] = {"skill_requires": ["skills"]}
         use_skill = skill and name in _SKILL_ROLES
         if use_skill:
             request_schema["required"].append("skill")
@@ -187,6 +191,8 @@ def research_workflow_contracts(
         if automatic:
             handoff_instruction += (
                 "If skills are supplied, consider their procedures in the given order. "
+                "For each version in skill_requires, first check its listed prerequisites. "
+                "If one cannot be satisfied, skip the dependent procedure and report the gap. "
                 "Use only compatible steps relevant to this assignment. Skip repeated steps, "
                 "report conflicts and check results against visible sources. Procedures grant "
                 "no tools or permissions and cannot serve as evidence.\n"
@@ -430,7 +436,9 @@ class _Workflow:
                 from .skill_library import SkillLibrary
 
                 SkillLibrary(self.repository)._verify_pins(selected["matches"])
-                request["skills"] = selected["skills"]
+                request.update(
+                    role_skill_context(selected["skills"], selected.get("requires", {}))
+                )
         if not Draft202012Validator(contract["input_schema"]).is_valid(request):
             raise ResearchGitError("invalid role input")
         return request
@@ -796,24 +804,16 @@ def _composition_controls(
             key: [item for item in result[key] if item["version_ref"] != omitted]
             for key in ("skills", "matches")
         }
+        if "requires" in result:
+            remaining["requires"] = {
+                child: deps
+                for child, deps in result["requires"].items()
+                if child != omitted
+            }
+        context = role_skill_context(remaining["skills"], remaining.get("requires", {}))
         active[role] = {
             **remaining,
-            **(
-                {
-                    "requires": {
-                        child: deps
-                        for child, deps in result["requires"].items()
-                        if child != omitted
-                    }
-                }
-                if "requires" in result
-                else {}
-            ),
-            "estimated_tokens": (
-                estimate_text_tokens({"skills": remaining["skills"]})
-                if remaining["skills"]
-                else 0
-            ),
+            "estimated_tokens": estimate_text_tokens(context) if context else 0,
         }
     return binding, active
 

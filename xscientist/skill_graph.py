@@ -62,6 +62,17 @@ def _closures(
     return edges, resolved
 
 
+def role_skill_context(skills: list[dict], edges: Mapping[str, Sequence[str]]) -> dict:
+    """Use exactly the same fields for costing and for the worker handoff."""
+    if not skills:
+        return {}
+    refs = {item["version_ref"] for item in skills}
+    active = {
+        child: parents for child, parents in sorted(edges.items()) if child in refs
+    }
+    return {"skills": skills, **({"skill_requires": active} if active else {})}
+
+
 def compose_ranked(
     ranked: list,
     eligible: dict,
@@ -92,7 +103,7 @@ def compose_ranked(
             {**{key: item[key] for key in _CONTEXT}, "mode": "automatic"}
             for item, _ in rows
         ]
-        cost = estimate_text_tokens({"skills": proposed})
+        cost = estimate_text_tokens(role_skill_context(proposed, edges))
         if cost > budget_tokens:
             continue
         for item, _ in rows:
