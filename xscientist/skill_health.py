@@ -128,8 +128,39 @@ def _mounted(repository, step, allowed, finished):
 
 def _verify_terminal_decisions(steps: list[dict], *, required: bool) -> None:
     """A completed judge call alone cannot certify a sufficient verdict."""
-    calls = [item["payload"] for item in steps[1:-1]]
-    if not required and not any("workflow_decision" in call for call in calls):
+    calls = []
+    repaired = False
+    for index, item in enumerate(steps[1:-1], 1):
+        call = item["payload"]
+        agent = call.get("agent_call", {})
+        if "repair_of" in agent:
+            from .research_workflow import _REPAIR_HINTS
+
+            failed = steps[index - 1]
+            previous = failed["payload"]
+            # Exclude one rejected coordinator decision only from the adjacency
+            # check. It still counts as a disruption for skill attribution.
+            if (
+                repaired
+                or not calls
+                or agent["repair_of"] != failed["object_id"]
+                or agent["role"] != "coordinator"
+                or previous.get("response_issue") not in _REPAIR_HINTS
+                or previous["status"] != "failed"
+                or previous.get("error_code") != "workflow_invalid_response"
+                or agent != {**previous["agent_call"], "repair_of": failed["object_id"]}
+                or set(call["context_refs"])
+                != {*previous["context_refs"], failed["object_id"]}
+            ):
+                raise ResearchGitError("unbound coordinator repair")
+            calls.pop()
+            repaired = True
+        calls.append(call)
+    if (
+        not required
+        and not repaired
+        and not any("workflow_decision" in call for call in calls)
+    ):
         # Existing health receipts predate disposition commitments.
         return
     for call in calls:
@@ -256,6 +287,11 @@ def measure_skill_use(
                 step["step_id"] != f"workflow-call-{call}"
                 or receipt["action_id"] != expected
                 or item["actor"]["actor_id"] != f"agent:workflow-{role}"
+                or (
+                    "repair_of" in step["agent_call"]
+                    and receipt["parent_action_id"]
+                    != receipts[previous["action_ref"]]["action_id"]
+                )
                 or (
                     role != "coordinator"
                     and (

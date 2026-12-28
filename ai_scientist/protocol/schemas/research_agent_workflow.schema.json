@@ -89,7 +89,9 @@
       "dependentSchemas": {
         "skill": {"properties": {"role": {"enum": ["inspector", "repair_planner"]}}, "not": {"required": ["skills"]}},
         "skills": {"properties": {"role": {"enum": ["inspector", "repair_planner"]}}},
-        "skill_requires": {"required": ["skills"]}
+        "skill_requires": {"required": ["skills"]},
+        "available_step_refs": {"properties": {"role": {"const": "coordinator"}}},
+        "repair": {"required": ["available_step_refs"], "properties": {"role": {"const": "coordinator"}}}
       },
       "type": "object",
       "additionalProperties": false,
@@ -102,6 +104,17 @@
         "assignment": {"$ref": "#/$defs/text"},
         "target_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
         "available_targets": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
+        "available_step_refs": {
+          "description": "Only visible prior steps may appear in basis_step_refs. Omit that output field when this list is empty.",
+          "$ref": "#/$defs/ids", "maxItems": 11
+        },
+        "repair": {
+          "type": "object", "additionalProperties": false, "required": ["issue", "instruction"],
+          "properties": {
+            "issue": {"enum": ["invalid_json", "missing_fields", "unexpected_fields", "source_scope"]},
+            "instruction": {"$ref": "#/$defs/text"}
+          }
+        },
         "skill": {"$ref": "#/$defs/skill_context"},
         "skill_requires": {
           "description": "Each key is a version in skills. Its listed prerequisites must appear earlier in skills.",

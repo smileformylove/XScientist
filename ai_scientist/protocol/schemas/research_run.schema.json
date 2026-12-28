@@ -43,11 +43,13 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["role", "contract_hash", "prompt_hash", "context_hash"],
+      "dependentSchemas": {"repair_of": {"properties": {"role": {"const": "coordinator"}}}},
       "properties": {
         "role": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
         "contract_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "prompt_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "context_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "repair_of": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$", "description": "Prior rejected coordinator step for one bounded correction."},
         "handoff_step_refs": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"}}
       }
     },
@@ -134,7 +136,7 @@
       "required": ["error_code", "agent_call"],
       "properties": {
         "action_ref": {"type": "string"}, "status": {"const": "failed"},
-        "agent_call": {"properties": {"role": {"enum": ["inspector", "repair_planner"]}}},
+        "agent_call": {"properties": {"role": {"enum": ["inspector", "repair_planner", "coordinator"]}}},
         "error_code": {"const": "workflow_invalid_response"}
       }
     },

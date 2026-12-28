@@ -1952,6 +1952,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     workflow_run.add_argument("--model", required=True)
     workflow_run.add_argument("--max-dispatches", type=int, default=4)
     workflow_run.add_argument(
+        "--auto-repair", action="store_true",
+        help="Allow one additional coordinator call to repair a recoverable protocol error.",
+    )
+    workflow_run.add_argument(
         "--record-clock",
         action="store_true",
         help="Store monotonic step receipt times for offline alignment. No screen or audio capture.",
@@ -4599,6 +4603,7 @@ def main(
                 rank_by_outcomes=args.rank_by_outcomes,
                 auto_improve=args.auto_improve,
                 auto_revise_outcomes=args.auto_revise_outcomes,
+                auto_repair=args.auto_repair,
                 skill_requires=parse_requirements(args.requires) if args.requires else None,
                 video_client=video_client,
                 video_model=video_model,
@@ -4621,6 +4626,11 @@ def main(
                 for item in report.get("video", {}).get("results", []):
                     reference = item.get("observation_ref") or item.get("error_code")
                     print(f"Video {item['asset_id']} {item['status']} {reference}")
+                for call in report.get("calls", []):
+                    if call.get("response_issue"):
+                        print(_display_text(f"Protocol issue  {call['role']}  {call['response_issue']}"))
+                    if call.get("repair_of"):
+                        print(_display_text(f"Repair of {call['repair_of']}  {call['status']}"))
                 for usage in report.get("skill_usage", []):
                     summary = (
                         f"Skill {usage['version_ref']} outcome={usage['outcome']} "
