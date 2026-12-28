@@ -4558,6 +4558,14 @@ def main(
                 for item in report.get("video", {}).get("results", []):
                     reference = item.get("observation_ref") or item.get("error_code")
                     print(f"Video {item['asset_id']} {item['status']} {reference}")
+                for usage in report.get("skill_usage", []):
+                    summary = (
+                        f"Skill {usage['version_ref']} outcome={usage['outcome']} "
+                        f"reason_code={usage['reason_code']}"
+                    )
+                    if usage.get("status"):
+                        summary += f" status={usage['status']}"
+                    print(_display_text(summary))
                 print(report["terminal_step_ref"])
             return 0 if report["status"] == "completed" else 3
 
