@@ -1975,6 +1975,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
         "--auto-improve", action="store_true",
         help="Propose a new candidate after a verified single-skill worker failure.",
     )
+    workflow_run.add_argument(
+        "--auto-revise-outcomes", action="store_true",
+        help="Propose a candidate when this single-skill review contributes to a sustained research concern.",
+    )
     add_skill_requirements(workflow_run)
     video = workflow_run.add_argument_group("bounded video review")
     video.add_argument(
@@ -4592,6 +4596,7 @@ def main(
                 learn_dependencies=args.learn_dependencies,
                 rank_by_outcomes=args.rank_by_outcomes,
                 auto_improve=args.auto_improve,
+                auto_revise_outcomes=args.auto_revise_outcomes,
                 skill_requires=parse_requirements(args.requires) if args.requires else None,
                 video_client=video_client,
                 video_model=video_model,

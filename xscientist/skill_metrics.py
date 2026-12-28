@@ -14,6 +14,7 @@ from ai_scientist.protocol.canonical_json import canonical_content_hash as diges
 from ai_scientist.protocol.hashing import content_hash
 from ai_scientist.utils.research_integrity import (
     _record_comparison,
+    _validate_empirical_snapshot,
     validate_empirical_data_manifest,
     validate_preregistration,
 )
@@ -86,12 +87,16 @@ def _numbers(values, metric):
             )
 
 
-def _split(repo, head, payload, metric):
+def _split(repo, head, payload, metric, *, historical=False):
     manifest_path = "00_config/data_manifest.json"
     manifest = _json_blob_at_commit(
         repo.path, head, manifest_path, required=True, maximum=16 * 1024**2
     )
-    check = validate_empirical_data_manifest(repo.path)
+    check = (
+        _validate_empirical_snapshot(repo.path, manifest)
+        if historical
+        else validate_empirical_data_manifest(repo.path)
+    )
     _require(
         check["ok"]
         and check["project_root"] == str(repo.path.resolve())
@@ -137,7 +142,7 @@ def _score(labels, predictions, metric):
     return math.sqrt(mse) if metric == "rmse" else mse
 
 
-def _predictions(repo, head, payload, role, version, metric, seed, ids, labels):
+def _prediction_values(repo, head, payload, role, version, metric, seed, ids, labels):
     attachment = payload["result_artifacts"][role]
     path = attachment["pointer_path"]
     pointer = _validate_pointer_payload(
@@ -162,7 +167,10 @@ def _predictions(repo, head, payload, role, version, metric, seed, ids, labels):
         and ("y_true" not in output or digest(output["y_true"]) == digest(labels)),
         "incomparable_predictions",
     )
-    return _score(labels, output["y_pred"], metric)
+    values = output["y_pred"]
+    _numbers(values, metric)
+    _require(len(values) == len(labels), "sample_mismatch")
+    return values
 
 
 def _matches(value, actual):
@@ -186,7 +194,14 @@ def _direction(outcome):
     return direction
 
 
-def _pair(repo, graph, attempt):
+def _pair(repo, graph, attempt, *, historical=False):
+    # Bulk retrospective assessments cache only the summary, never sample arrays.
+    summary, _, _ = _verified_pair(repo, graph, attempt, historical=historical)
+    return summary
+
+
+def _verified_pair(repo, graph, attempt, *, historical=False):
+    """Return verified local scoring inputs alongside the non-sensitive summary."""
     from .skill_reflection import _bound_row
 
     head = graph.head
@@ -240,7 +255,7 @@ def _pair(repo, graph, attempt):
         preregistration=locked,
         adaptive_freeze=locked["adaptive_state_freeze"],
     )
-    row = _bound_row(repo, head, origin, gate)
+    row = _bound_row(repo, head, origin, gate, historical=historical)
     _require(
         not attempt_registry_contract_errors(
             row, attempt, registration_object_id=protocols[0]
@@ -283,12 +298,37 @@ def _pair(repo, graph, attempt):
         and payload.get("result_artifacts"),
         "unbound_predictions",
     )
-    host._validate_result_artifact_bindings(payload)
-    ids, labels = _split(repo, head, payload, metric)
-    trial, control = [
-        _predictions(repo, head, payload, role, version, metric, seed, ids, labels)
+    if not historical:
+        host._validate_result_artifact_bindings(payload)
+    else:
+        # A later HEAD may have other pointers. Use the original, validated set.
+        from .research_git import _pointer_records_at_commit
+
+        pointers = _pointer_records_at_commit(repo.path, head, strict=True)
+        attachments = payload["result_artifacts"]
+        _require(
+            set(attachments) == set(hashes)
+            and all(
+                attachment["content_hash"] == hashes[role]
+                and attachment["logical_name"] == role
+                and any(
+                    item["pointer_path"] == attachment["pointer_path"]
+                    and item["logical_path"] == attachment["logical_path"]
+                    for item in pointers.get(hashes[role], [])
+                )
+                for role, attachment in attachments.items()
+            ),
+            "artifact_mismatch",
+        )
+    ids, labels = _split(repo, head, payload, metric, historical=historical)
+    predictions = {
+        role: _prediction_values(
+            repo, head, payload, role, version, metric, seed, ids, labels
+        )
         for role, version in (("candidate", candidate), ("baseline", baseline))
-    ]
+    }
+    trial = _score(labels, predictions["candidate"], metric)
+    control = _score(labels, predictions["baseline"], metric)
     difference = trial - control
     reported, reference, change, _ = _record_comparison(row)
     _require(
@@ -305,7 +345,7 @@ def _pair(repo, graph, attempt):
         "measurement_mismatch",
     )
     delta = difference if direction == "higher_is_better" else -difference
-    return (
+    summary = (
         {
             "status": (
                 "improved" if delta > 0 else "regressed" if delta < 0 else "unchanged"
@@ -341,6 +381,7 @@ def _pair(repo, graph, attempt):
         metric,
         trial,
     )
+    return summary, labels, predictions
 
 
 def _measurement(graph, item, metric, score):
@@ -386,6 +427,11 @@ def measure_skill_metrics(
         or repo.show(head).get("checkpoint_hash_valid") is not True
     ):
         raise ResearchGitError("skill metrics require the current research checkpoint")
+    return _measure_at_checkpoint(repo, head, target_refs, historical=False)
+
+
+def _measure_at_checkpoint(repo, head, target_refs, *, historical):
+    """Internal replay on an already authenticated and pinned checkpoint."""
     rows = []
     cache = {}
     graph = None
@@ -431,7 +477,7 @@ def measure_skill_metrics(
                 # never an exception (which may carry paths or private values).
                 cache[identity] = "source_unverified"
                 try:
-                    cache[identity] = _pair(repo, graph, attempt)
+                    cache[identity] = _pair(repo, graph, attempt, historical=historical)
                 except _Unverified as exc:
                     cache[identity] = str(exc)
             if isinstance(cache[identity], str):

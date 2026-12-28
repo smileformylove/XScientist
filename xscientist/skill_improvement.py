@@ -1,4 +1,4 @@
-"""Derive bounded, non-executable revisions from verified worker failures."""
+"""Derive bounded advisory revisions from reviewed scientific or worker signals."""
 
 from __future__ import annotations
 
@@ -8,6 +8,26 @@ from ai_scientist.utils.semantic_memory import estimate_text_tokens
 from .research_git import ResearchGitError
 
 REVISER = "agent:skill-reviser"
+SCIENCE_REVISION = "scientific_outcomes.v1"
+
+# No free-form text, user-provided values or experiment paths enter a template.
+_SCIENCE_CHECKS = {
+    "metrics": (
+        "Check the paired baseline against the locked task, candidate and baseline versions, "
+        "metric direction, seed and held-out sample IDs. Recompute both scores from the "
+        "paired predictions. Report regressions and preserve valid negative results."
+    ),
+    "reproductions": (
+        "Trace a failed independent rerun to its exact checkpoint and target hashes. "
+        "Compare the environment, dependencies, inputs and seed policy. Cite the execution "
+        "receipt and distinguish a missing rerun from a reproduced failure."
+    ),
+    "evidence": (
+        "Trace each claim through active evidence to its originating experiment or source. "
+        "Check measurement hashes, conflicting evidence and independent review coverage. "
+        "List missing links as gaps and withhold unsupported conclusions."
+    ),
+}
 _ROLES = {
     "inspector": (
         "Before returning an inspection, check for summary, observations and gaps. "
@@ -39,7 +59,6 @@ class ResponseIssue(ValueError):
 
 def revise(snapshot, parent_ref: str, observation_ref: str) -> dict:
     """The snapshot verified the parent and failure before deriving this child."""
-    parent = snapshot.version(parent_ref)["payload"]
     receipt = snapshot.get(observation_ref)["payload"]
     observed = receipt.get("observation", {})
     if (
@@ -67,12 +86,29 @@ def revise(snapshot, parent_ref: str, observation_ref: str) -> dict:
         )
     ):
         raise ResearchGitError("failed activation is inconsistent with its diagnosis")
-    text = snapshot.templates[parent_ref]
     correction = f"{_ROLES[role]} {_FIX[issue]}"
+    return _revision(
+        snapshot,
+        parent_ref,
+        correction,
+        {
+            "method": "worker_contract.v1",
+            "observation_ref": observation_ref,
+            "failed_step_ref": failed_ref,
+            "run_id": observed["run_id"],
+            "role": role,
+            "issue": issue,
+        },
+    )
+
+
+def _revision(snapshot, parent_ref, correction, improvement):
+    parent = snapshot.version(parent_ref)["payload"]
+    text = snapshot.templates[parent_ref]
     marker = "## Failure handling\n\n"
     if correction in text or text.count(marker) != 1:
         raise ResearchGitError(
-            "no distinct safe revision is available for this failure"
+            "no distinct safe revision is available for this finding"
         )
     text = text.replace(marker, marker + correction + "\n", 1)
     # A revision has a fresh ID and digest of the same length as its parent.
@@ -86,8 +122,8 @@ def revise(snapshot, parent_ref: str, observation_ref: str) -> dict:
     }
     if len(text) > 6144 or estimate_text_tokens({"skills": [context]}) > 1536:
         raise ResearchGitError("proposed revision exceeds the skill context budget")
-    # The reviewed training set and type remain unchanged. The failing case
-    # is separately bound as an observation and excluded from evaluations.
+    # The original training set is unchanged. All observed cases and runs
+    # are already excluded from evaluation by the lifecycle reducer.
     return {
         **{
             key: parent[key]
@@ -105,12 +141,127 @@ def revise(snapshot, parent_ref: str, observation_ref: str) -> dict:
         },
         "producer_id": REVISER,
         "markdown": text,
-        "improvement": {
-            "method": "worker_contract.v1",
-            "observation_ref": observation_ref,
-            "failed_step_ref": failed_ref,
-            "run_id": observed["run_id"],
-            "role": role,
-            "issue": issue,
-        },
+        "improvement": improvement,
     }
+
+
+def revise_outcomes(snapshot, parent_ref: str, report: dict) -> dict:
+    """Bind the actual negative votes, retaining the entire audited signal digest."""
+    from .skill_outcomes import _AXES
+
+    evolution = report["evolution"]
+    review = evolution["review"]
+    if (
+        report["version_ref"] != parent_ref
+        or evolution["action"] != "review_revision"
+        or not review
+    ):
+        raise ResearchGitError("revision requires repeated adverse scientific outcomes")
+    triggering = set()
+    for axis in review:
+        positive, negative, *_ = _AXES[axis]
+        by_case = dict.fromkeys(report[axis]["recent_case_hashes"], 0)
+        for unit in report[axis]["units"]:
+            case = unit["case_hash"]
+            if case in by_case:
+                by_case[case] += int(unit["status"] == negative) - int(
+                    unit["status"] == positive
+                )
+        concerns = {key for key, vote in by_case.items() if vote > 0}
+        if len(concerns) < 2 or 2 * len(concerns) <= len(by_case):
+            raise ResearchGitError(
+                "revision requires distinct adverse scientific cases"
+            )
+        triggering.update(concerns)
+    refs = sorted(
+        case["observation_ref"]
+        for case in report["cases"]
+        if case["case_hash"] in triggering
+    )
+    if len(refs) != len(triggering):
+        raise ResearchGitError("scientific outcomes lack reviewed observations")
+    correction = "\n".join(
+        _SCIENCE_CHECKS[key]
+        for key in review
+        if _SCIENCE_CHECKS[key] not in snapshot.templates[parent_ref]
+    )
+    return _revision(
+        snapshot,
+        parent_ref,
+        correction,
+        {
+            "method": SCIENCE_REVISION,
+            "checkpoint_commit": report["checkpoint_commit"],
+            "signal_hash": report["signal_hash"],
+            "review": review,
+            "next_checks": evolution["next_checks"],
+            "observation_refs": refs,
+        },
+    )
+
+
+def replay_outcomes(snapshot, row: dict, observations: list[dict]) -> dict:
+    """Rebuild this revision from the verified prefix, without verifying its child.
+
+    The scientific checkpoint can precede locally staged activation receipts.
+    Never ask the live report for a historical decision or merge later uses.
+    """
+    from .research_git import _head, _run_git
+    from .skill_evidence import evaluate_skill_evidence
+    from .skill_health import skill_health
+    from .skill_metrics import _measure_at_checkpoint
+    from .skill_outcomes import _AXES, _axis, _cases, _evolution
+
+    head = row["improvement"]["checkpoint_commit"]
+    parent_ref = row["parent_ref"]
+    current = _head(snapshot.path)
+    if (
+        not current
+        or (
+            current != head
+            and _run_git(
+                snapshot.path,
+                ["merge-base", "--is-ancestor", head, current],
+                check=False,
+            ).returncode
+        )
+        or snapshot.show(head).get("checkpoint_hash_valid") is not True
+    ):
+        raise ResearchGitError("invalid scientific revision checkpoint")
+    cases, _ = _cases(snapshot, {"observations": observations}, set())
+    claims, experiments = [], []
+    for ref in sorted({ref for case in cases for ref in case["target_refs"]}):
+        kind = snapshot.get(ref)["kind"]
+        if kind == "claim":
+            claims.append(ref)
+        elif kind in ("experiment_attempt", "evidence"):
+            experiments.append(ref)
+    rows = evaluate_skill_evidence(snapshot, head=head, target_refs=claims)
+    rows["metrics"] = _measure_at_checkpoint(
+        snapshot, head, experiments, historical=True
+    )
+    axes = {axis: _axis(axis, rows[axis], cases) for axis in _AXES}
+    evolution = _evolution(axes)
+    signal = canonical_content_hash(
+        [
+            "xscientist.skill-outcomes.v1",
+            parent_ref,
+            axes,
+            evolution,
+            skill_health(observations),
+        ]
+    )
+    if signal != row["improvement"]["signal_hash"]:
+        raise ResearchGitError("skill revision differs from its scientific snapshot")
+    return revise_outcomes(
+        snapshot,
+        parent_ref,
+        {
+            **axes,
+            "evolution": evolution,
+            "version_ref": parent_ref,
+            "checkpoint_commit": head,
+            "signal_hash": signal,
+            "cases": cases,
+        },
+    )

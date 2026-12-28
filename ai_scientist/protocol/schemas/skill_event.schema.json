@@ -30,18 +30,7 @@
         "source_run_id": {"$ref": "#/$defs/identifier"},
         "source_run_ids": {"type": "array", "minItems": 2, "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/$defs/identifier"}},
         "induction": {"$ref": "#/$defs/induction"},
-        "improvement": {
-          "type": "object", "additionalProperties": false,
-          "required": ["method", "observation_ref", "failed_step_ref", "run_id", "role", "issue"],
-          "properties": {
-            "method": {"const": "worker_contract.v1"},
-            "observation_ref": {"$ref": "#/$defs/ref"},
-            "failed_step_ref": {"$ref": "#/$defs/ref"},
-            "run_id": {"$ref": "#/$defs/identifier"},
-            "role": {"enum": ["inspector", "repair_planner"]},
-            "issue": {"enum": ["missing_fields", "unexpected_fields", "invalid_json", "private_value", "source_scope", "video_scope", "invalid_contract"]}
-          }
-        },
+        "improvement": {"oneOf": [{"$ref": "#/$defs/worker_revision"}, {"$ref": "#/$defs/scientific_revision"}]},
         "run_snapshot_hash": {"$ref": "#/$defs/hash"},
         "input_hashes": {"type": "array", "minItems": 1, "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/hash"}},
         "step_refs": {"$ref": "#/$defs/refs"},
@@ -137,6 +126,30 @@
     }
   ],
   "$defs": {
+    "worker_revision": {
+      "type": "object", "additionalProperties": false,
+      "required": ["method", "observation_ref", "failed_step_ref", "run_id", "role", "issue"],
+      "properties": {
+        "method": {"const": "worker_contract.v1"},
+        "observation_ref": {"$ref": "#/$defs/ref"},
+        "failed_step_ref": {"$ref": "#/$defs/ref"},
+        "run_id": {"$ref": "#/$defs/identifier"},
+        "role": {"enum": ["inspector", "repair_planner"]},
+        "issue": {"enum": ["missing_fields", "unexpected_fields", "invalid_json", "private_value", "source_scope", "video_scope", "invalid_contract"]}
+      }
+    },
+    "scientific_revision": {
+      "type": "object", "additionalProperties": false,
+      "required": ["method", "checkpoint_commit", "signal_hash", "review", "next_checks", "observation_refs"],
+      "properties": {
+        "method": {"const": "scientific_outcomes.v1"},
+        "checkpoint_commit": {"type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"},
+        "signal_hash": {"$ref": "#/$defs/hash"},
+        "review": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"enum": ["metrics", "reproductions", "evidence"]}},
+        "next_checks": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"enum": ["recheck_paired_baseline", "investigate_failed_reruns", "repair_evidence_chain"]}},
+        "observation_refs": {"$ref": "#/$defs/refs", "minItems": 2, "maxItems": 15}
+      }
+    },
     "operation": {"enum": ["plan", "delegate", "inspect", "video.inspect", "execute", "repair", "judge", "independent"]},
     "steps": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/operation"}},
     "support": {"type": "integer", "minimum": 1, "maximum": 8},

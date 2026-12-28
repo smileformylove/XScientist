@@ -35,7 +35,13 @@ from .research_vcs import ResearchRepository
 from .skill_distill import distill_skill, distill_skills
 from .skill_evaluation import evaluate_skill_pair
 from .skill_health import measure_skill_use
-from .skill_improvement import REVISER, revise
+from .skill_improvement import (
+    REVISER,
+    SCIENCE_REVISION,
+    replay_outcomes,
+    revise,
+    revise_outcomes,
+)
 from .skill_lifecycle import REASON_CODES, reduce_skill_history
 
 SKILL_EVENT = "xscientist.skill-event.v1"
@@ -72,7 +78,10 @@ def _relations(row: dict) -> list[dict]:
     edge("supersedes", row["previous_ref"], "skill_event")
     if row["event"] == "version":
         edge("depends_on", row["parent_ref"], "skill_parent")
-        if "improvement" in row:
+        if row.get("improvement", {}).get("method") == SCIENCE_REVISION:
+            for ref in row["improvement"]["observation_refs"]:
+                edge("derived_from", ref, "scientific_outcome")
+        elif "improvement" in row:
             edge("derived_from", row["improvement"]["observation_ref"], "failure")
             edge("derived_from", row["improvement"]["failed_step_ref"], "failed_step")
         for key in ("step", "action"):
@@ -205,6 +214,7 @@ class _Snapshot(ResearchRepository):
         if not events:
             raise ResearchGitError("unknown skill")
         state = reduce_skill_history(events)
+        observations = {}
         for item in events:
             row = item["payload"]
             event = row["event"]
@@ -217,9 +227,16 @@ class _Snapshot(ResearchRepository):
                 raise ResearchGitError("inconsistent skill provenance")
             if event == "version":
                 if "improvement" in row:
-                    derived = revise(
-                        self, row["parent_ref"], row["improvement"]["observation_ref"]
-                    )
+                    if row["improvement"]["method"] == SCIENCE_REVISION:
+                        derived = replay_outcomes(
+                            self, row, observations[row["parent_ref"]]
+                        )
+                    else:
+                        derived = revise(
+                            self,
+                            row["parent_ref"],
+                            row["improvement"]["observation_ref"],
+                        )
                     if ("induction" in row) != ("induction" in derived):
                         raise ResearchGitError(
                             "revision changed its original training set"
@@ -250,6 +267,9 @@ class _Snapshot(ResearchRepository):
                     raise ResearchGitError(
                         "skill observation does not match workflow receipts"
                     )
+                observations.setdefault(row["version_ref"], []).append(
+                    {**observed, "observation_ref": item["object_id"]}
+                )
             elif event == "evaluation":
                 pair = row["evaluation"]
                 expected = evaluate_skill_pair(
@@ -575,6 +595,7 @@ class SkillLibrary:
                 if (
                     version["parent_ref"] == version_ref
                     and "improvement" in version
+                    and version["improvement"]["method"] == "worker_contract.v1"
                     and version["improvement"]["run_id"] == run_id
                 ):
                     ref = version["version_ref"]
@@ -611,24 +632,103 @@ class SkillLibrary:
                 )
             snapshot.read(version_ref, state)
             derived = revise(snapshot, version_ref, failure["observation_ref"])
-            text = derived.pop("markdown")
-            digest = _digest(text)
-            return self._append(
+            return self._append_revision(snapshot, state, version_ref, derived, commit)
+
+    def _append_revision(self, snapshot, state, parent_ref, derived, commit):
+        text = derived.pop("markdown")
+        digest = _digest(text)
+        return self._append(
+            snapshot,
+            state["skill_id"],
+            state["domain"],
+            "version",
+            {
+                **derived,
+                "skill_artifact_hash": digest,
+                "artifact_hashes": [digest],
+                "version": len(state["versions"]) + 1,
+                "parent_ref": parent_ref,
+            },
+            actor_id=REVISER,
+            commit=commit,
+            markdown=text,
+        )
+
+    def revise_from_outcomes(
+        self,
+        version_ref: str,
+        *,
+        trigger_run_id: str | None = None,
+        commit: bool = True,
+    ) -> dict:
+        """Propose a child from a trend in reviewed cases. Never change the selection."""
+        from .skill_outcomes import _reports
+        from .skill_statistics import _StudySnapshot
+
+        if not isinstance(version_ref, str) or (
+            trigger_run_id is not None and not isinstance(trigger_run_id, str)
+        ):
+            raise ResearchGitError("expected an exact skill version ID")
+        with _repository_lock(self.repo.path):
+            snapshot = _StudySnapshot(self.repo)
+            parent = snapshot.version(version_ref)["payload"]
+            state = snapshot.verify(parent["skill_id"])
+
+            def require_trigger(revision):
+                if trigger_run_id is None:
+                    return
+                if (
+                    state["current_ref"] != version_ref
+                    or not state["operating_available"]
+                    or not any(
+                        snapshot.get(ref)["payload"]["observation"]["run_id"]
+                        == trigger_run_id
+                        for ref in revision["observation_refs"]
+                    )
+                ):
+                    raise ResearchGitError(
+                        "workflow did not trigger this scientific revision"
+                    )
+
+            for version in state["versions"]:
+                if (
+                    version["parent_ref"] == version_ref
+                    and version.get("improvement", {}).get("method") == SCIENCE_REVISION
+                ):
+                    require_trigger(version["improvement"])
+                    ref = version["version_ref"]
+                    snapshot.read(ref, state)
+                    return {
+                        **_summary(state, ref),
+                        "event": "version",
+                        "event_ref": ref,
+                        "commit": None,
+                    }
+            if (
+                not state["operating_available"]
+                or state["current_ref"] != version_ref
+                or state["versions"][-1]["version_ref"] != version_ref
+            ):
+                raise ResearchGitError(
+                    "revision requires the latest selected and available version"
+                )
+            if state["remaining_events"] - state["reserved_events"] < 6:
+                raise ResearchGitError(
+                    "insufficient skill history capacity for a revision"
+                )
+            report = _reports(snapshot, [version_ref])[version_ref]
+            derived = revise_outcomes(snapshot, version_ref, report)
+            require_trigger(derived["improvement"])
+            # Check re-playability against the immutable inputs before publishing
+            # the object. A live-only registry, for example, is not sufficient.
+            replayed = replay_outcomes(
                 snapshot,
-                parent["skill_id"],
-                parent["domain"],
-                "version",
-                {
-                    **derived,
-                    "skill_artifact_hash": digest,
-                    "artifact_hashes": [digest],
-                    "version": len(versions) + 1,
-                    "parent_ref": version_ref,
-                },
-                actor_id=REVISER,
-                commit=commit,
-                markdown=text,
+                {"parent_ref": version_ref, "improvement": derived["improvement"]},
+                state["versions"][-1]["observations"],
             )
+            if derived != replayed:
+                raise ResearchGitError("scientific revision cannot be reproduced")
+            return self._append_revision(snapshot, state, version_ref, derived, commit)
 
     def outcomes(self, version_ref: str) -> dict:
         """Audit longitudinal research signals associated with this exact version."""

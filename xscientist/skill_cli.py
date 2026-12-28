@@ -76,6 +76,12 @@ def add_skill_commands(subparsers: Any) -> None:
     )
     improve.add_argument("--version", required=True)
     improve.add_argument("--run", required=True)
+    revise = command(
+        "revise-outcomes",
+        "Propose a candidate from sustained research concerns for a selected skill.",
+        writes=True,
+    )
+    revise.add_argument("--version", required=True)
 
     outcomes = command(
         "outcomes",
@@ -195,6 +201,8 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             parent_ref=args.parent,
             commit=not args.no_commit,
         )
+    if command == "revise-outcomes":
+        return library.revise_from_outcomes(args.version, commit=not args.no_commit)
     if command == "improve":
         return library.improve(args.version, run_id=args.run, commit=not args.no_commit)
     if command == "outcomes":

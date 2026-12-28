@@ -167,8 +167,8 @@ def _scope(repo: _Snapshot, observation: dict) -> tuple[list[str], list[str]]:
     return sorted(targets), sorted(contexts)
 
 
-def _bound_row(repo, head, origin, binding):
-    """Find the exact row at binding, at the current checkpoint and on disk."""
+def _bound_row(repo, head, origin, binding, *, historical=False):
+    """Bind the row at origin and at the audited checkpoint, then check integrity."""
     from ai_scientist.utils.experiment_registry import (
         _parse_registry_bytes,
         load_verified_experiment_records,
@@ -210,7 +210,24 @@ def _bound_row(repo, head, origin, binding):
         raw = _blob_bytes_at_commit(
             repo.path, commit, path, required=True, maximum=64 * 1024**2
         )
-        bound(_parse_registry_bytes(raw))
+        row = bound(_parse_registry_bytes(raw))
+    if historical:
+        from ai_scientist.utils.experiment_registry import (
+            _check_experiment_registry_snapshot,
+            _registry_paths,
+        )
+
+        root = (repo.path / path).parent
+        registry, *sidecars = _registry_paths(root)
+        snapshot = {registry: raw}
+        for sidecar in sidecars:
+            relative = sidecar.relative_to(repo.path).as_posix()
+            snapshot[sidecar] = _blob_bytes_at_commit(
+                repo.path, head, relative, required=True, maximum=64 * 1024**2
+            )
+        if not _check_experiment_registry_snapshot(root, snapshot=snapshot)["ok"]:
+            raise ValueError("invalid historical registry")
+        return row
     return bound(load_verified_experiment_records((repo.path / path).parent))
 
 

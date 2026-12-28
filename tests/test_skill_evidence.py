@@ -3,6 +3,7 @@
 import json
 import shutil
 from copy import deepcopy
+from statistics import mean
 
 import pytest
 
@@ -20,10 +21,12 @@ from xscientist.skill_evidence import evaluate_skill_evidence
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="Git is required")
 
 
-def verified_claim(repo, tmp_path, *, fail=False, verifier_id="human:replicator"):
+def verified_claim(
+    repo, tmp_path, *, fail=False, verifier_id="human:replicator", samples=(2, 4, 6)
+):
     """Commit a reviewed mean and run a portable verifier against its actual input."""
-    data = [2, 4, 6]
-    expected = 5 if fail else 4
+    data = list(samples)
+    expected = mean(data) + int(fail)
     verifier = (
         "import json, statistics, sys\n"
         "from pathlib import Path\n"
@@ -35,7 +38,10 @@ def verified_claim(repo, tmp_path, *, fail=False, verifier_id="human:replicator"
     )
     (repo.path / "samples.json").write_text(json.dumps(data), encoding="utf-8")
     (repo.path / "verify.py").write_text(verifier, encoding="utf-8")
-    plan = repo.record("research_plan", {"summary": "Calculate the sample mean."})
+    plan = repo.record(
+        "research_plan",
+        {"summary": "Calculate the sample mean.", "sample_hash": digest(data)},
+    )
     attempt = repo.record(
         "experiment_attempt",
         {"status": "completed", "study_phase": "exploratory"},

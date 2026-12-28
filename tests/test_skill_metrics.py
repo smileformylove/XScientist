@@ -103,6 +103,7 @@ def paired_study(
     baseline_changes=None,
     summary_changes=None,
     duplicate=False,
+    second_seed=None,
 ):
     """Return the directly reviewable attempt and its committed evidence."""
     root = repo.path
@@ -147,7 +148,7 @@ def paired_study(
             preregistration_id=locked["object"].object_id,
             producer_id="executor:sealed-runner",
             configuration=config,
-            seeds=[7],
+            seeds=[config["seed"]],
             metrics={metric: values["candidate"]},
             result_artifact_paths=paths,
         )["object"].object_id
@@ -158,7 +159,7 @@ def paired_study(
             metric=metric,
             baseline_ref="baseline-a",
             config=config,
-            seed=7,
+            seed=config["seed"],
             result_summary={
                 "comparison": {
                     **values,
@@ -198,6 +199,15 @@ def paired_study(
     attempt = bind_one("Private candidate summary.", "private-paired-case")
     if duplicate:
         bind_one("Reworded summary of the same case.", "same-measurement")
+    if second_seed is not None:
+        config = {**config, "seed": second_seed}
+        for role, path in paths.items():
+            output = json.loads(path.read_bytes())
+            paths[role] = path.with_name(f"{role}-{second_seed}.json")
+            paths[role].write_bytes(
+                canonical_json_bytes({**output, "seed": second_seed})
+            )
+        bind_one("An independent seed.", "another-seed")
     evidence = save_evidence(
         str(root),
         result_summary="Private evidence.",

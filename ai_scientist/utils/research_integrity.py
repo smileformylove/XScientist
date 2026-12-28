@@ -994,7 +994,6 @@ def _hash_file_bytes(path: Path) -> str:
 def validate_empirical_data_manifest(base_folder: str | Path) -> dict[str, Any]:
     """Attest the nearest project data contract and immutable snapshot bytes."""
 
-    errors: list[str] = []
     project_root = _find_upward(
         base_folder,
         lambda candidate: (candidate / "00_config" / "data_manifest.json").is_file(),
@@ -1023,6 +1022,12 @@ def validate_empirical_data_manifest(base_folder: str | Path) -> dict[str, Any]:
             "mode": None,
             "project_root": str(project_root),
         }
+    return _validate_empirical_snapshot(project_root, manifest)
+
+
+def _validate_empirical_snapshot(project_root: Path, manifest: Any) -> dict[str, Any]:
+    """Check the exact supplied manifest against the local immutable dataset."""
+    errors: list[str] = []
     if not isinstance(manifest, dict):
         return {
             "ok": False,

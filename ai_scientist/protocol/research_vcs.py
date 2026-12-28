@@ -1786,6 +1786,23 @@ def research_payload_issues(
                 issues.append("skill artifact binding mismatch")
             if payload["run_snapshot_hash"] != canonical_content_hash(payload["step_refs"]):
                 issues.append("skill run snapshot mismatch")
+            revision = payload.get("improvement", {})
+            if revision.get("method") == "scientific_outcomes.v1":
+                checks = {
+                    "metrics": "recheck_paired_baseline",
+                    "reproductions": "investigate_failed_reruns",
+                    "evidence": "repair_evidence_chain",
+                }
+                axes = [axis for axis in checks if axis in revision["review"]]
+                refs = revision["observation_refs"]
+                if (
+                    axes != revision["review"]
+                    or revision["next_checks"] != [checks[key] for key in axes]
+                    or refs != sorted(refs)
+                    or len(refs) > 5 * len(axes)
+                    or payload["parent_ref"] in refs
+                ):
+                    issues.append("inconsistent scientific revision checks")
             if "induction" in payload:
                 sources = payload["source_run_ids"]
                 induction = payload["induction"]

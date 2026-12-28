@@ -871,6 +871,7 @@ def run_research_workflow(
     auto_skills: str | None = None,
     omit_skill: str | None = None,
     auto_improve: bool = False,
+    auto_revise_outcomes: bool = False,
     learn_dependencies: bool = False,
     rank_by_outcomes: bool = False,
     skill_requires: Mapping[str, Sequence[str]] | None = None,
@@ -908,9 +909,16 @@ def run_research_workflow(
         > 1
     ):
         raise ResearchGitError("choose one workflow skill mode")
-    if type(auto_improve) is not bool or (
-        auto_improve
-        and ((skill_version is None and auto_skills is None) or omit_skill is not None)
+    if (
+        type(auto_improve) is not bool
+        or type(auto_revise_outcomes) is not bool
+        or (
+            (auto_improve or auto_revise_outcomes)
+            and (
+                (skill_version is None and auto_skills is None)
+                or omit_skill is not None
+            )
+        )
     ):
         raise ResearchGitError(
             "automatic revision requires selected or automatic use without omission"
@@ -1076,5 +1084,17 @@ def run_research_workflow(
                 "status": "skipped",
                 "reason_code": "revision_unavailable",
                 "detail": redact_sensitive_text(str(exc)),
+            }
+    if auto_revise_outcomes and len(usage) == 1 and usage[0]["outcome"] == "success":
+        from .skill_library import SkillLibrary
+
+        try:
+            report["skill_improvement"] = SkillLibrary(repository).revise_from_outcomes(
+                usage[0]["version_ref"], trigger_run_id=run_id, commit=False
+            )
+        except ResearchGitError:
+            report["skill_improvement"] = {
+                "status": "skipped",
+                "reason_code": "revision_unavailable",
             }
     return report

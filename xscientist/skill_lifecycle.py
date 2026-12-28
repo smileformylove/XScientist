@@ -189,17 +189,38 @@ def reduce_skill_history(events: list[dict]) -> dict:
             if "improvement" in row:
                 change = row["improvement"]
                 prior = versions.get(parent)
-                if (
-                    not isinstance(change, dict)
-                    or not prior
-                    or not any(
-                        failure["observation_ref"] == change["observation_ref"]
-                        and failure["run_id"] == change["run_id"]
-                        and failure["outcome"] == "failure"
-                        and failure.get("activation_refs")
-                        and failure["activation_refs"][-1] == change["failed_step_ref"]
-                        for failure in prior["observations"]
+                if not isinstance(change, dict) or not prior:
+                    raise ResearchGitError("invalid skill revision")
+                if change.get("method") == "scientific_outcomes.v1":
+                    from ai_scientist.protocol.research_vcs import (
+                        research_payload_issues,
                     )
+
+                    refs = change.get("observation_refs")
+                    if (
+                        current != parent
+                        or prior["status"] != "reusable"
+                        or research_payload_issues("source_snapshot", row)
+                        or len(
+                            {
+                                obs["case_hash"]
+                                for obs in prior["observations"]
+                                if obs["outcome"] == "success"
+                                and obs["observation_ref"] in refs
+                            }
+                        )
+                        != len(refs)
+                    ):
+                        raise ResearchGitError(
+                            "revision requires distinct reviewed observations on the selected parent"
+                        )
+                elif change.get("method") != "worker_contract.v1" or not any(
+                    failure["observation_ref"] == change.get("observation_ref")
+                    and failure["run_id"] == change.get("run_id")
+                    and failure["outcome"] == "failure"
+                    and failure.get("activation_refs")
+                    and failure["activation_refs"][-1] == change.get("failed_step_ref")
+                    for failure in prior["observations"]
                 ):
                     raise ResearchGitError(
                         "revision requires a prior failure on its parent"
