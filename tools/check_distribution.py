@@ -38,6 +38,8 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_task_profile.py",
     "xscientist/research_experiment_design.py",
     "xscientist/research_transfer_evaluation.py",
+    "xscientist/research_transfer_study.py",
+    "xscientist/research_campaign.py",
     "xscientist/workflow_comparison.py",
     "xscientist/workflow_decoding.py",
     "xscientist/skill_evidence.py",
@@ -408,6 +410,9 @@ from xscientist.research_trials import propose_research_method, run_method_trial
 from xscientist.research_task_profile import build_task_profile, task_similarity
 from xscientist.research_experiment_design import design_research_experiment
 from xscientist.research_transfer_evaluation import lock_transfer_protocol, evaluate_transfer
+from xscientist.research_transfer_study import snapshot_transfer, lock_transfer_snapshots
+from xscientist.research_campaign import run_research_campaign
+assert all(callable(x) for x in (snapshot_transfer, lock_transfer_snapshots, run_research_campaign))
 assert all(callable(x) for x in (build_task_profile, task_similarity, design_research_experiment, lock_transfer_protocol, evaluate_transfer))
 from xscientist.research_method_assets import method_history, record_action_evidence
 assert all(callable(x) for x in (propose_research_method, run_method_trial, method_history, record_action_evidence))

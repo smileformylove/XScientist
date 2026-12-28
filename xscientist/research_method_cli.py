@@ -29,7 +29,20 @@ def add_method_commands(subparsers):
     lock = commands.add_parser(
         "lock", help="Freeze all transfer choices before scoring."
     )
-    lock.add_argument("--checkpoints", required=True)
+    inputs = lock.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--checkpoints")
+    inputs.add_argument(
+        "--snapshot", action="append", help="Repeat in checkpoint order."
+    )
+    snapshot = commands.add_parser(
+        "snapshot", help="Freeze three matched recommendations per unseen source."
+    )
+    snapshot.add_argument("--profiles", required=True)
+    snapshot.add_argument("--method", action="append", required=True)
+    snapshot.add_argument("--domain", required=True)
+    snapshot.add_argument("--step", type=int, required=True)
+    snapshot.add_argument("--repo", default=".")
+    snapshot.add_argument("--json", action="store_true")
     lock.add_argument(
         "--budget", type=int, default=1, help="Scored methods per arm per task."
     )
@@ -125,7 +138,25 @@ def run_method_command(args):
             modality=args.modality,
             baseline=args.baseline,
         )
+    if args.method_command == "snapshot":
+        from .research_transfer_study import snapshot_transfer
+
+        return snapshot_transfer(
+            args.repo,
+            profiles=_read_pairs(args.profiles, "held-out profiles"),
+            domain=args.domain,
+            methods=args.method,
+            step=args.step,
+        )
     if args.method_command == "lock":
+        if args.snapshot:
+            from .research_transfer_study import lock_transfer_snapshots
+
+            if args.budget != 1:
+                raise ResearchGitError("deployment snapshots score one method per arm")
+            return lock_transfer_snapshots(
+                [_read_pairs(p, "transfer snapshot") for p in args.snapshot]
+            )
         from .research_transfer_evaluation import lock_transfer_protocol
 
         return lock_transfer_protocol(
