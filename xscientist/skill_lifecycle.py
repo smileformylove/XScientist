@@ -44,6 +44,13 @@ def _version(row: dict, ref: str, number: int, parent: str | None) -> dict:
     hashes = [_field(digest, _HASH) for digest in inputs]
     if len(hashes) != len(set(hashes)):
         raise ResearchGitError("duplicate Skill input hash")
+    primary = _field(row.get("source_run_id"), _ID)
+    sources = row.get("source_run_ids", [primary])
+    if not isinstance(sources, list) or not 1 <= len(sources) <= 8:
+        raise ResearchGitError("invalid skill training sources")
+    sources = [_field(source, _ID) for source in sources]
+    if primary != sources[0] or sources != sorted(set(sources)):
+        raise ResearchGitError("expected unique ordered skill training sources")
     return {
         "version_ref": ref,
         "version": number,
@@ -51,7 +58,8 @@ def _version(row: dict, ref: str, number: int, parent: str | None) -> dict:
         "skill_artifact_hash": _field(row.get("skill_artifact_hash"), _HASH),
         "skill_type": row["skill_type"],
         "producer_id": _field(row.get("producer_id"), _ID),
-        "source_run_id": _field(row.get("source_run_id"), _ID),
+        "source_run_id": primary,
+        "source_run_ids": sources,
         "input_hashes": hashes,
         "evaluations": [],
         "status": "candidate",
@@ -169,17 +177,17 @@ def reduce_skill_history(events: list[dict]) -> dict:
         kind = row.get("event")
         if kind == "version":
             version = _version(row, ref, len(versions) + 1, parent)
-            source = version["source_run_id"]
+            training = set(version["source_run_ids"])
             artifact = version["skill_artifact_hash"]
             if artifact in artifacts:
                 raise ResearchGitError("duplicate Skill artifact")
             if (
-                source in baselines
-                or source in trials
+                training.intersection(baselines)
+                or training.intersection(trials)
                 or any(case in splits for case in version["input_hashes"])
             ):
                 raise ResearchGitError("Skill training and evaluation must be disjoint")
-            sources.add(source)
+            sources.update(training)
             artifacts.add(artifact)
             inputs.update(version["input_hashes"])
             versions[ref] = version

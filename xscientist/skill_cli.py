@@ -28,7 +28,12 @@ def add_skill_commands(subparsers: Any) -> None:
     distill = command(
         "distill", "Derive a candidate Skill from a reviewed run.", writes=True
     )
-    distill.add_argument("--run", required=True)
+    distill.add_argument(
+        "--run",
+        action="append",
+        required=True,
+        help="Reviewed run ID. Repeat for up to eight independent cases.",
+    )
     distill.add_argument("--skill", required=True)
     distill.add_argument("--domain", required=True)
     distill.add_argument("--producer", required=True)
@@ -83,7 +88,7 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
     command = args.skill_command
     if command == "distill":
         return library.distill(
-            args.run,
+            args.run[0] if len(args.run) == 1 else args.run,
             skill_id=args.skill,
             domain=args.domain,
             producer_id=args.producer,

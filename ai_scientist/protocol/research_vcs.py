@@ -1749,6 +1749,27 @@ def research_payload_issues(
                 issues.append("skill artifact binding mismatch")
             if payload["run_snapshot_hash"] != canonical_content_hash(payload["step_refs"]):
                 issues.append("skill run snapshot mismatch")
+            if "induction" in payload:
+                sources = payload["source_run_ids"]
+                induction = payload["induction"]
+                steps = induction["shared_steps"]
+                if (
+                    sources != sorted(sources)
+                    or payload["source_run_id"] != sources[0]
+                    or induction["run_count"] != len(sources)
+                    or not {"inspect", "video.inspect", "execute"}.intersection(steps)
+                ):
+                    issues.append("skill induction source mismatch")
+                for branch in (*induction["branches"], *induction["repairs"]):
+                    indices = branch["run_indices"]
+                    if (
+                        indices != sorted(indices)
+                        or indices[-1] >= len(sources)
+                        or branch["support"] != len(indices)
+                        or branch.get("after_step", 0) > len(steps)
+                    ):
+                        issues.append("skill induction support mismatch")
+                        break
         else:
             core = {
                 k: v for k, v in payload.items() if k not in {"content_hash", "source_hash"}

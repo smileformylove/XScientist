@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash
@@ -281,7 +285,12 @@ def _independent_review(
 
 
 def _render(
-    skill_id: str, domain: str, procedure: list[str], failures: list[str]
+    skill_id: str,
+    domain: str,
+    procedure: list[str],
+    failures: list[str],
+    *,
+    conditions: Sequence[str] = (),
 ) -> str:
     purpose = (
         "Review a recovery after a failed check"
@@ -311,7 +320,7 @@ def _render(
             "",
             "## Failure handling",
             "",
-            *(recovery[status] for status in dict.fromkeys(failures)),
+            *(conditions or [recovery[status] for status in dict.fromkeys(failures)]),
             "Pause if evidence is missing, the same failure recurs or a proposed change exceeds the approved scope.",
             "",
             "## Exit checks",
@@ -323,10 +332,20 @@ def _render(
     )
 
 
-def distill_skill(
+@dataclass(frozen=True)
+class _Trace:
+    manifest: dict[str, Any]
+    case_hash: str | None
+    action_ids: frozenset[str]
+    operations: tuple[str, ...]
+    recoveries: frozenset[tuple[str, str]]
+    dependencies: frozenset[str]
+
+
+def _validated_trace(
     repository: ResearchRepository, run_id: str, *, skill_id: str, domain: str
-) -> dict[str, Any]:
-    """Return a deterministic template and its separate immutable source manifest."""
+) -> _Trace:
+    """Use identical receipt checks for single-run rendering and induction."""
     for value in (skill_id, domain):
         if (
             not isinstance(value, str)
@@ -343,6 +362,8 @@ def distill_skill(
             "skill distillation requires a complete run ending in stop within 128 steps"
         )
     step_refs, procedure, failures = [], [], []
+    operations, recoveries = [], set()
+    dependencies = set()
     actions, receipts = {}, {}
     reviewed = False
     targets = set()
@@ -357,6 +378,7 @@ def distill_skill(
                 "run has an unresolved state or invalid terminal step"
             )
         _check_step_edges(row, step_refs[-1] if step_refs else None)
+        dependencies.update(step["context_refs"])
         ref = step["action_ref"]
         action = None
         if ref:
@@ -366,6 +388,7 @@ def distill_skill(
             if not actor or receipt_actor.get("actor_id") != actor:
                 raise ResearchGitError("run step and action have different actors")
             receipts[ref] = action
+            dependencies.update(action["consumes"])
         elif (
             kind not in {"plan", "stop"}
             or status != "completed"
@@ -379,6 +402,7 @@ def distill_skill(
         operation = "video.inspect" if name == "video.inspect" else kind
         if status in _FAILED:
             failures.append(status)
+            recoveries.add((operation, status))
             procedure.append(_REPAIR[operation])
             reviewed = False
             continue
@@ -398,6 +422,7 @@ def distill_skill(
             targets = {row["object_id"], ref, *action["produces"]}
             last_output = action["output_hash"]
         procedure.append(_PROCEDURE[operation])
+        operations.append(operation)
 
     _check_recovery(rows, receipts)
     if not targets:
@@ -410,11 +435,192 @@ def distill_skill(
                 "run needs a final judge or verified independent evaluation"
             )
         procedure.append(_PROCEDURE["independent"])
-    return {
+        operations.append("independent")
+    manifest = {
         "markdown": _render(skill_id, domain, procedure, failures),
         "step_refs": step_refs,
         "action_refs": list(receipts),
         "run_snapshot_hash": canonical_content_hash(step_refs),
         "skill_type": "repair_strategy" if failures else "procedure_template",
         "input_hashes": sorted({row["payload"]["input_hash"] for row in rows}),
+    }
+    first = rows[0]["payload"]
+    return _Trace(
+        manifest,
+        (
+            first["input_hash"]
+            if first["step_type"] == "plan" and first["status"] == "completed"
+            else None
+        ),
+        frozenset(actions),
+        tuple(operations),
+        frozenset(recoveries),
+        frozenset(dependencies),
+    )
+
+
+def distill_skill(
+    repository: ResearchRepository, run_id: str, *, skill_id: str, domain: str
+) -> dict[str, Any]:
+    """Return a deterministic template and its separate immutable source manifest."""
+    return _validated_trace(
+        repository, run_id, skill_id=skill_id, domain=domain
+    ).manifest
+
+
+def _shared_steps(paths: Sequence[tuple[str, ...]]) -> tuple[str, ...]:
+    """Align all traces at once, preferring actual work over control steps.
+
+    For each next operation its earliest occurrence in every remaining suffix
+    leaves all possible continuations available. Only reachable suffix tuples
+    are visited. Ties prefer a longer sequence, then lexicographic order.
+    """
+    work = {"inspect", "video.inspect", "execute"}
+    shared = sorted(set.intersection(*(set(path) for path in paths)))
+    if not work.intersection(shared):
+        raise ResearchGitError("skill induction needs a shared substantive action")
+
+    @lru_cache(maxsize=None)
+    def align(positions: tuple[int, ...]) -> tuple[int, tuple[str, ...]]:
+        score, best = 0, ()
+        for op in shared:
+            try:
+                following = tuple(
+                    path.index(op, start) + 1
+                    for path, start in zip(paths, positions, strict=True)
+                )
+            except ValueError:
+                continue
+            weight, rest = align(following)
+            weight += int(op in work)
+            if (weight, len(rest) + 1) > (score, len(best)):
+                score, best = weight, (op, *rest)
+        return score, best
+
+    return align((0,) * len(paths))[1]
+
+
+def _induction(traces: list[_Trace]) -> dict:
+    common = _shared_steps([trace.operations for trace in traces])
+    branches, repairs = defaultdict(list), defaultdict(list)
+    for index, trace in enumerate(traces):
+        start = 0
+        for count, op in enumerate((*common, None)):
+            end = trace.operations.index(op, start) if op else len(trace.operations)
+            if start < end:
+                branches[count, trace.operations[start:end]].append(index)
+            start = end + 1
+        for pair in trace.recoveries:
+            repairs[pair].append(index)
+    return {
+        "method": "ordered_common_steps.v1",
+        "run_count": len(traces),
+        "shared_steps": list(common),
+        "branches": [
+            {
+                "after_step": count,
+                "steps": list(ops),
+                "support": len(indices),
+                "run_indices": indices,
+            }
+            for (count, ops), indices in sorted(branches.items())
+        ],
+        "repairs": [
+            {
+                "step": op,
+                "condition": status,
+                "support": len(indices),
+                "run_indices": indices,
+            }
+            for (op, status), indices in sorted(repairs.items())
+        ],
+    }
+
+
+def _recovery_condition(operation: str, status: str) -> str:
+    """Keep the observed trigger paired with its operation in the advice."""
+    if status == "failed":
+        return _REPAIR[operation]
+    subject = {
+        "plan": "planning",
+        "delegate": "a handoff",
+        "inspect": "a source inspection",
+        "video.inspect": "a video inspection",
+        "execute": "an action",
+        "repair": "a recovery review",
+        "judge": "the final assessment",
+    }[operation]
+    if status == "timed_out":
+        return f"If {subject} timed out, confirm the remaining budget and narrow the scope before proposing another attempt."
+    return f"If {subject} was interrupted, check the last confirmed result and possible duplicate effects before considering recovery."
+
+
+def distill_skills(
+    repository: ResearchRepository,
+    run_ids: Sequence[str],
+    *,
+    skill_id: str,
+    domain: str,
+) -> dict[str, Any]:
+    """Derive a shared procedure and retain variations only in the audit manifest."""
+    if (
+        isinstance(run_ids, (str, bytes))
+        or not isinstance(run_ids, Sequence)
+        or not 2 <= len(run_ids) <= 8
+        or any(
+            not isinstance(key, str) or not key or key.strip() != key for key in run_ids
+        )
+        or len(set(run_ids)) != len(run_ids)
+    ):
+        raise ResearchGitError("skill induction requires 2 to 8 distinct run IDs")
+    ids = sorted(run_ids)
+    traces, steps, actions = [], [], []
+    cases, action_ids, inputs, dependencies = set(), set(), set(), set()
+    for run_id in ids:
+        trace = _validated_trace(repository, run_id, skill_id=skill_id, domain=domain)
+        manifest = trace.manifest
+        if trace.case_hash is None or trace.case_hash in cases:
+            raise ResearchGitError(
+                "skill induction requires distinct completed plan inputs"
+            )
+        if len(steps) + len(manifest["step_refs"]) > 128:
+            raise ResearchGitError("skill induction exceeds 128 total steps")
+        prior = set(steps + actions)
+        refs = set(manifest["step_refs"] + manifest["action_refs"])
+        if (
+            action_ids.intersection(trace.action_ids)
+            or prior.intersection(refs | trace.dependencies)
+            or dependencies.intersection(refs)
+        ):
+            raise ResearchGitError(
+                "skill induction requires independent runs without shared receipts"
+            )
+        traces.append(trace)
+        steps.extend(manifest["step_refs"])
+        actions.extend(manifest["action_refs"])
+        cases.add(trace.case_hash)
+        action_ids.update(trace.action_ids)
+        dependencies.update(trace.dependencies)
+        inputs.update(manifest["input_hashes"])
+
+    induction = _induction(traces)
+    repairs = induction["repairs"]
+    text = _render(
+        skill_id,
+        domain,
+        [_PROCEDURE[op] for op in induction["shared_steps"]],
+        [item["condition"] for item in repairs],
+        conditions=[
+            _recovery_condition(item["step"], item["condition"]) for item in repairs
+        ],
+    )
+    return {
+        "markdown": text,
+        "skill_type": "repair_strategy" if repairs else "procedure_template",
+        "source_run_ids": ids,
+        "step_refs": steps,
+        "action_refs": actions,
+        "input_hashes": sorted(inputs),
+        "run_snapshot_hash": canonical_content_hash(steps),
+        "induction": induction,
     }

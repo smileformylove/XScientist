@@ -207,7 +207,8 @@ def evaluate_skill_pair(
         or research_payload_issues("source_snapshot", skill)
     ):
         raise ResearchGitError("expected a stored skill version")
-    if len({baseline_run, trial_run, skill["source_run_id"]}) != 3:
+    training = skill.get("source_run_ids", [skill["source_run_id"]])
+    if baseline_run == trial_run or {baseline_run, trial_run}.intersection(training):
         raise ResearchGitError("baseline, trial and training runs must be disjoint")
     independence = require_independent_evaluator(
         repository,
@@ -262,7 +263,7 @@ def evaluate_skill_pair(
             raise ResearchGitError(
                 "paired workflows require matching controls and a pinned trial"
             )
-    source = ledger.history(skill["source_run_id"])
+    source = [step for run in training for step in ledger.history(run)]
     if (
         [s["object_id"] for s in source] != skill["step_refs"]
         or case_hash in skill["input_hashes"]

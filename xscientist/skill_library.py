@@ -6,6 +6,7 @@ import difflib
 import hashlib
 import re
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,7 @@ from .research_git import (
     _rollback_new_research_object_pointers_locked,
 )
 from .research_vcs import ResearchRepository
-from .skill_distill import distill_skill
+from .skill_distill import distill_skill, distill_skills
 from .skill_evaluation import evaluate_skill_pair
 from .skill_lifecycle import REASON_CODES, reduce_skill_history
 
@@ -44,6 +45,12 @@ def _path(digest: str) -> str:
 
 def _digest(markdown: str) -> str:
     return "sha256:" + hashlib.sha256(markdown.encode("utf-8")).hexdigest()
+
+
+def _derive(repository, runs: str | Sequence[str], skill_id: str, domain: str) -> dict:
+    if isinstance(runs, str):
+        return distill_skill(repository, runs, skill_id=skill_id, domain=domain)
+    return distill_skills(repository, runs, skill_id=skill_id, domain=domain)
 
 
 def _relations(row: dict) -> list[dict]:
@@ -136,7 +143,7 @@ class _Snapshot(ResearchRepository):
         """One action and all its attempts belong to one run in this history."""
         runs = set()
         for version in state["versions"]:
-            runs.add(version["source_run_id"])
+            runs.update(version["source_run_ids"])
             for pair in version["evaluations"]:
                 runs.update((pair["baseline_run"], pair["trial_run"]))
         # Limit the check to admitted runs. A pending or unrelated run must
@@ -170,8 +177,11 @@ class _Snapshot(ResearchRepository):
             ):
                 raise ResearchGitError("inconsistent skill provenance")
             if event == "version":
-                derived = distill_skill(
-                    self, row["source_run_id"], skill_id=skill_id, domain=row["domain"]
+                derived = _derive(
+                    self,
+                    row.get("source_run_ids", row["source_run_id"]),
+                    skill_id,
+                    row["domain"],
                 )
                 text = derived.pop("markdown")
                 if (
@@ -228,6 +238,7 @@ class _Snapshot(ResearchRepository):
         return {
             **version,
             "markdown": self.templates[ref],
+            **({"induction": row["induction"]} if "induction" in row else {}),
             "selected": ref == state["current_ref"],
         }
 
@@ -240,6 +251,8 @@ def _summary(state: dict, ref: str) -> dict:
         "current_ref": state["current_ref"],
         "version_ref": ref,
         "version": version["version"],
+        "skill_type": version["skill_type"],
+        "source_run_ids": version["source_run_ids"],
         "skill_artifact_hash": version["skill_artifact_hash"],
         "status": version["status"],
         "automatic_application_allowed": False,
@@ -338,13 +351,15 @@ class SkillLibrary:
             "event": event,
             "commit": checkpoint.commit if checkpoint else None,
         }
+        if "induction" in row:
+            answer["induction"] = row["induction"]
         if event == "evaluation":
             answer["evaluation"] = row["evaluation"]
         return answer
 
     def distill(
         self,
-        run_id: str,
+        run_id: str | Sequence[str],
         *,
         skill_id: str,
         domain: str,
@@ -362,7 +377,10 @@ class SkillLibrary:
                     raise ResearchGitError(
                         "expected --parent to match the latest skill version"
                     )
-            derived = distill_skill(snapshot, run_id, skill_id=skill_id, domain=domain)
+            derived = _derive(snapshot, run_id, skill_id, domain)
+            primary = (
+                derived["source_run_ids"][0] if "source_run_ids" in derived else run_id
+            )
             text = derived.pop("markdown")
             digest = _digest(text)
             return self._append(
@@ -372,7 +390,7 @@ class SkillLibrary:
                 "version",
                 {
                     **derived,
-                    "source_run_id": run_id,
+                    "source_run_id": primary,
                     "producer_id": producer_id,
                     "skill_artifact_hash": digest,
                     "artifact_hashes": [digest],
@@ -452,6 +470,8 @@ class SkillLibrary:
             events = {e["object_id"]: e for e in snapshot.groups[skill_id]}
             for version in state["versions"]:
                 payload = events[version["version_ref"]]["payload"]
+                if "induction" in payload:
+                    version["induction"] = payload["induction"]
                 for field in ("step_refs", "action_refs", "run_snapshot_hash"):
                     version[field] = payload[field]
                 for evaluation in version["evaluations"]:
