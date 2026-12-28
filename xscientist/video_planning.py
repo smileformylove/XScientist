@@ -262,6 +262,7 @@ def run_video_inspection(
     max_decodes: int = 4,
     target_id: str | None = None,
     commit: bool = True,
+    structured: bool = False,
 ) -> dict[str, Any]:
     """Execute one bounded plan and one VLM call with actual preparation counters."""
     from .research_commands import _ensure_direct_save_is_safe
@@ -355,6 +356,7 @@ def run_video_inspection(
         max_frames=max_frames,
         frame_refs=refs,
         commit=commit,
+        structured=structured,
         _preparation=preparation,
     )
     result["plan"] = plan

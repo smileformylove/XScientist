@@ -22,6 +22,16 @@ VIDEO_PROTOCOLS = {
         "video_inspection",
         "context_hash",
     ),
+    "xscientist.video-inspection.v2": (
+        "context_snapshot",
+        "video_inspection",
+        "context_hash",
+    ),
+    "xscientist.video-observation.v1": (
+        "context_snapshot",
+        "video_observation",
+        "context_hash",
+    ),
 }
 
 
@@ -56,6 +66,18 @@ def video_payload_issues(kind: str, payload: Mapping[str, Any]) -> list[str]:
             payload["source_content_hash"],
         }:
             issues.append("video text index artifact binding mismatch")
+        return issues
+    if schema == "video_observation":
+        from ai_scientist.utils.privacy import redact_sensitive_payload
+
+        if redact_sensitive_payload(payload) != payload:
+            issues.append("video observation contains private values")
+        for finding in payload["findings"]:
+            if any(
+                frame["artifact_hash"] not in payload["artifact_hashes"]
+                for frame in finding["frame_refs"]
+            ):
+                issues.append("video observation artifact binding mismatch")
         return issues
     if schema == "video_inspection":
         for item in payload["items"]:

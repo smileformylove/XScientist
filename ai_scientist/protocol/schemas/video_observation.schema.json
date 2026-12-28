@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xscientist.io/protocol/research-vcs.v1/video_observation.schema.json",
+  "title": "XScientist unverified visual observations from a recorded inspection",
+  "$defs": {
+    "id": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"},
+    "frame": {
+      "type": "object", "additionalProperties": false,
+      "required": ["evidence_id", "timestamp_seconds"],
+      "properties": {
+        "evidence_id": {"$ref": "#/$defs/id"},
+        "timestamp_seconds": {"type": "number", "minimum": 0},
+        "artifact_hash": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "findings": {
+      "type": "array", "maxItems": 4,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["statement", "frame_refs"],
+        "properties": {
+          "statement": {"$ref": "#/$defs/text"},
+          "frame_refs": {
+            "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+            "items": {"$ref": "#/$defs/frame"}
+          }
+        }
+      }
+    },
+    "gaps": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/text"}},
+    "nonempty": {
+      "anyOf": [
+        {"properties": {"findings": {"minItems": 1}}},
+        {"properties": {"gaps": {"minItems": 1}}}
+      ]
+    },
+    "response": {
+      "type": "object", "additionalProperties": false,
+      "required": ["findings", "gaps"],
+      "$ref": "#/$defs/nonempty",
+      "properties": {
+        "findings": {"$ref": "#/$defs/findings"},
+        "gaps": {"$ref": "#/$defs/gaps"}
+      }
+    }
+  },
+  "type": "object", "additionalProperties": false,
+  "required": [
+    "protocol_kind", "context_hash", "inspection_ref", "inspection_hash",
+    "response_hash", "findings", "gaps", "coverage_kind", "scientific_status",
+    "audio_inspected", "artifact_hashes"
+  ],
+  "$ref": "#/$defs/nonempty",
+  "properties": {
+    "protocol_kind": {"const": "xscientist.video-observation.v1"},
+    "context_hash": {"$ref": "#/$defs/digest"},
+    "inspection_ref": {"$ref": "#/$defs/id"},
+    "inspection_hash": {"$ref": "#/$defs/digest"},
+    "response_hash": {"$ref": "#/$defs/digest"},
+    "findings": {
+      "$ref": "#/$defs/findings",
+      "items": {"properties": {"frame_refs": {"items": {"required": ["artifact_hash"]}}}}
+    },
+    "gaps": {"$ref": "#/$defs/gaps"},
+    "coverage_kind": {"const": "sparse_frames"},
+    "scientific_status": {"const": "unverified_model_response"},
+    "audio_inspected": {"const": false},
+    "artifact_hashes": {
+      "type": "array", "minItems": 2, "maxItems": 48, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/digest"}
+    }
+  }
+}

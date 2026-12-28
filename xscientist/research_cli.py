@@ -2309,7 +2309,13 @@ def main(
             if "object" in result:
                 if args.as_json:
                     payload = _saved_object_json(result)
-                    for key in ("operation", "response", "inspection"):
+                    for key in (
+                        "operation",
+                        "response",
+                        "inspection",
+                        "observation_ref",
+                        "observation",
+                    ):
                         if key in result:
                             payload[key] = result[key]
                     _print_json(payload)
@@ -2317,6 +2323,8 @@ def main(
                     _print_saved_object("video asset/evidence", result, as_json=False)
                     if "response" in result:
                         print(_display_text(result["response"]))
+                    if "observation" in result:
+                        _print_json(result["observation"])
             elif args.as_json:
                 _print_json(result)
             elif "assets" in result:

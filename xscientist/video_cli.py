@@ -97,6 +97,12 @@ def add_video_commands(subparsers: Any) -> None:
     run.add_argument("--target")
     run.add_argument("--max-frames", type=int, default=8)
     run.add_argument("--max-decodes", type=int, default=4)
+    for command in (inspect, run):
+        command.add_argument(
+            "--structured",
+            action="store_true",
+            help="Record unverified findings and gaps, checking citations against sent frames.",
+        )
     for command in (
         add,
         listing,
@@ -218,6 +224,7 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
                 end_seconds=args.end,
                 max_frames=args.max_frames,
                 max_decodes=args.max_decodes,
+                structured=args.structured,
                 target_id=args.target,
                 commit=not args.no_commit,
             )
@@ -230,6 +237,7 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             max_frames=args.max_frames,
             frame_refs=frame_refs,
             budget_tokens=args.budget_tokens,
+            structured=args.structured,
             commit=not args.no_commit,
         )
     if args.video_command == "feedback":

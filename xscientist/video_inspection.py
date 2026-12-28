@@ -29,6 +29,19 @@ from .video_evidence import (
 )
 
 VIDEO_INSPECTION_PROTOCOL = "xscientist.video-inspection.v1"
+STRUCTURED_INSPECTION_PROTOCOL = "xscientist.video-inspection.v2"
+_INSPECTION_PROTOCOLS = (VIDEO_INSPECTION_PROTOCOL, STRUCTURED_INSPECTION_PROTOCOL)
+
+
+class VideoObservationError(ResearchGitError):
+    """The provider call was recorded but did not yield a usable observation."""
+
+    def __init__(self, inspection_ref: str):
+        self.inspection_ref = inspection_ref
+        super().__init__(
+            f"Video observation rejected for inspection {inspection_ref}. "
+            "Check the structured response and its frame references."
+        )
 
 
 def _sent_pack(content: list[dict[str, Any]]) -> dict[str, Any]:
@@ -78,6 +91,7 @@ def inspect_video_evidence(
     frame_refs: Sequence[Mapping[str, Any]] | None = None,
     budget_tokens: int = 4000,
     commit: bool = True,
+    structured: bool = False,
     _preparation: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Call the existing provider boundary, then record a digest-only input receipt."""
@@ -96,6 +110,18 @@ def inspect_video_evidence(
         raise ResearchGitError(
             "inspection system message must contain 1-10000 characters"
         )
+    if structured:
+        from .video_observation import (
+            VIDEO_OBSERVATION_PROMPT,
+            parse_video_response,
+            record_video_observation,
+        )
+
+        system_message = f"{system_message}\n{VIDEO_OBSERVATION_PROMPT}"
+        if len(system_message) > 10000:
+            raise ResearchGitError(
+                "structured inspection prompt exceeds 10000 characters"
+            )
     if not isinstance(model, str) or not model.strip() or len(model) > 256:
         raise ResearchGitError("inspection model must contain 1-256 characters")
     repository = ResearchRepository(repo)
@@ -164,6 +190,15 @@ def inspect_video_evidence(
     }
     if _preparation is not None:
         payload["preparation"] = dict(_preparation)
+    if structured:
+        try:
+            normalized = parse_video_response(response, payload)
+        except ResearchGitError:
+            # An unusable answer still consumed a real call. Keep the v1 input receipt.
+            pass
+        else:
+            payload["protocol_kind"] = STRUCTURED_INSPECTION_PROTOCOL
+            payload["observation_hash"] = canonical_content_hash(normalized)
     payload["context_hash"] = canonical_content_hash(payload)
     saved = _save(
         repository,
@@ -175,7 +210,24 @@ def inspect_video_evidence(
         ],
         commit=commit,
     )
-    saved["response"] = response
+    if structured:
+        # Keep the actual submission receipt even if the response fails validation.
+        inspection_ref = saved["object"].object_id
+        if "observation_hash" not in payload:
+            raise VideoObservationError(inspection_ref)
+        try:
+            observed = record_video_observation(
+                repository.path, inspection_ref, response=response, commit=commit
+            )
+        except ResearchGitError as exc:
+            raise VideoObservationError(inspection_ref) from exc
+        observation_ref = observed["object"].object_id
+        saved["observation_ref"] = observation_ref
+        saved["observation"] = repository.get(observation_ref)["payload"]
+        saved["related"] = [observed["object"]]
+        saved["checkpoint"] = observed["checkpoint"]
+    else:
+        saved["response"] = response
     saved["inspection"] = payload
     return saved
 
@@ -187,6 +239,41 @@ def _inspection_key(item: dict[str, Any], frame: dict[str, Any]) -> tuple[Any, .
         frame["timestamp_seconds"],
         frame["artifact_hash"],
     )
+
+
+def _validate_inspection(
+    repository: ResearchRepository,
+    record: Mapping[str, Any],
+    artifacts: _VideoArtifacts,
+) -> None:
+    """Check a single receipt against its evidence, source and retained bytes."""
+    if (
+        record["kind"] != "context_snapshot"
+        or record["state"] != "completed"
+        or record["payload"].get("protocol_kind") not in _INSPECTION_PROTOCOLS
+    ):
+        raise ResearchGitError("expected a completed video inspection")
+    payload = record["payload"]
+    issues = video_payload_issues("context_snapshot", payload)
+    if issues:
+        raise ResearchGitError("invalid video inspection: " + "; ".join(issues))
+    for item in payload["items"]:
+        evidence = repository.get(item["evidence_id"])
+        _video_evidence(repository, evidence)
+        source = evidence["payload"]
+        if (
+            source["evidence_hash"] != item["evidence_hash"]
+            or source["source_id"] != item["source_id"]
+            or source["source_content_hash"] != item["source_content_hash"]
+            or source["selector"]["stream_index"] != item["stream_index"]
+            or any(frame not in source["frames"] for frame in item["frames"])
+            or {"type": "derived_from", "target": item["evidence_id"]}
+            not in record["relations"]
+        ):
+            raise ResearchGitError("video inspection evidence binding mismatch")
+        artifacts.path(item["source_content_hash"])
+        for frame in item["frames"]:
+            artifacts.path(frame["artifact_hash"])
 
 
 def _inspection_records(
@@ -205,7 +292,7 @@ def _inspection_records(
     candidates = [
         item
         for item in _video_objects(repository, "context_snapshot")
-        if item["payload"].get("protocol_kind") == VIDEO_INSPECTION_PROTOCOL
+        if item["payload"].get("protocol_kind") in _INSPECTION_PROTOCOLS
         and item["state"] == "completed"
         and (
             not selected
@@ -217,27 +304,7 @@ def _inspection_records(
     )
     records = candidates[:limit]
     for record in records:
-        payload = record["payload"]
-        issues = video_payload_issues("context_snapshot", payload)
-        if issues:
-            raise ResearchGitError("invalid video inspection: " + "; ".join(issues))
-        for item in payload["items"]:
-            evidence = repository.get(item["evidence_id"])
-            _video_evidence(repository, evidence)
-            source = evidence["payload"]
-            if (
-                source["evidence_hash"] != item["evidence_hash"]
-                or source["source_id"] != item["source_id"]
-                or source["source_content_hash"] != item["source_content_hash"]
-                or source["selector"]["stream_index"] != item["stream_index"]
-                or any(frame not in source["frames"] for frame in item["frames"])
-                or {"type": "derived_from", "target": item["evidence_id"]}
-                not in record["relations"]
-            ):
-                raise ResearchGitError("video inspection evidence binding mismatch")
-            artifacts.path(item["source_content_hash"])
-            for frame in item["frames"]:
-                artifacts.path(frame["artifact_hash"])
+        _validate_inspection(repository, record, artifacts)
     return records, len(candidates) - len(records)
 
 
