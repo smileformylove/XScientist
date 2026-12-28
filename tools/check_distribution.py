@@ -30,6 +30,11 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/skill_competition.py",
     "xscientist/skill_rollback.py",
     "xscientist/workflow_scope.py",
+    "xscientist/workflow_autonomy.py",
+    "xscientist/research_method_learning.py",
+    "xscientist/research_method_assets.py",
+    "xscientist/research_method_cli.py",
+    "xscientist/research_trials.py",
     "xscientist/workflow_comparison.py",
     "xscientist/workflow_decoding.py",
     "xscientist/skill_evidence.py",
@@ -121,7 +126,11 @@ for key, value in learned.items():
     assert not run_validator.is_valid(dict(plan, skill_controls={**controls, key: value}))
 
 for command, options in (
+    (("methods", "rank"), ("--domain", "--method", "--source-hash", "--transfer")),
+    (("methods", "trial"), ("--decision-hash", "--observations", "--quality")),
+    (("methods", "cite-action"), ("--asset", "--step", "--search-hash", "--confirmation-hash")),
     (("workflow", "run"), (
+        "--autonomous", "--reference-paired-test", "--sampled-observations-only",
         "--requires", "--omit-skill", "--auto-improve", "--learn-dependencies", "--rank-by-outcomes",
         "--auto-revise-outcomes", "--auto-repair", "--compare-accuracy", "--require-paired-test", "--structured-output",
     )),
@@ -392,6 +401,9 @@ from xscientist import (
 from xscientist.cli import main as cli_main
 from xscientist.research_authority import require_independent_evaluator
 from xscientist.research_workflow import research_workflow_contracts
+from xscientist.research_trials import propose_research_method, run_method_trial
+from xscientist.research_method_assets import method_history, record_action_evidence
+assert all(callable(x) for x in (propose_research_method, run_method_trial, method_history, record_action_evidence))
 from xscientist.skill_cli import add_skill_commands, run_skill_command
 from xscientist.skill_distill import distill_skill, distill_skills
 from xscientist.skill_evaluation import evaluate_skill_pair

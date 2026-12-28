@@ -1,10 +1,13 @@
 """Coordinator routing depends on research receipts and bounded evidence."""
 
+import json
 import shutil
 
 import pytest
 
 from tests.test_research_workflow import _repo
+from tests.test_video_actions import Encoder, _perfect_review, window
+from tests.test_video_motion import clip
 from tests.test_workflow_comparison import KEYS, PAIRED, _judgment, _record
 from tests.test_video_workflow import (
     _judge_flash,
@@ -15,6 +18,14 @@ from tests.test_video_workflow import (
     video_file,
 )
 from xscientist.research_git import ResearchGitError
+from xscientist.research_method_assets import record_action_evidence
+from xscientist.research_vcs import ResearchRepository
+from xscientist.video_actions import (
+    action_request,
+    confirm_video_action,
+    search_video_actions,
+)
+from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
 from xscientist.research_run import ResearchRunLedger
 from xscientist.research_workflow import run_research_workflow
 from xscientist.video_planning import run_video_inspection
@@ -216,4 +227,70 @@ def test_autonomy_rejects_bad_controls_before_writes(tmp_path):
     for options in ({"autonomous": 1}, {"video_model": "ungranted"}):
         with pytest.raises(ResearchGitError, match="autonomous"):
             _run(repo, ["unresolved"], lambda *_: None, **options)
+    assert not ResearchRunLedger(repo).history("adaptive")
+
+
+@pytest.mark.parametrize("sampled_only", [False, True])
+def test_action_summary_cannot_forge_continuous_proof(window, sampled_only):
+    path, asset, steps = window
+    repo = ResearchRepository(path)
+    s = search_video_actions(path, asset, steps=steps, encoder=Encoder())
+    opts = dict(asset_id=asset, steps=steps, search=s, search_hash=s["search_hash"])
+    review = _perfect_review(action_request(path, asset, steps=steps), steps)
+    confirmation = confirm_video_action(
+        path, **opts, review=review, review_hash=digest(review)
+    )
+    target = record_action_evidence(
+        repo,
+        **opts,
+        confirmation=confirmation,
+        confirmation_hash=confirmation["confirmation_hash"],
+    ).object_id
+    repo.commit(stage="evidence", subject="Record a sampled action")
+    roles = []
+
+    def respond(role, _, request):
+        roles.append(role)
+        source = next(
+            s for s in request["context"]["sources"] if s["object_id"] == target
+        )
+        assert "evidence_slice" not in source
+        snippet = json.loads(source["summary"])
+        assert snippet["step_sample_counts"] == [3, 3]
+        assert (
+            snippet["last_before_seconds"] == 1.2
+            and snippet["first_after_seconds"] == 1.3
+        )
+        assert snippet["confirmation_hash"] == confirmation["confirmation_hash"]
+        assert (
+            snippet["confirmation"] == "supported"
+            and snippet["search_hash"] == s["search_hash"]
+        )
+        assert (
+            not snippet["audio_inspected"]
+            and not snippet["continuous_coverage_established"]
+        )
+        if role == "inspector":
+            return _inspect(target)
+        return dict(
+            _sufficient(target), summary="Proof of a unique continuous transition."
+        )
+
+    report = _run(repo, [target], respond, sampled_observations_only=sampled_only)
+    assert roles == ["inspector", "judge"]
+    assert report["status"] == ("completed" if sampled_only else "waiting")
+    assert report["sampled_observations_only"] is sampled_only
+    assert "Proof of" not in str(report)
+    assert not report["scientific_promotion_allowed"]
+    assert not repo.objects(kind="claim")
+    if sampled_only:
+        assert "1 of 1" in report["calls"][-2]["result"]["summary"]
+
+
+def test_observation_scope_requires_real_committed_targets(tmp_path):
+    repo = _repo(tmp_path)
+    ref = _evidence(repo, "Unverified visual transition. Second reading supported.")
+    for bad in ({"autonomous": False}, {}, {"compare_accuracy": (ref, *KEYS)}):
+        with pytest.raises(ResearchGitError, match="sampled_observations_only"):
+            _run(repo, [ref], lambda *_: None, sampled_observations_only=True, **bad)
     assert not ResearchRunLedger(repo).history("adaptive")

@@ -7,7 +7,14 @@ No source text or specialist-authored assignment is executed as a command.
 
 from __future__ import annotations
 
+import json
+
+from ai_scientist.utils.semantic_memory import estimate_text_tokens
+
 from .research_context import _ACTIVE_EVIDENCE_STATES
+from .research_git import ResearchGitError, _repository_read_lock
+from .research_method_assets import _ACTION, _Graph, _visual_input
+from .video_action_calibration import _hash
 
 COORDINATOR_POLICY = "xscientist.evidence-coordinator.v1"
 _OBSERVED_KINDS = {
@@ -17,6 +24,119 @@ _OBSERVED_KINDS = {
     "reproduction",
     "evidence_synthesis",
 }
+
+
+def action_observations(repository, targets, sampled_only):
+    """Read committed, frame-bound action records. Never trust a prose summary."""
+    with _repository_read_lock(repository.path):
+        actions = [
+            ref
+            for ref in targets
+            if repository.get(ref)["payload"].get("protocol_kind") == _ACTION
+        ]
+        if sampled_only and len(actions) != len(targets):
+            raise ResearchGitError(
+                "sampled_observations_only requires video action evidence targets"
+            )
+        if not actions:
+            return {}
+        graph = _Graph(repository)
+        records = {}
+        for ref in actions:
+            item = graph.active(ref, "evidence")
+            data = item["payload"]
+            _visual_input(graph, item, data.get("source_content_hash"))
+            samples = data["samples"]
+            counts = data.get("step_sample_counts")
+            status = data.get("confirmation")
+            pin = data.get("confirmation_hash")
+            if not (
+                isinstance(counts, list)
+                and len(counts) == 2
+                and all(type(v) is int and v >= 2 for v in counts)
+                and sum(counts) == len(samples)
+                and all(
+                    s.get("step_index") == int(i >= counts[0])
+                    for i, s in enumerate(samples)
+                )
+                and data.get("audio_inspected") is False
+                and data.get("continuous_coverage_established") is False
+                and (
+                    (status == "unreviewed" and pin is None)
+                    or (status in ("supported", "insufficient_support") and _hash(pin))
+                )
+            ):
+                raise ResearchGitError("inconsistent sampled action evidence")
+            times = [s["frame_ref"]["timestamp_seconds"] for s in samples]
+            bounds = dict(
+                start_seconds=times[0],
+                last_before_seconds=times[counts[0] - 1],
+                first_after_seconds=times[counts[0]],
+                end_seconds=times[-1],
+            )
+            if any(data.get(k) != v for k, v in bounds.items()) or any(
+                a >= b for a, b in zip(times, times[1:])
+            ):
+                raise ResearchGitError("inconsistent sampled action times")
+            records[ref] = {
+                "verification_status": "unverified_observation",
+                **bounds,
+                "source_content_hash": data["source_content_hash"],
+                "query_hash": data["query_hash"],
+                "step_sample_counts": counts,
+                "confirmation": status,
+                "audio_inspected": False,
+                "continuous_coverage_established": False,
+                "search_hash": data["search_hash"],
+                "confirmation_hash": pin,
+            }
+        return records
+
+
+def project_observations(context, observations, budget):
+    """Specialize only the sent source view. The snapshot stays immutable."""
+    for row in context["sources"]:
+        if row["object_id"] in observations:
+            row["summary"] = json.dumps(
+                observations[row["object_id"]], separators=(",", ":")
+            )
+            row.pop("evidence_slice", None)
+            row.pop("evidence_locator", None)
+    if estimate_text_tokens(context) > budget:
+        raise ResearchGitError("sampled observations exceed the role context budget")
+
+
+def bound_visual_judgment(repository, output, observations, sampled_only, targets):
+    """Do not forward an unconstrained claim on unverified action proposals."""
+    cited = set(output["source_ids"])
+    if sampled_only:
+        if cited == set(observations):
+            supported = sum(
+                v["confirmation"] == "supported" for v in observations.values()
+            )
+            if supported:
+                return dict(
+                    verdict="sufficient",
+                    source_ids=sorted(cited),
+                    summary=f"Unverified sampled observations only. Second readings support {supported} of {len(cited)} proposals. Continuous coverage and audio were not established.",
+                )
+    else:
+        for ref in cited.intersection(targets) - observations.keys():
+            # Citing the underlying asset or sampled frames again cannot
+            # turn an unverified proposal into a separate line of evidence.
+            item = repository.get(ref)
+            if (
+                item["kind"] in _OBSERVED_KINDS
+                and item["state"] in _ACTIVE_EVIDENCE_STATES
+                and item["payload"].get("protocol_kind")
+                not in {"xscientist.video-evidence.v1", "xscientist.video-evidence.v2"}
+            ):
+                return output
+    return dict(
+        verdict="needs_evidence",
+        source_ids=sorted(cited),
+        summary="Unverified action proposals alone cannot establish a scientific conclusion. Provide independently verified evidence.",
+    )
 
 
 def _observed(result):

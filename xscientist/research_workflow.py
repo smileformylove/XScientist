@@ -43,7 +43,13 @@ from .workflow_comparison import (
     scoped_assignment,
     validate_comparison,
 )
-from .workflow_autonomy import COORDINATOR_POLICY, choose_next_action
+from .workflow_autonomy import (
+    COORDINATOR_POLICY,
+    action_observations,
+    bound_visual_judgment,
+    choose_next_action,
+    project_observations,
+)
 from .workflow_scope import (
     CLAIM_INSTRUCTION,
     CLAIM_ROLES,
@@ -517,6 +523,7 @@ class _Workflow:
         auto_repair: bool,
         measurement: dict | None,
         autonomous: bool = False,
+        sampled_observations_only: bool = False,
     ) -> None:
         self.repository = repository
         self.run_id = run_id
@@ -525,6 +532,12 @@ class _Workflow:
         self.responder = responder
         self.remaining = limit
         self.autonomous = autonomous
+        self.sampled_only = sampled_observations_only
+        self.observations = (
+            action_observations(repository, targets, self.sampled_only)
+            if autonomous
+            else {}
+        )
         self.measurement = measurement
         self.task_scope = (
             comparison_scope(repository, task, targets, measurement)
@@ -577,6 +590,12 @@ class _Workflow:
                 "belief_guard": view.get("candidate_belief_guard", []),
             }
         )
+        if self.observations:
+            project_observations(
+                context, self.observations, contract["context_budget_tokens"]
+            )
+            if self.sampled_only:
+                assignment += " Summarize only the sampled observations. Cite every target and distinguish insufficient support from absence."
         available = self.targets if role == "coordinator" else targets
         visible_sources = _visible_source_ids(context)
         scope = set(available)
@@ -817,6 +836,27 @@ class _Workflow:
                         contract["output_schema"],
                         field_repair=field_repair if self.auto_repair else None,
                     )
+                    if self.observations and (
+                        output.get("verdict") == "sufficient"
+                        or output.get("action") == "stop"
+                    ):
+                        if (
+                            action_observations(
+                                self.repository, self.targets, self.sampled_only
+                            )
+                            != self.observations
+                        ):
+                            raise ResearchGitError(
+                                "sampled action evidence changed during review"
+                            )
+                        if role == "judge" and not self.measurement:
+                            output = bound_visual_judgment(
+                                self.repository,
+                                output,
+                                self.observations,
+                                self.sampled_only,
+                                self.targets,
+                            )
                     if self.measurement and (
                         output.get("verdict") == "sufficient"
                         or output.get("action") == "stop"
@@ -1032,6 +1072,14 @@ class _Workflow:
         return {
             **clock,
             **({"coordinator_policy": COORDINATOR_POLICY} if self.autonomous else {}),
+            **(
+                {
+                    "sampled_observations": self.observations,
+                    "sampled_observations_only": self.sampled_only,
+                }
+                if self.observations
+                else {}
+            ),
             **({"skill_omission": self.omit_skill} if self.omit_skill else {}),
             **(
                 {"skill_usage": usage}
@@ -1138,7 +1186,7 @@ class _Workflow:
                     and (last_worker["result"] or {}).get("verdict") == "sufficient"
                 ):
                     reason = choice["reason"]
-                    if self.measurement:
+                    if self.measurement or self.sampled_only:
                         # A coordinator cannot replace the checked statement with
                         # a new, unsupported free-text claim at the stop boundary.
                         reason = last_worker["result"]["summary"]
@@ -1272,6 +1320,7 @@ def run_research_workflow(
     responder: Responder,
     max_dispatches: int = 4,
     autonomous: bool = False,
+    sampled_observations_only: bool = False,
     auto_repair: bool = False,
     compare_accuracy: Sequence[str] | None = None,
     require_paired_test: bool = False,
@@ -1307,6 +1356,8 @@ def run_research_workflow(
     autonomous uses the host's evidence policy for coordinator turns.
     The responder still performs all specialist reviews. Saved video
     observations can be reused without authorizing new visual requests.
+    sampled_observations_only permits a host-rendered disposition of committed
+    action observations. It never establishes scientific verification.
     """
 
     if type(require_paired_test) is not bool or (
@@ -1317,6 +1368,13 @@ def run_research_workflow(
         raise ResearchGitError("auto_repair must be a boolean")
     if type(autonomous) is not bool:
         raise ResearchGitError("autonomous must be a boolean")
+    if type(sampled_observations_only) is not bool or (
+        sampled_observations_only
+        and (not autonomous or compare_accuracy is not None or video_observation_refs)
+    ):
+        raise ResearchGitError(
+            "sampled_observations_only requires a standalone autonomous action review"
+        )
     if autonomous and (video_client is not None or video_model is not None):
         raise ResearchGitError(
             "autonomous routing supports saved video observations only"
@@ -1400,6 +1458,7 @@ def run_research_workflow(
         "max_dispatches": max_dispatches,
         "responder_id": responder_id,
         **({"coordinator_policy": COORDINATOR_POLICY} if autonomous else {}),
+        **({"sampled_observations_only": True} if sampled_observations_only else {}),
         **({"auto_repair": True} if auto_repair else {}),
     }
     if measurement:
@@ -1461,6 +1520,7 @@ def run_research_workflow(
         auto_repair,
         measurement,
         autonomous,
+        sampled_observations_only,
     )
     with _repository_lock(repository.path):
         if workflow.ledger.history(run_id):
