@@ -50,6 +50,7 @@ boto3>=1.34,<2
 huggingface-hub>=0.23,<2
 
 # Offline visual encoder
+opencv-python-headless>=4.9,<5
 safetensors>=0.4,<1
 tokenizers>=0.19,<1
 torch>=2.1,<3

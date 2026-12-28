@@ -620,6 +620,11 @@ and negative margins remain visible. No frame is interpolated. Brief actions
 can still be missed. Camera movement and a different subject entering the
 scene can mimic an action. Review the cited frames before using any result.
 
+For a bounded window with one expected transition, see
+[two-phase action search](VIDEO_ACTIONS.md). It reads verified full frames
+directly. The optional clip encoder uses its own vector space. Existing
+frame indexes and continuous search defaults remain unchanged.
+
 ## Find and replay saved findings
 
 Use a single video asset ID in `ASSET`. Optionally set `INDEX` to a timed

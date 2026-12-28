@@ -52,6 +52,9 @@ nav:
       - Research workflows and skills: RESEARCH_RUNS.md
       - Independent Skill audits: SKILL_AUDIT_ROUNDS.md
       - Video assets and evidence: VIDEO_EVIDENCE.md
+      - Two-phase action search: VIDEO_ACTIONS.md
+      - Local video encoder: VIDEO_NATIVE.md
+      - Target tracking: VIDEO_TRACKING.md
   - Integrate:
       - Adapter cookbook: guides/ADAPTER_COOKBOOK.md
       - Research DAG and adapters: RESEARCH_DAG_AND_ADAPTERS.md

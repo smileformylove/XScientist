@@ -145,6 +145,9 @@ for command, options in (
     (("skill", "improve"), ("--version", "--run")),
     (("video", "observations"), ("--query",)),
     (("video", "observe"), ("--motion", "--max-frames")),
+    (("video", "action-request"), ("--asset", "--step", "--max-gap")),
+    (("video", "search-actions"), ("--video-model-dir", "--track", "--target-box", "--review", "--review-hash", "--calibration", "--calibration-hash")),
+    (("video", "calibrate-actions"), ("--negative", "--target-fpr")),
     (("video", "index-semantic"), ("--asset", "--out")),
     (("video", "search-semantic"), ("--asset", "--index", "--index-hash", "--budget-tokens")),
     (("video", "index-deep"), ("--asset", "--model-dir", "--out", "--previous-index", "--previous-index-hash")),
@@ -235,6 +238,8 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "ai_scientist/protocol/schemas/video_text_segments.schema.json",
             "ai_scientist/protocol/schemas/video_timeline.schema.json",
             "ai_scientist/protocol/schemas/video_workflow.schema.json",
+            "xscientist/video_action_calibration.py",
+            "xscientist/video_actions.py",
             "xscientist/video_alignment.py",
             "xscientist/video_catalog.py",
             "xscientist/video_cli.py",
@@ -244,6 +249,7 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "xscientist/video_extractors.py",
             "xscientist/video_focus.py",
             "xscientist/video_inspection.py",
+            "xscientist/video_native.py",
             "xscientist/video_observation.py",
             "xscientist/video_planning.py",
             "xscientist/video_policy_eval.py",
@@ -253,6 +259,7 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "xscientist/video_seek_eval.py",
             "xscientist/video_shots.py",
             "xscientist/video_timeline.py",
+            "xscientist/video_tracking.py",
             "xscientist/video_workflow.py",
             "xscientist/research_belief.py",
             "xscientist/research_authority.py",
@@ -391,6 +398,10 @@ from xscientist.skill_health import skill_health
 from xscientist.skill_library import SkillLibrary
 from xscientist.skill_lifecycle import reduce_skill_history
 from xscientist.skill_retrieval import compose_skills
+from xscientist.video_action_calibration import calibrate_action_negatives
+from xscientist.video_actions import action_request, search_video_actions
+from xscientist.video_native import LocalVideoEncoder
+from xscientist.video_tracking import track_video_target
 from xscientist.video_alignment import align_video_events
 from xscientist.video_catalog import list_video_observations
 from xscientist.video_crops import crop_video_evidence
@@ -430,6 +441,8 @@ selection = {
 skill_validator.validate(selection)
 assert not skill_validator.is_valid(dict(selection, reason_code="unsafe"))
 assert all(callable(item) for item in (
+    action_request, search_video_actions, calibrate_action_negatives,
+    LocalVideoEncoder, track_video_target,
     list_video_observations, crop_video_evidence, extract_video_ocr, event_sampling,
     evaluate_video_policies, extract_video_shots, index_video_timeline,
     align_video_events, replay_video_run, validate_replay_report, evaluate_video_seeks,

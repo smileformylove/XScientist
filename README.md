@@ -687,6 +687,10 @@ uses an extra grayscale pass to adjust a limited number of sample times.
 Try [`search-events --continuous`](docs/VIDEO_EVIDENCE.md#detect-sustained-phase-changes)
 to find sustained changes in relative prompt scores. Review the two cited
 frames around each switch. Both options are experimental and opt-in.
+For a single change in a bounded window, [`video search-actions`](docs/VIDEO_ACTIONS.md)
+can use ordered X-CLIP windows, a blind visual review, or both. Check motion
+against a tracked target and calibrate using reverse and incomplete actions
+from separate sources before relying on the result.
 
 Use `research skill statistics` to [compare omissions across tasks](docs/RESEARCH_RUNS.md#compare-contributions-across-tasks).
 Preview [role-specific dependency suggestions](docs/RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)

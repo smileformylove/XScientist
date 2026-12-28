@@ -523,6 +523,10 @@ xscientist research video search-events --step "a red screen" --step "a blue scr
 额外解码灰度小图，调整少量采样时刻。对持续动作可试用
 [`search-events --continuous`](VIDEO_EVIDENCE.md#detect-sustained-phase-changes)，
 按阶段比较提示词的相对得分，复核转折前后的两帧。两项实验功能均需显式开启。
+若已圈定只含一次转折的时间窗，可用 [`video search-actions`](VIDEO_ACTIONS.md)
+单独或联合使用 [X-CLIP 时序编码](VIDEO_NATIVE.md) 和逐帧盲审，并用
+[目标跟踪](VIDEO_TRACKING.md) 检查转折附近的相对运动。可用独立来源的逆序和
+缺步样本校准阈值。该命令不会自动上传画面，需自行核验定位和漏报。
 
 ## 运行自主研究
 
