@@ -240,6 +240,12 @@ def workflow_response_format(
     schema = research_workflow_contracts(
         video="video" in request, compare_accuracy="task_scope" in request
     )["roles"][role]["output_schema"]
+    if claim := schema.get("properties", {}).get("accuracy_claim"):
+        source = request["task_scope"].get("source_id")
+        if source and source in {s["object_id"] for s in request["context"]["sources"]}:
+            claim["properties"]["source_id"] = {"const": source}
+        else:
+            del schema["properties"]["accuracy_claim"]
     if "video_request" in schema.get("properties", {}):
         props = schema["properties"]
         arguments = _video_arguments(props.pop("video_request"), request)

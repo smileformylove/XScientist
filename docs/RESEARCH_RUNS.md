@@ -935,13 +935,55 @@ xscientist research workflow run paired-review --repo ./study --target "$EVIDENC
 ```
 
 The host projects the two measures into the Judge's `measurement` input.
-Every role receives the original `task` and a `task_scope` containing
-`task_hash` and the permitted `inference`. The coordinator chooses the next
-role and targets. The host constructs each specialist's actual assignment
+Every role receives the original `task` and the same `task_scope`, including
+on a retry. It binds the task and sorted original target IDs by hash, the
+comparison source ID and content hash, both metric names, the permitted
+`inference` and the host's measurement hash. A coordinator can narrow a
+delegation only while keeping the pinned evidence visible. The scope gives
+no access to targets outside the assignment. The host constructs each specialist's actual assignment
 before taking its context snapshot. A proposed assignment cannot add a
 significance test to a descriptive task. The measured Judge receives
 `recent: []` so other agents' conclusions cannot substitute for the visible
-evidence. The coordinator still sees specialists' handoffs in its history.
+evidence. The coordinator sees specialists' handoffs unless a scope check
+quarantines one.
+
+### Disagreements in a measured review
+
+The planner, inspector and repair planner may add an `accuracy_claim` to
+their normal result. Cite the pinned `source_id` and supply at least one
+measured field. For example, an inspector could include this field.
+
+```json
+{
+  "accuracy_claim": {
+    "source_id": "rso-0123456789abcdef",
+    "candidate": 95.33,
+    "baseline": 33.33,
+    "difference": 62,
+    "direction": "higher",
+    "inference": "descriptive_only"
+  }
+}
+```
+
+Use percent for both accuracies and percentage points for candidate minus
+baseline. Supply `p_value` only for a recorded paired test. The host checks
+every submitted field against the pinned native measurement. It can also
+check a small set of complete English assertions tied to that single source,
+such as `Candidate 95.33%.`, `The candidate is higher than the baseline.`,
+`Gap is 62 percentage points.`, `Inference: descriptive_only` and
+`p = 0.004`. It skips questions, negations, proposals and ambiguous citations.
+Use structured fields for reliable checking across languages.
+
+Inspect `calls[].scope_check` or the persisted run step for the scope hash,
+source, checked fields, conflict fields and decision. A conflicting result
+stays in the audit history. The host withholds it from later prompts and
+gives only step references, roles and disputed field names to the coordinator
+in `scope_conflicts`. A `verified` judgment records `resolved_step_refs`
+only after validating the sufficient verdict against the live evidence.
+An invalid or negative judgment cannot resolve a disagreement. Inspect
+`unresolved_conflicts` in the run report. An `unassessed` step had no
+checkable assertions. A `consistent` step passed only the listed checks.
 
 A `sufficient` verdict requires the visible source ID and a `comparison`
 object. Omit `summary` for this verdict. The host renders the summary from

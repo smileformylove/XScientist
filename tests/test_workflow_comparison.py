@@ -609,10 +609,10 @@ def test_scoped_assignment_and_lossless_local_repair(study):
 
     def respond(role, prompt, req):
         seen.append(req)
-        assert req["task_scope"] == {
-            "task_hash": digest(req["task"]),
-            "inference": "descriptive_only",
-        }
+        assert req["task_scope"]["task_hash"] == digest(req["task"])
+        assert req["task_scope"]["inference"] == "descriptive_only"
+        assert req["task_scope"]["source_id"] == source
+        assert req["task_scope"]["target_ids_hash"] == digest([source])
         if role == "coordinator":
             if len(seen) == 1:
                 return {

@@ -53,6 +53,21 @@
         "handoff_step_refs": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"}}
       }
     },
+    "scope_check": {
+      "type": "object", "additionalProperties": false,
+      "required": ["scope_hash", "source_id", "decision", "checked_fields", "conflict_fields", "resolved_step_refs"],
+      "properties": {
+        "scope_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "source_id": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
+        "decision": {"enum": ["unassessed", "consistent", "quarantined", "verified"]},
+        "checked_fields": {"$ref": "#/$defs/accuracy_fields"},
+        "conflict_fields": {"$ref": "#/$defs/accuracy_fields"},
+        "resolved_step_refs": {"type": "array", "maxItems": 12, "uniqueItems": true, "items": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"}}
+      },
+      "if": {"properties": {"decision": {"const": "quarantined"}}},
+      "then": {"properties": {"conflict_fields": {"minItems": 1}}},
+      "else": {"properties": {"conflict_fields": {"maxItems": 0}}}
+    },
     "field_repair": {
       "type": "object", "additionalProperties": false, "required": ["original_hash", "moved_into_comparison"],
       "properties": {
@@ -121,11 +136,25 @@
     "step_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
   },
   "$defs": {
+    "accuracy_fields": {
+      "type": "array", "uniqueItems": true,
+      "items": {"enum": ["candidate", "baseline", "difference", "direction", "inference", "p_value"]}
+    },
     "version_ref": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
     "versions": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"$ref": "#/$defs/version_ref"}}
   },
   "dependentRequired": {"skill_omission": ["skill_controls"]},
   "dependentSchemas": {
+    "scope_check": {
+      "required": ["agent_call"],
+      "properties": {"status": {"const": "completed"}},
+      "if": {"properties": {"scope_check": {"properties": {"decision": {"const": "verified"}}}}},
+      "then": {"properties": {"agent_call": {"properties": {"role": {"const": "judge"}}}}},
+      "else": {"properties": {
+        "agent_call": {"properties": {"role": {"enum": ["inspector", "repair_planner", "planner"]}}},
+        "scope_check": {"properties": {"resolved_step_refs": {"maxItems": 0}}}
+      }}
+    },
     "field_repair": {
       "required": ["agent_call"],
       "properties": {

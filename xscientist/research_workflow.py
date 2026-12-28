@@ -43,6 +43,13 @@ from .workflow_comparison import (
     scoped_assignment,
     validate_comparison,
 )
+from .workflow_scope import (
+    CLAIM_INSTRUCTION,
+    CLAIM_ROLES,
+    CONFLICT_INSTRUCTION,
+    check_scope,
+    comparison_scope,
+)
 
 WORKFLOW_PROTOCOL = "xscientist.research-agent-workflow.v1"
 _SCHEMA = "research_agent_workflow"
@@ -199,13 +206,19 @@ def research_workflow_contracts(
     else:
         judgment["required"].insert(0, "summary")
         judgment["properties"].pop("comparison")
+        for worker in CLAIM_ROLES:
+            definitions[worker]["properties"].pop("accuracy_claim")
     for name, role in _ROLES.items():
         request_schema = _message_schema("request", definitions)
         properties = request_schema["properties"]
         if compare_accuracy:
             request_schema["required"].append("task_scope")
+            scope = properties["task_scope"]
+            scope["required"] = list(scope["properties"])
         else:
             properties.pop("task_scope")
+        if not compare_accuracy or name != "coordinator":
+            properties.pop("scope_conflicts")
         # Keep optional extensions scoped to their intended roles. Existing
         # coordinator requests without the new hints remain valid.
         request_schema.pop("dependentSchemas")
@@ -276,6 +289,10 @@ def research_workflow_contracts(
             )
         if compare_accuracy:
             instruction += " " + SCOPE_INSTRUCTION
+            if name in CLAIM_ROLES:
+                instruction += " " + CLAIM_INSTRUCTION
+            elif name == "coordinator":
+                instruction += " " + CONFLICT_INSTRUCTION
         prompt = (
             f"{instruction}\n{common}\n{handoff_instruction}"
             f"Output schema:\n{json.dumps(result_schema, separators=(',', ':'))}"
@@ -303,6 +320,8 @@ def research_workflow_contracts(
 
 def _source_ids(result: Mapping[str, Any]) -> set[str]:
     source_ids = set(result.get("source_ids", []))
+    if "accuracy_claim" in result:
+        source_ids.add(result["accuracy_claim"]["source_id"])
     for observation in result.get("observations", []):
         source_ids.update(observation["source_ids"])
     return source_ids
@@ -347,7 +366,9 @@ def _result(
             value = json.loads(
                 fenced.group(1) if fenced else value,
                 object_pairs_hook=(
-                    _unambiguous_object if "measurement" in request else None
+                    _unambiguous_object
+                    if "measurement" in request or "task_scope" in request
+                    else None
                 ),
             )
         except json.JSONDecodeError:
@@ -420,6 +441,10 @@ def _result(
         raise ResponseIssue(
             "source_scope", "response cites a source outside the visible context"
         )
+    if "accuracy_claim" in value and (
+        value["accuracy_claim"]["source_id"] != request["task_scope"]["source_id"]
+    ):
+        raise ResponseIssue("source_scope", "claim must cite the pinned comparison")
     if role == "judge" and "measurement" in request:
         validate_comparison(value, request)
         if value["verdict"] == "sufficient":
@@ -498,6 +523,12 @@ class _Workflow:
         self.responder = responder
         self.remaining = limit
         self.measurement = measurement
+        self.task_scope = (
+            comparison_scope(repository, task, targets, measurement)
+            if measurement
+            else None
+        )
+        self.scope_conflicts: list[dict] = []
         self.auto_repair = auto_repair
         self.repair_used = False
         self.ledger = ResearchRunLedger(repository, record_clock=record_clock)
@@ -557,6 +588,8 @@ class _Workflow:
         }
         prior = []
         for index, entry in enumerate(self.calls):
+            if entry.get("scope_check", {}).get("decision") == "quarantined":
+                continue
             if entry["role"] == "judge" and index < self.judgment_start:
                 continue
             if entry["step_ref"] in resolved:
@@ -594,10 +627,19 @@ class _Workflow:
             "remaining_dispatches": self.remaining,
         }
         if self.measurement:
-            request["task_scope"] = {
-                "task_hash": canonical_content_hash(self.task),
-                "inference": self.measurement["inference"],
-            }
+            source = self.task_scope["source_id"]
+            if (
+                source not in targets
+                or source not in visible_sources
+                or source_hashes.get(source) != self.task_scope["source_content_hash"]
+                or source in snapshot["archived_history_ids"]
+            ):
+                raise ResearchGitError(
+                    "the assigned role must see the pinned comparison evidence"
+                )
+            request["task_scope"] = self.task_scope
+            if role == "coordinator" and self.scope_conflicts:
+                request["scope_conflicts"] = deepcopy(self.scope_conflicts)
         if self.video is not None:
             request["video"] = self.video.view(
                 available, budget_tokens=contract["video_context_budget_tokens"]
@@ -626,15 +668,6 @@ class _Workflow:
                     "instruction": _REPAIR_HINTS[repair_issue],
                 }
         if self.measurement and role == "judge":
-            source = self.measurement["source_id"]
-            if (
-                source not in targets
-                or source not in visible_sources
-                or source in snapshot["archived_history_ids"]
-            ):
-                raise ResearchGitError(
-                    "the assigned judge must see the comparison evidence"
-                )
             request["measurement"] = self.measurement
             if repair_issue:
                 request["measurement_repair"] = {
@@ -677,6 +710,7 @@ class _Workflow:
             # Scope the context snapshot as well as the actual worker request.
             assignment = scoped_assignment(role, self.measurement["inference"])
         field_repair = {}
+        scope_check = None
         action_id = "workflow-" + canonical_content_hash(
             [self.run_id, number]
         ).removeprefix("sha256:")
@@ -722,6 +756,9 @@ class _Workflow:
         else:
             handoff_refs = [item["step_ref"] for item in request["recent"]]
             context_refs.extend(handoff_refs)
+            context_refs.extend(
+                c["step_ref"] for c in request.get("scope_conflicts", [])
+            )
             if self.video is not None:
                 context_refs.extend(video_refs(request["video"]))
             mounted = (
@@ -808,6 +845,14 @@ class _Workflow:
                         )
                 else:
                     status = "completed"
+                    if self.measurement:
+                        scope_check = check_scope(
+                            role,
+                            self.task_scope,
+                            self.measurement,
+                            output,
+                            self.scope_conflicts,
+                        )
             # Preserve a verifiable disposition without keeping private model text.
             # Historical runs and isolated trials retain the raw result digest.
             if (
@@ -849,6 +894,7 @@ class _Workflow:
             output_value=recorded_output,
             workflow_decision=decision,
             field_repair=field_repair if field_repair and output is not None else None,
+            scope_check=scope_check,
             response_issue=response_issue,
             action_ref=action_ref,
             context_refs=context_refs,
@@ -867,6 +913,7 @@ class _Workflow:
             "context_ref": next(iter(context_refs), None),
             "target_ids": targets,
             "result": output,
+            **({"scope_check": scope_check} if scope_check else {}),
             **(
                 {"field_repair": field_repair}
                 if field_repair and output is not None
@@ -877,6 +924,16 @@ class _Workflow:
             "summary": output.get("summary", "") if output else error,
         }
         self.calls.append(entry)
+        if scope_check and scope_check["decision"] == "quarantined":
+            self.scope_conflicts.append(
+                {
+                    "role": role,
+                    "step_ref": entry["step_ref"],
+                    "fields": scope_check["conflict_fields"],
+                }
+            )
+        elif scope_check and scope_check["decision"] == "verified":
+            self.scope_conflicts.clear()
         if interruption is not None:
             raise interruption
         return entry
@@ -998,6 +1055,14 @@ class _Workflow:
             "reason": reason,
             "terminal_step_ref": terminal["object_id"],
             "calls": self.calls,
+            **(
+                {
+                    "task_scope": self.task_scope,
+                    "unresolved_conflicts": self.scope_conflicts,
+                }
+                if self.task_scope
+                else {}
+            ),
             **(
                 {"comparison": {**self.measurement, **comparison}}
                 if self.measurement and comparison and status == "completed"

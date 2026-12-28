@@ -86,6 +86,23 @@
       }
     },
     "percent": {"type": "number", "minimum": 0, "maximum": 100},
+    "accuracy_claim": {
+      "type": "object", "additionalProperties": false, "minProperties": 2,
+      "required": ["source_id"],
+      "properties": {
+        "source_id": {"$ref": "#/$defs/id"},
+        "candidate": {"$ref": "#/$defs/percent"},
+        "baseline": {"$ref": "#/$defs/percent"},
+        "difference": {"type": "number", "minimum": -100, "maximum": 100},
+        "direction": {"enum": ["higher", "lower", "equal"]},
+        "inference": {"enum": ["descriptive_only", "mcnemar_exact_two_sided"]},
+        "p_value": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+      }
+    },
+    "conflict_fields": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": {"enum": ["candidate", "baseline", "difference", "direction", "inference", "p_value"]}
+    },
     "accuracy_fields": {
       "type": "object",
       "required": ["source_id", "candidate", "baseline", "unit", "difference", "difference_unit", "inference"],
@@ -154,7 +171,25 @@
           "required": ["task_hash", "inference"],
           "properties": {
             "task_hash": {"$ref": "#/$defs/digest"},
+            "target_ids_hash": {"$ref": "#/$defs/digest"},
+            "source_id": {"$ref": "#/$defs/id"},
+            "source_content_hash": {"$ref": "#/$defs/digest"},
+            "measurement_hash": {"$ref": "#/$defs/digest"},
+            "candidate_metric": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}_accuracy$"},
+            "baseline_metric": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}_accuracy$"},
             "inference": {"enum": ["descriptive_only", "mcnemar_exact_two_sided"]}
+          }
+        },
+        "scope_conflicts": {
+          "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["step_ref", "role", "fields"],
+            "properties": {
+              "step_ref": {"$ref": "#/$defs/id"},
+              "role": {"enum": ["planner", "inspector", "repair_planner"]},
+              "fields": {"$ref": "#/$defs/conflict_fields"}
+            }
           }
         },
         "assignment": {"$ref": "#/$defs/text"},
@@ -259,6 +294,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["summary", "steps", "success_criteria"],
       "properties": {
+        "accuracy_claim": {"$ref": "#/$defs/accuracy_claim"},
         "summary": {"$ref": "#/$defs/text"},
         "handoff": {"$ref": "#/$defs/handoff"},
         "steps": {"$ref": "#/$defs/text_list", "minItems": 1},
@@ -269,6 +305,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["summary", "observations", "gaps"],
       "properties": {
+        "accuracy_claim": {"$ref": "#/$defs/accuracy_claim"},
         "summary": {"$ref": "#/$defs/text"},
         "handoff": {"$ref": "#/$defs/handoff"},
         "observations": {
@@ -289,6 +326,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["summary", "repairs", "source_ids"],
       "properties": {
+        "accuracy_claim": {"$ref": "#/$defs/accuracy_claim"},
         "summary": {"$ref": "#/$defs/text"},
         "handoff": {"$ref": "#/$defs/handoff"},
         "repairs": {"$ref": "#/$defs/text_list", "minItems": 1},

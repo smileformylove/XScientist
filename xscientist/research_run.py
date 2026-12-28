@@ -152,6 +152,7 @@ def _step_payload(
     skill_controls: Mapping[str, Any] | None,
     workflow_decision: Mapping[str, Any] | None,
     field_repair: Mapping[str, Any] | None,
+    scope_check: Mapping[str, Any] | None,
     response_issue: str | None,
     skill_omission: str | None,
     agent_call: Mapping[str, Any] | None,
@@ -189,6 +190,8 @@ def _step_payload(
         payload["workflow_decision"] = dict(workflow_decision)
     if field_repair is not None:
         payload["field_repair"] = dict(field_repair)
+    if scope_check is not None:
+        payload["scope_check"] = dict(scope_check)
     if response_issue is not None:
         payload["response_issue"] = response_issue
     if skill_omission is not None:
@@ -247,6 +250,7 @@ class ResearchRunLedger:
         skill_controls: Mapping[str, Any] | None = None,
         workflow_decision: Mapping[str, Any] | None = None,
         field_repair: Mapping[str, Any] | None = None,
+        scope_check: Mapping[str, Any] | None = None,
         response_issue: str | None = None,
         skill_omission: str | None = None,
         agent_call: Mapping[str, Any] | None = None,
@@ -273,6 +277,7 @@ class ResearchRunLedger:
             ("skill_controls", skill_controls),
             ("workflow_decision", workflow_decision),
             ("field_repair", field_repair),
+            ("scope_check", scope_check),
         ):
             if value is not None and not isinstance(value, Mapping):
                 raise ResearchGitError(f"{label} must be a mapping")
@@ -338,6 +343,7 @@ class ResearchRunLedger:
                 skill_controls=skill_controls,
                 workflow_decision=workflow_decision,
                 field_repair=field_repair,
+                scope_check=scope_check,
                 response_issue=response_issue,
                 skill_omission=skill_omission,
                 agent_call=agent_call,
@@ -528,7 +534,7 @@ def build_research_run_goal_view(
                     key: payload[key]
                     for key in (
                         "skill_trials", "skill_mode", "skill_controls", "skill_omission",
-                        "response_issue", "workflow_decision", "field_repair",
+                        "response_issue", "workflow_decision", "field_repair", "scope_check",
                     )
                     if key in payload
                 },
