@@ -223,6 +223,8 @@ xscientist research video search "reaches marker" --repo ./my-study \
 Use the [multimodal video index](docs/VIDEO_EVIDENCE.md#search-a-multimodal-video-index)
 to find saved frames by color and brightness changes, aligned text and cited
 findings. The Python API can also rank frames with precomputed embeddings.
+The development build can [extract local frame vectors and search across videos](docs/VIDEO_EVIDENCE.md#search-across-videos-by-example)
+using an example image, a saved frame or a text query.
 
 Import and frame extraction require FFmpeg/ffprobe. Listing, indexing, search,
 planning, and existing-evidence retrieval do not. VLM inspection is bounded by
@@ -657,6 +659,10 @@ with `research skill dependencies` before enabling `--learn-dependencies`.
 [Reflect on scientific outcomes](docs/RESEARCH_RUNS.md#reflect-on-scientific-outcomes)
 with `research skill reflect` to distinguish valid negative results from
 missing evidence and workflow failures.
+[Evaluate longer-term scientific outcomes](docs/RESEARCH_RUNS.md#evaluate-long-term-scientific-outcomes)
+with `research skill outcomes --version "$VERSION"`. Add `--rank-by-outcomes`
+to adjust retrieval using comparable experiment results, independent
+replications and evidence quality.
 
 ### Offline evolution harness audit
 

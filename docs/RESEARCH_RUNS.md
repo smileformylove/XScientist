@@ -474,6 +474,102 @@ certify a result. Only a recorded invalid worker response can suggest
 reviewing the worker contract. Reflection leaves health, versions and
 scientific conclusions unchanged.
 
+### Evaluate long-term scientific outcomes
+
+Run this report on one exact version after recording native workflow
+observations. You can inspect a retired version as well. Reports use the
+current research checkpoint, so new replications or corrections can change
+the result. Archive the JSON together with its `checkpoint_commit` and
+`report_hash` when comparing versions over time.
+
+```bash
+xscientist research skill outcomes --version "$VERSION" --repo ./study --json
+xscientist research skill retrieve --domain measurement --task "Check calibration samples" \
+  --rank-by-outcomes --repo ./study --json
+xscientist research workflow run review-next --task "Review calibration measurements" \
+  --target "$TARGET" --model "$MODEL" --auto-skills measurement \
+  --learn-dependencies --rank-by-outcomes --repo ./study --json
+```
+
+Python callers can use `library.outcomes(version_ref)` and
+`library.retrieve(..., rank_by_outcomes=True)`. Each case records the
+observation, final activation, judge handoff and directly reviewed targets.
+Combined procedures and failed or unverified workflows receive no individual
+scientific credit. The first conclusive use of a task and target set wins.
+A result may predate its review. These associations cannot show that the
+skill caused an improvement. Use [controlled omission studies](#compare-contributions-across-tasks)
+to investigate the effect of removing a procedure on workflow completion.
+
+| Signal | Input and denominator | What `lifetime.rate` measures |
+| --- | --- | --- |
+| `metrics` | Recomputed candidate and baseline predictions from completed confirmatory attempts or directly derived evidence | Improved comparisons divided by all comparable results, including ties |
+| `reproductions` | Directly reviewed claims with independent, executed computational reruns | Verified reruns divided by verified plus failed source units |
+| `evidence` | Directly reviewed claims with audited evidence chains | Independently reviewed, complete evidence divided by verified plus deficient units |
+
+Inspect `units`, `source_refs` and `reason_code` before interpreting the
+rate. Repeated citations, reruns and aliases of one scientific unit count
+once. Conflicting verified results are excluded. `unverified` reports
+unresolved units separately. A missing denominator yields `null`.
+Missing execution, timeouts, incomplete source objects, unverified identity
+separation or inconsistent environments cannot count as failed reruns.
+A failed run with an explicit independent verifier can contribute to the
+denominator while its state stays `failed`. Only a successful rerun can
+pass the reproduction gate. Independence checks use declared provenance.
+
+For a failed independent attempt, call `ResearchLifecycle.reproduction`
+with the original v2 receipt, the exact claim and attempt IDs in `reproduces`,
+the evaluator's `verifier_id` and `verified=False`. The CLI counterpart is
+`research reproduce --execute --record --reproduces "$CLAIM" --verifier "$EVALUATOR"`.
+Use `--verified` only to attest a successful computational rerun. Keep the
+evaluator separate from the producers of the claim and its inputs.
+
+#### Record comparable experimental measurements
+
+The frozen data manifest must name exactly one read-only JSON split whose
+file digest equals the task's `dataset_split_hash`. Include ordered, unique
+`sample_ids` and `y_true` arrays. Register the metric, direction, dataset
+and baseline in the locked outcome. Attach two JSON files through
+`save_experiment(..., result_artifact_paths={"candidate": candidate_path,
+"baseline": baseline_path})`. Each file includes `task_id`, `metric`,
+`dataset_split_hash`, `version`, `seed`, `sample_ids` and `y_pred`.
+Set `configuration.candidate_version` and `configuration.seed`, and record
+the matching single seed. The control file's version must match the
+registered baseline.
+
+Bind the experiment to its registry row using the normal trajectory
+workflow. In `result_summary.comparison`, record `candidate`, `baseline`
+and their raw difference `delta` (candidate minus baseline). For example,
+an MAE of 0.30 versus 0.50 has a raw difference of −0.20. The report shows
+a directional improvement of +0.20. It recomputes accuracy, MAE, MSE or
+RMSE from the locked labels and both sets of predictions. It checks the
+registry, configuration, evidence and content-addressed artifacts. The
+report separates median improvements by dataset, split, metric, direction
+and baseline. Unsupported formats stay unverified.
+
+#### Use outcomes for evolution
+
+Each axis retains lifetime statistics and the last five distinct cases
+with measurable outcomes. Each case casts at most one directional vote
+per axis. A positive trend needs a strict majority with at least two
+supporting cases in both windows. A recent negative majority with at least
+two negative cases triggers `review_revision` and targeted `next_checks`.
+Three supported axes suggest `prioritize_holdout`. One or two suggest
+`monitor`. Otherwise the report recommends `collect_more_evidence`.
+
+When `--rank-by-outcomes` is enabled, each supported axis adds two points
+to an already relevant candidate. A review concern subtracts two points
+per affected axis and suppresses positive bonuses. The maximum adjustment
+is six points in either direction. Workflows withhold the current targets
+and related measurements from scoring. A target-free CLI preview can
+therefore differ from the actual workflow. The operating retirement gate
+always uses the complete history.
+
+`outcome_delta`, `outcome_action` and `signal_hash` stay in host match
+explanations. `skill_controls.outcome_hash` pins the ranking inputs across
+roles and omission arms. Outcome-ranked runs cannot train the dependency
+learner. Research associations alone never rewrite a template, promote or
+retire a version, or change a scientific conclusion.
+
 ### Generate a candidate from a failed activation
 
 Enable `--auto-improve` on a selected or automatic workflow to propose a

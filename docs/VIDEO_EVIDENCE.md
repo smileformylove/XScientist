@@ -262,6 +262,55 @@ trusted `index_hash` from the build to reuse cached means. Source and
 artifact checks still run. The limits per index are 512 sampled frames,
 8192 timed segments, 128 observations, 200,000 term entries and 8 MiB.
 
+## Search across videos by example
+
+Choose one to sixteen registered videos with saved frame samples. The
+indexer extracts vectors automatically from the existing PNGs with Pillow.
+The query can be text, an opaque local JPEG or PNG, or an exact frame
+from the index. No model service is used.
+
+```bash
+VECTORS="$(mktemp -d)/vectors.json"
+xscientist research video index-vectors --asset "$ASSET_A" --asset "$ASSET_B" \
+  --out "$VECTORS" --repo ./study --json
+xscientist research video search-vectors --evidence "$EVIDENCE_A" --timestamp "$PTS" \
+  --index "$VECTORS" --limit 3 --repo ./study --json
+xscientist research video search-vectors --image ./reference.png --asset "$ASSET_B" \
+  --index "$VECTORS" --repo ./study --json
+xscientist research video search-vectors "white flash" --index "$VECTORS" \
+  --start 0 --limit 4 --budget-tokens 4096 --repo ./study --json
+```
+
+Use a frame evidence ID for `EVIDENCE_A` and its exact recorded
+`timestamp_seconds` for `PTS`. A frame query searches other videos by
+default. Explicit `--asset` filters can include other timestamps in the
+original video. `--start` and `--end` constrain candidate times on each
+video's own clock. A text query searches aligned cues, visual tags and
+saved observations. Image and frame queries compare visual vectors only.
+
+The local `xscientist.rgb-layout-texture.v1` descriptor has 67 components.
+It combines mean RGB, RGB means in a 4 × 4 grid and each tile's luminance
+variation. Similarity is one minus the weighted root mean squared distance
+of normalized features, using weights 0.25, 0.65 and 0.10 respectively.
+The closest samples can still be poor matches. Check `scores`, `asset_id`,
+`frame_ref`, `timestamp_seconds` and `region` to verify a hit. Visual
+similarity alone cannot establish an object's identity or an event.
+
+Keep the new cache file private. It contains derived visual features.
+Queries recompute vectors by default. To reuse cached vectors, supply a
+trusted `--index-hash` retained separately at creation. Source and frame
+checks still run. Changed inventory or conflicting hashes require review
+and a fresh index. Indexes support up to 2048 total frames with no more
+than 512 per asset. Image queries accept one opaque image up to 8 MiB and
+4096 pixels per side.
+
+The search returns at most 16 hits within a budget of 1–8192 tokens.
+`asset_ids` describes the search scope. For offline replay, check
+`offline_replay_available`, use `replay_asset_ids` as workflow targets
+and supply the returned `observation_refs` and `event_index_refs`.
+A timed cue alone requires a visual model for the workflow. Inspect
+`skipped_for_budget` and `skipped_for_replay_limit` for omitted hits.
+
 ## Find and replay saved findings
 
 Use a single video asset ID in `ASSET`. Optionally set `INDEX` to a timed

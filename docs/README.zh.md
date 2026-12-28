@@ -302,6 +302,24 @@ xscientist research skill reflect --version "$VERSION" --run "$RUN" --repo ./my-
 对应 Agent 的直接目标。查看 `findings` 中的证据引用和下一步检查项，区分证据缺口、复现问题、
 有效负结果和工作流错误。反思不会改写版本、健康度或科研结论。
 
+### 评估 Skill 的长期科研表现
+
+```bash
+xscientist research skill outcomes --version "$VERSION" --repo ./my-study --json
+xscientist research skill retrieve --task "复核校准样本" --domain measurement \
+  --rank-by-outcomes --repo ./my-study --json
+```
+
+[长期评估](RESEARCH_RUNS.md#evaluate-long-term-scientific-outcomes)按版本分别统计全部历史和
+最近五个有有效测量的任务。`metrics` 从冻结的标签、候选预测和基线预测重算改善幅度。
+`reproductions` 统计有独立凭据的复现成功率，未执行和超时单列。`evidence` 检查证据链、
+可复现材料和独立评审。没有有效样本时比率为 `null`。
+
+在 `workflow run --auto-skills measurement` 中加入 `--rank-by-outcomes`，可以根据这些
+信号调整相关 Skill 的排序。当前任务的目标和同源测量会从评分中排除。最近表现持续变差时，
+查看 `evolution.next_checks` 定位需要复查的环节。科研结果可能早于 Skill 的审阅，
+因此不会单凭这些关联自动改写、晋升或淘汰版本。
+
 ### 检索视频中的已有证据
 
 对已经采样的单个资产，可以用[多模态索引](VIDEO_EVIDENCE.md#search-a-multimodal-video-index)
@@ -317,6 +335,19 @@ xscientist research video search-semantic "白闪和警告" --asset "$ASSET" \
 
 按 `frame_refs` 回到原始时间点核验，按 `observation_refs` 找到可复用的观察。
 命中只代表已采样的时刻，不能推断连续时间范围内都出现了同一现象。
+
+[跨视频检索](VIDEO_EVIDENCE.md#search-across-videos-by-example)可以把多个视频的已采样帧
+编码为本地 67 维颜色、布局和纹理向量。用 `--image` 提供参照图，或者用 `--evidence`
+和 `--timestamp` 指定确切帧。用帧查询默认排除原片。文本查询使用时间线索、画面标签和
+已保存的观察。
+
+```bash
+VECTORS="$(mktemp -d)/vectors.json"
+xscientist research video index-vectors --asset "$A" --asset "$B" \
+  --out "$VECTORS" --repo ./my-study --json
+xscientist research video search-vectors --image ./reference.png \
+  --index "$VECTORS" --repo ./my-study --json
+```
 
 ## 运行自主研究
 
