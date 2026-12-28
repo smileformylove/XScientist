@@ -46,6 +46,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+video-deep = [
+  "pillow>=10",
+  "torch>=2.1",
+  "transformers>=4.45,<5",
+  "safetensors>=0.4",
+  "tokenizers>=0.20",
+]
 # Recommended end-to-end research runtime without committing users to every
 # model provider or the largest specialist stacks. Pair this with exactly one
 # provider extra, for example: xscientist[research,openai].

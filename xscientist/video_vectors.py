@@ -87,7 +87,7 @@ def _scores(query, candidate):
     }
 
 
-def _image_query(path):
+def _image_query(path, *, encode=_vector):
     try:
         from PIL import Image, ImageOps
     except ImportError:
@@ -105,7 +105,10 @@ def _image_query(path):
                         if rgba.getextrema()[3][0] < 255:
                             raise ValueError
                 with oriented.convert("RGB") as rgb:
-                    return _digest(data), _vector(rgb)
+                    rgb.info.clear()
+                    return _digest(data), encode(rgb)
+    except ResearchGitError:
+        raise
     except Exception:
         # Do not print codec diagnostics, metadata, or the supplied local path.
         raise ResearchGitError(
@@ -126,7 +129,7 @@ def _ids(values, *, required):
     return sorted(values)
 
 
-def _collect(repo, ids, artifacts, cached=None):
+def _collect(repo, ids, artifacts, cached=None, *, on_frame=None):
     """Reconstruct a canonical manifest solely from the live, validated graph."""
     vectors, states, manifest = {}, {}, {}
     sources = set()
@@ -136,7 +139,12 @@ def _collect(repo, ids, artifacts, cached=None):
         if digest not in vectors:
             if cached is None:
                 with _decode(data) as image:
-                    vector = _vector(image)
+                    if on_frame is not None:
+                        image.info.clear()
+                        on_frame(digest, image)
+                        vector = _image_rgb(image)
+                    else:
+                        vector = _vector(image)
             else:
                 vector = cached.get(digest)
                 if (

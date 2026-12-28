@@ -29,44 +29,48 @@ def add_video_commands(subparsers: Any) -> None:
         help="Index presentation timestamps and keyframes for verified seeks.",
     )
     timeline.add_argument("--asset", required=True)
-    vectors = commands.add_parser(
-        "index-vectors",
-        help="Extract local pixel descriptors from sampled frames of one or more videos.",
-    )
-    vectors.add_argument(
-        "--asset", required=True, action="append", help="Repeat for each source."
-    )
-    vectors.add_argument("--out", required=True, help="New private index file.")
-    neighbors = commands.add_parser(
-        "search-vectors",
-        help="Search indexed videos by text, local image or an exact sampled frame.",
-    )
-    neighbors.add_argument(
-        "query", nargs="?", help="Search timed text, observations and visual tags."
-    )
-    neighbors.add_argument("--image", help="Use a local PNG or JPEG as the query.")
-    neighbors.add_argument(
-        "--evidence", help="Frame evidence ID, paired with --timestamp."
-    )
-    neighbors.add_argument(
-        "--timestamp", type=float, help="Exact sampled timestamp in seconds."
-    )
-    neighbors.add_argument(
-        "--asset",
-        action="append",
-        default=[],
-        help="Restrict hits to a source. Repeat for more.",
-    )
-    neighbors.add_argument(
-        "--index", required=True, help="Private index from index-vectors."
-    )
-    neighbors.add_argument(
-        "--index-hash", help="Trusted index hash retained at extraction."
-    )
-    neighbors.add_argument("--start", type=float, default=0)
-    neighbors.add_argument("--end", type=float)
-    neighbors.add_argument("--limit", type=int, default=4)
-    neighbors.add_argument("--budget-tokens", type=int, default=4096)
+    indexed = []
+    for suffix, label in (("vectors", "local pixel"), ("deep", "local CLIP")):
+        vectors = commands.add_parser(
+            f"index-{suffix}", help=f"Extract {label} descriptors from sampled frames."
+        )
+        vectors.add_argument(
+            "--asset", required=True, action="append", help="Repeat for each source."
+        )
+        vectors.add_argument("--out", required=True, help="New private index file.")
+        neighbors = commands.add_parser(
+            f"search-{suffix}",
+            help=f"Search {label} descriptors by text, image or exact sampled frame.",
+        )
+        neighbors.add_argument("query", nargs="?")
+        neighbors.add_argument("--image", help="Use a local PNG or JPEG as the query.")
+        neighbors.add_argument(
+            "--evidence", help="Frame evidence ID, paired with --timestamp."
+        )
+        neighbors.add_argument(
+            "--timestamp", type=float, help="Exact sample time in seconds."
+        )
+        if suffix == "deep":
+            for command in (vectors, neighbors):
+                command.add_argument(
+                    "--model-dir", required=True, help="Trusted local CLIP directory."
+                )
+        indexed.extend((vectors, neighbors))
+    for neighbors in indexed[1::2]:
+        neighbors.add_argument(
+            "--asset",
+            action="append",
+            default=[],
+            help="Restrict to a source. Repeat for more.",
+        )
+        neighbors.add_argument("--index", required=True, help="Private frame index.")
+        neighbors.add_argument(
+            "--index-hash", help="Trusted index hash retained at extraction."
+        )
+        neighbors.add_argument("--start", type=float, default=0)
+        neighbors.add_argument("--end", type=float)
+        neighbors.add_argument("--limit", type=int, default=4)
+        neighbors.add_argument("--budget-tokens", type=int, default=4096)
     semantic = commands.add_parser(
         "index-semantic",
         help="Index existing frame pixels, aligned text and cited findings locally.",
@@ -280,8 +284,7 @@ def add_video_commands(subparsers: Any) -> None:
     for command in (
         add,
         timeline,
-        vectors,
-        neighbors,
+        *indexed,
         semantic,
         lookup,
         template,
@@ -359,14 +362,26 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
         from .video_timeline import index_video_timeline
 
         return index_video_timeline(args.repo, args.asset, commit=not args.no_commit)
-    if args.video_command == "index-vectors":
+    if args.video_command in {"index-deep", "index-vectors"}:
+        if args.video_command == "index-deep":
+            from .video_deep import index_video_deep
+
+            return index_video_deep(
+                args.repo, args.asset, out=args.out, model_dir=args.model_dir
+            )
         from .video_vectors import index_video_vectors
 
         return index_video_vectors(args.repo, args.asset, out=args.out)
-    if args.video_command == "search-vectors":
-        from .video_vectors import search_video_vectors
+    if args.video_command in {"search-deep", "search-vectors"}:
+        options = {}
+        if args.video_command == "search-deep":
+            from .video_deep import search_video_deep as search_frames
 
-        return search_video_vectors(
+            options["model_dir"] = args.model_dir
+        else:
+            from .video_vectors import search_video_vectors as search_frames
+
+        return search_frames(
             args.repo,
             args.query,
             index=args.index,
@@ -379,6 +394,7 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             end_seconds=args.end,
             limit=args.limit,
             budget_tokens=args.budget_tokens,
+            **options,
         )
     if args.video_command == "index-semantic":
         from .video_semantic import index_video_semantic
