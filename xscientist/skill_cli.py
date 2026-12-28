@@ -67,6 +67,12 @@ def add_skill_commands(subparsers: Any) -> None:
     improve.add_argument("--version", required=True)
     improve.add_argument("--run", required=True)
 
+    reflect = command(
+        "reflect", "Review scientific outcomes for a verified skill activation."
+    )
+    reflect.add_argument("--version", required=True)
+    reflect.add_argument("--run", required=True)
+
     statistics = command(
         "statistics",
         "Aggregate verified omission comparisons by version, role and case.",
@@ -164,6 +170,8 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
         )
     if command == "improve":
         return library.improve(args.version, run_id=args.run, commit=not args.no_commit)
+    if command == "reflect":
+        return library.reflect(args.version, run_id=args.run)
     if command == "statistics":
         return library.statistics(studies=parse_studies(args.study))
     if command == "contribution":
