@@ -111,9 +111,13 @@ _ROLES = {
         ("planner", "inspector", "repair_planner"),
         "Assess whether the visible evidence answers the overall task, using the "
         "assignment to focus the review. "
-        "Consider contradictory and missing evidence. Return a sufficient verdict "
-        "only when you can cite supporting visible sources. This is an advisory "
-        "workflow judgment.",
+        "Consider contradictory and missing evidence. For quantitative comparisons, "
+        "report the requested values, difference and units in your summary. Limit "
+        "the conclusion to the observed data. Describe the measured gap directly. "
+        "Use significance language only when a cited source reports a supporting "
+        "statistical test. If the task requires inference and the test is missing, "
+        "identify the evidence gap. Return a sufficient verdict only when you can "
+        "cite supporting visible sources. This is an advisory workflow judgment.",
     ),
 }
 WORKFLOW_ROLES = tuple(_ROLES)

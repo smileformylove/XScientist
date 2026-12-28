@@ -39,6 +39,17 @@ def _delegate(role: str, target: str) -> dict:
     }
 
 
+@pytest.mark.parametrize("video", [False, True])
+def test_judge_requires_evidence_for_inference_in_each_mode(video):
+    roles = research_workflow_contracts(video=video)["roles"]
+    prompt = roles["judge"]["prompt"]
+    assert "requested values, difference and units" in prompt
+    assert "significance language only when a cited source reports" in prompt
+    assert "statistical test" in prompt
+    assert "identify the evidence gap" in prompt
+    assert roles["judge"]["prompt_hash"] == canonical_content_hash(prompt)
+
+
 def test_cli_replans_with_validated_asset_and_role_handoffs(
     tmp_path, monkeypatch, capsys
 ):

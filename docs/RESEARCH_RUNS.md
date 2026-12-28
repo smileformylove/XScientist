@@ -792,6 +792,14 @@ against the specialist's visible context. It enforces the dispatch limit and
 requires a sufficient advisory judgment from the latest specialist before
 marking the workflow complete.
 
+For quantitative comparisons, the Judge prompt asks for the requested
+measurements, differences and units within the observed scope. Claims of
+statistical significance need a supporting test in a cited source. A
+descriptive question can be answered with measurements alone. When the
+question asks for inference, the Judge should flag a missing test.
+Review the cited evidence before using a verdict. Schema validation checks
+the response structure and source IDs and cannot establish statistical validity.
+
 | Role | Input and context | Required output |
 | --- | --- | --- |
 | `coordinator` | Full target set, `decide` snapshot, and up to three specialist results | `delegate` with role, assignment and target IDs, or `wait` or `stop` with a reason |
