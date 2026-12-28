@@ -75,14 +75,23 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "ai_scientist/protocol/schemas/video_observation.schema.json",
             "ai_scientist/protocol/schemas/video_text_index.schema.json",
             "ai_scientist/protocol/schemas/video_text_segments.schema.json",
+            "ai_scientist/protocol/schemas/video_timeline.schema.json",
             "ai_scientist/protocol/schemas/video_workflow.schema.json",
             "xscientist/video_catalog.py",
             "xscientist/video_cli.py",
+            "xscientist/video_crops.py",
+            "xscientist/video_cues.py",
             "xscientist/video_evidence.py",
+            "xscientist/video_extractors.py",
+            "xscientist/video_focus.py",
             "xscientist/video_inspection.py",
             "xscientist/video_observation.py",
             "xscientist/video_planning.py",
+            "xscientist/video_policy_eval.py",
+            "xscientist/video_region.py",
             "xscientist/video_retrieval.py",
+            "xscientist/video_shots.py",
+            "xscientist/video_timeline.py",
             "xscientist/video_workflow.py",
             "xscientist/research_belief.py",
             "xscientist/research_authority.py",
@@ -215,6 +224,12 @@ from xscientist.cli import main as cli_main
 from xscientist.research_authority import require_independent_evaluator
 from xscientist.research_workflow import research_workflow_contracts
 from xscientist.video_catalog import list_video_observations
+from xscientist.video_crops import crop_video_evidence
+from xscientist.video_extractors import extract_video_ocr
+from xscientist.video_focus import event_sampling
+from xscientist.video_policy_eval import evaluate_video_policies
+from xscientist.video_shots import extract_video_shots
+from xscientist.video_timeline import index_video_timeline
 from ai_scientist.protocol.schemas import available_schemas, load_schema
 from ai_scientist.resources import bfts_config_path, latex_template_dir
 assert xscientist.__version__
@@ -226,7 +241,11 @@ assert all(callable(item) for item in (
     save_workspace_checkpoint,
 ))
 assert callable(require_independent_evaluator)
-assert callable(list_video_observations)
+assert all(callable(item) for item in (
+    list_video_observations, crop_video_evidence, extract_video_ocr, event_sampling,
+    evaluate_video_policies, extract_video_shots, index_video_timeline,
+))
+assert load_schema("video_timeline")["type"] == "object"
 assert "video" in research_workflow_contracts(video=True)["roles"]["judge"]["input_schema"]["required"]
 assert load_schema("manifest")["type"] == "object"
 assert "context_pack" in available_schemas()
