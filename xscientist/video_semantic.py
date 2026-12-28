@@ -120,12 +120,16 @@ def _features(terms: set[str]) -> list[str]:
 
 def _mean_rgb(png: bytes) -> list[int]:
     with _decode(png) as image:
-        count = image.width * image.height
-        hist = image.histogram()
-        return [
-            round(sum(i * n for i, n in enumerate(hist[j : j + 256])) / count)
-            for j in (0, 256, 512)
-        ]
+        return _image_rgb(image)
+
+
+def _image_rgb(image) -> list[int]:
+    count = image.width * image.height
+    hist = image.histogram()
+    return [
+        round(sum(i * n for i, n in enumerate(hist[j : j + 256])) / count)
+        for j in (0, 256, 512)
+    ]
 
 
 def _visual(rgb: list[int], previous: list[int] | None) -> dict:
@@ -205,7 +209,18 @@ def _sample_key(frame: dict, region: dict | None) -> tuple:
     return frame["timestamp_seconds"], roi
 
 
-def _snapshot(repo, asset, artifacts, cached: dict | None = None) -> _Timeline:
+def _records(repo, asset_ids):
+    """Read the bounded ledger inventories once for a group of assets."""
+    return (
+        _video_objects(repo, "evidence"),
+        _video_objects(repo, "source_snapshot"),
+        list(_candidates(repo, set(asset_ids))),
+    )
+
+
+def _snapshot(
+    repo, asset, artifacts, cached: dict | None = None, *, records=None, rgb_reader=None
+) -> _Timeline:
     from .video_workflow import _observation_view
 
     source = asset["payload"]
@@ -222,7 +237,8 @@ def _snapshot(repo, asset, artifacts, cached: dict | None = None) -> _Timeline:
     )
     commitments = {asset_id: source["source_hash"]}
     sample_hashes: dict[tuple, str] = {}
-    for record in _video_objects(repo, "evidence"):
+    evidence, sources, observations = records or _records(repo, [asset_id])
+    for record in evidence:
         payload = record["payload"]
         if (
             payload.get("protocol_kind") not in VIDEO_EVIDENCE_PROTOCOLS
@@ -245,7 +261,9 @@ def _snapshot(repo, asset, artifacts, cached: dict | None = None) -> _Timeline:
                 )
             if digest not in state.rgb:
                 data = artifacts.frame_bytes(digest)
-                if cached is None:
+                if rgb_reader is not None:
+                    state.rgb[digest] = rgb_reader(digest, data)
+                elif cached is None:
                     state.rgb[digest] = _mean_rgb(data)
                 else:
                     color = cached.get(digest)
@@ -270,7 +288,7 @@ def _snapshot(repo, asset, artifacts, cached: dict | None = None) -> _Timeline:
             r["frame_ref"]["evidence_id"],
         )
     )
-    for record in _video_objects(repo, "source_snapshot"):
+    for record in sources:
         payload = record["payload"]
         if (
             payload.get("protocol_kind") != VIDEO_TEXT_PROTOCOL
@@ -303,7 +321,9 @@ def _snapshot(repo, asset, artifacts, cached: dict | None = None) -> _Timeline:
                     "features": state.features(ref, i, segment["text"]),
                 }
             )
-    for record, _ in _candidates(repo, {asset_id}):
+    for record, inspection in observations:
+        if {item["source_id"] for item in inspection["items"]} != {asset_id}:
+            continue
         if len(state.observations) >= 128:
             raise ResearchGitError(
                 "video semantic index supports up to 128 observations"
@@ -637,49 +657,73 @@ def _context(rows: list[dict]) -> dict:
     }
 
 
-def _select(repo, artifacts, state, ranked, query, limit, budget):
+def _select(
+    repo, artifacts, states, ranked, query, limit, budget, *, multi_asset=False
+):
     from .video_workflow import VideoReview
 
-    asset = state.header["asset_id"]
-    review = VideoReview(
-        repo,
-        [asset],
-        model=None,
-        client=None,
-        observation_refs=(),
-        max_calls=1,
-        max_frames=1,
-        max_decodes=0,
-    )
+    assets = sorted(states)
+    observations = {
+        ref: view
+        for state in states.values()
+        for ref, view in state.observations.items()
+    }
+    review = None
     result = _context([])
-    cost = replay = skipped = 0
+    cost = replay = skipped = over_limit = 0
+    replay_assets = set()
     cue_views = {}
     for row in ranked:
         if len(result["results"]) >= limit:
             break
         proposed = _context([*result["results"], row])
+        targets = replay_assets
+        if row["observation_refs"] or row["text_matches"]:
+            targets = replay_assets | {row.get("asset_id", assets[0])}
+        if (
+            len(proposed["observation_refs"]) > 4
+            or len(proposed["event_index_refs"]) > 8
+            or len(targets) > 8
+        ):
+            over_limit += 1
+            continue
         tokens = estimate_text_tokens(proposed)
         if tokens > budget:
             skipped += 1
             continue
         # Charge the full, unabridged offline workflow view separately from
         # the search response. An authorized index may expose additional cues.
-        for ref in proposed["event_index_refs"]:
-            if ref not in cue_views:
-                cue_views[ref] = video_cues(repo, ref, {asset}, artifacts, query=query)
-        review.indexes = [cue_views[ref] for ref in proposed["event_index_refs"]]
-        review.results = [
-            state.observations[ref] for ref in proposed["observation_refs"]
-        ]
-        replay_tokens = (
-            estimate_text_tokens(review.view([asset]))
-            if review.results or review.indexes
-            else 0
-        )
+        replay_tokens = 0
+        if targets:
+            if review is None:
+                review = VideoReview(
+                    repo,
+                    assets,
+                    model=None,
+                    client=None,
+                    observation_refs=(),
+                    max_calls=1,
+                    max_frames=1,
+                    max_decodes=0,
+                )
+            for ref in proposed["event_index_refs"]:
+                if ref not in cue_views:
+                    cue_views[ref] = video_cues(
+                        repo, ref, targets, artifacts, query=query
+                    )
+            review.indexes = [cue_views[ref] for ref in proposed["event_index_refs"]]
+            review.results = [observations[ref] for ref in proposed["observation_refs"]]
+            replay_tokens = estimate_text_tokens(review.view(sorted(targets)))
         if replay_tokens > budget:
             skipped += 1
             continue
         result, cost, replay = proposed, tokens, replay_tokens
+        replay_assets = targets
+    if multi_asset:
+        result.update(
+            skipped_for_replay_limit=over_limit,
+            replay_asset_ids=sorted(replay_assets),
+        )
     return {
         **result,
         "estimated_tokens": cost,
@@ -738,7 +782,13 @@ def search_video_semantic(
         )
         ranked = _rank(state, set(_features(_terms(query))), start, end, embeddings)
         selected = _select(
-            repository, artifacts, state, ranked, query, limit, budget_tokens
+            repository,
+            artifacts,
+            {asset["object_id"]: state},
+            ranked,
+            query,
+            limit,
+            budget_tokens,
         )
     report = {
         **state.header,

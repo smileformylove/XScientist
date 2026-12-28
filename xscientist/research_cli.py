@@ -2467,6 +2467,13 @@ def main(
                         _print_json(result["observation"])
             elif args.as_json:
                 _print_json(result)
+            elif args.video_command == "index-vectors":
+                print(
+                    f"{result['vector_space']}  dimensions={result['dimensions']}  "
+                    f"assets={result['asset_count']}  frames={result['frame_count']}  "
+                    f"vectors={result['vector_count']}"
+                )
+                print(f"Index hash  {result['index_hash']}")
             elif args.video_command == "index-semantic":
                 print(
                     f"{result['asset_id']}  frames={result['frame_count']}  "
@@ -2474,10 +2481,11 @@ def main(
                     f"observations={result['observation_count']}  findings={result['finding_count']}"
                 )
                 print(f"Index hash  {result['index_hash']}")
-            elif args.video_command == "search-semantic":
+            elif args.video_command in {"search-semantic", "search-vectors"}:
                 for item in result["results"]:
+                    source = f"{item['asset_id']}  " if "asset_id" in item else ""
                     print(
-                        f"{item['timestamp_seconds']:.3f}s  {item['frame_ref']['evidence_id']}  "
+                        f"{source}{item['timestamp_seconds']:.3f}s  {item['frame_ref']['evidence_id']}  "
                         f"score={item['score']:.3f}  "
                         + "  ".join(f"{key}={value:.3f}" for key, value in item["scores"].items())
                     )
