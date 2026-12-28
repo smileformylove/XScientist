@@ -253,6 +253,7 @@ from ai_scientist.protocol.schemas import available_schemas, load_schema, schema
 from ai_scientist.resources import bfts_config_path, latex_template_dir
 assert xscientist.__version__
 assert all((ResearchRepository, ResearchLifecycle, ResearchEvolution))
+assert xscientist.SkillLibrary is SkillLibrary
 assert all(callable(item) for item in (
     inspect_workspace_history,
     preview_workspace_rollback,
@@ -284,6 +285,7 @@ assert load_schema("video_timeline")["type"] == "object"
 assert "clock" in load_schema("research_run")["properties"]
 assert "run_snapshot_hash" in load_schema("video_replay_grant")["required"]
 assert "events" in load_schema("video_replay")["required"]
+assert "skill" in research_workflow_contracts(skill=True)["roles"]["inspector"]["input_schema"]["required"]
 assert "video" in research_workflow_contracts(video=True)["roles"]["judge"]["input_schema"]["required"]
 assert load_schema("manifest")["type"] == "object"
 assert "context_pack" in available_schemas()

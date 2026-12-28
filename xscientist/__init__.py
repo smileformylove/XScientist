@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from .client import XScientist
     from .models import CommandResult, ProjectRequest, ServiceSettings
     from .research_evolution import ResearchEvolution
+    from .skill_library import SkillLibrary
     from .experiment_admission import prepare_experiment_admission_payload
     from .research_lifecycle import ResearchLifecycle
     from .research_closure import audit_research_closure, closure_level_summary
@@ -247,6 +248,10 @@ def __getattr__(name: str) -> Any:
         from .experiment_admission import prepare_experiment_admission_payload
 
         value = prepare_experiment_admission_payload
+    elif name == "SkillLibrary":
+        from .skill_library import SkillLibrary
+
+        value = SkillLibrary
     elif name == "ResearchEvolution":
         from .research_evolution import ResearchEvolution
 
@@ -362,6 +367,7 @@ __all__ = [
     "CommandResult",
     "ProjectRequest",
     "ResearchEvolution",
+    "SkillLibrary",
     "ResearchLifecycle",
     "ResearchRepository",
     "ResearchActionLedger",

@@ -8,9 +8,8 @@ import pytest
 
 from tests.test_research_workflow import _repo
 from tests.test_skill_distill import reviewed_run
-from xscientist import research_cli, skill_library
+from xscientist import SkillLibrary, research_cli, skill_library
 from xscientist.research_git import ResearchGitError
-from xscientist.skill_library import SkillLibrary
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="Git is required")
 

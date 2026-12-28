@@ -129,6 +129,115 @@ validation and the [evolution gate](EVOLUTION_GATE.md) for later production
 changes. This follows the distinction between skill usage and utility in the
 [Dynamic Agent Skills survey](https://arxiv.org/html/2607.10113v1#S8).
 
+## Distill and evaluate a reusable skill
+
+The source build includes a local, advisory skill library. Start with a completed
+run of up to 128 steps, with bound action receipts, a final review and a
+completed stop. A resolved failure can yield a repair strategy. Other eligible
+runs yield a procedure template. The generator selects reviewed instructions
+by operation, order and failure type. It keeps raw prompts, tool results,
+paths and instance-specific values out of `SKILL.md`.
+
+```bash
+xscientist research skill distill --run training-01 --skill check-samples \
+  --domain measurement --producer agent:trainer --repo ./study --no-commit
+xscientist research skill list --domain measurement --repo ./study
+xscientist research skill show --version "$VERSION" --repo ./study
+xscientist research workflow contracts --skill --role inspector
+```
+
+Set `VERSION` to the full `version_ref` returned by `distill`. Use public
+lowercase identifiers with digits and internal hyphens for both skill and
+domain, up to 64 characters. Supply `--parent "$VERSION"` when deriving the
+next version from a new training run. A stale parent or duplicate artifact is
+rejected. `skill diff --left "$VERSION" --right "$NEXT"` compares the verified
+Markdown in the current research repository.
+
+The examples use `--no-commit` because the run ledger may contain pending
+receipts. This writes local events and CAS pointers. Include them with their
+source steps in your next research checkpoint. Omit the flag for an individual
+checkpoint in a clean study. The Python entry point is
+`SkillLibrary(ResearchRepository("./study"))` from `xscientist`.
+Pass `commit=False` to its write methods for the same local behavior.
+
+### Compare two runs of a fresh task
+
+Choose a case outside the training run. Set `MODEL` and `TARGET` to the
+configured model and the evidence ID. These workflow commands call the
+configured provider. The evaluation itself is local and read-only on the
+input traces.
+
+```bash
+xscientist research workflow run base-h --task "Check repeat A" \
+  --target "$TARGET" --model "$MODEL" --repo ./study
+xscientist research workflow run trial-h --task "Check repeat A" \
+  --target "$TARGET" --model "$MODEL" --trial-skill "$VERSION" --repo ./study
+xscientist research skill evaluate --version "$VERSION" --baseline-run base-h \
+  --trial-run trial-h --split historical --evaluator human:reviewer \
+  --repo ./study --no-commit
+```
+
+Repeat the pair with a different held-out task and fresh run IDs, then
+evaluate with `--split holdout`. Keep each pair's model and dispatch and video
+budgets fixed. A task and sorted targets identify a native workflow case.
+The plan output binds the controls separately. Python responders can pass
+`responder_id` to declare their model or implementation. External executors
+must provide a stable plan input hash and record the actual activation.
+The library checks declared principals against producer provenance. It
+cannot authenticate the operators or prove a model followed an instruction.
+
+Only the inspector and repair planner receive the procedure. Their request
+contains `skill_id`, `domain`, `version_ref`, `skill_artifact_hash`, `mode`
+and `markdown` under `skill`. The context must fit 1,536 estimated tokens and
+6,144 characters of Markdown. Each dispatch rechecks the pin and records the
+consumed version and action. If the coordinator skips both roles, the trial
+has no activation and cannot qualify. The judge receives the work for review
+without the skill field.
+
+| Observed outcome | Recorded decision |
+| --- | --- |
+| Incomplete baseline, completed trial with independent review | `pass` |
+| Both completed, fewer actions or less recorded time with no measured increase | `pass` |
+| Lost completion or increased cost on completed runs | `regression` |
+| Both incomplete, tied, or missing comparable timing on just one side without a measured regression | `hold` |
+
+When neither side records time, only action counts measure cost. These signals
+measure workflow utility. Scientific conclusions still require normal evidence
+and promotion checks. A successfully recorded evaluation can have a negative
+outcome. Read `evaluation.metrics.decision` and `status` in the response.
+
+### Select, roll back and retire
+
+```bash
+xscientist research skill history --skill check-samples --repo ./study
+xscientist research skill select --version "$VERSION" --actor human:owner \
+  --repo ./study --no-commit
+xscientist research skill export --skill check-samples --version "$VERSION" --repo ./study
+xscientist research workflow run reuse-01 --task "Check repeat C" --target "$TARGET" \
+  --model "$MODEL" --skill-version "$VERSION" --repo ./study
+```
+
+Every version starts as a candidate and needs independent passes on both
+splits. Each case belongs to one split across the skill history. A version
+can use a case once. Versions may share the same baseline run. Training and
+trial runs cannot be recycled as evaluations of other cases. A `hold` or
+`regression` quarantines the version and clears its current selection.
+Subsequent passes cannot erase that result.
+
+To return to an older, previously selected and still reusable version, run
+`skill rollback --version "$OLDER" --actor human:owner --reason regression`
+under `xscientist research`. Use
+`skill retire --version "$VERSION" --actor human:owner --reason obsolete`
+to permanently withdraw a version. Both commands accept `--repo` and
+`--no-commit`. No fallback is chosen automatically.
+
+`show` permits historical inspection. `export` writes only the current verified
+procedure to stdout. Neither command installs scripts, adds tool grants or
+authorizes production changes. The library replays the source steps and paired
+measurements against [the event schema](../ai_scientist/protocol/schemas/skill_event.schema.json).
+Each skill has a linear history of up to 256 events. Keep the corresponding
+CAS bytes with the research repository for later inspection or activation.
+
 ## Run a coordinator-led asset review
 
 `research workflow run` starts a new review of existing Research Objects. The

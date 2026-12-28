@@ -624,6 +624,21 @@ users do not need to learn them before the first result. See the
 [deep-research protocol](https://github.com/smileformylove/XScientist/blob/main/docs/DEEP_RESEARCH_PROTOCOL.md)
 and [method-discovery protocol](https://github.com/smileformylove/XScientist/blob/main/docs/METHOD_DISCOVERY_PROTOCOL.md).
 
+### Reuse a reviewed procedure
+
+The source build can derive an advisory `SKILL.md` from a reviewed run.
+Compare a baseline and an activated trial on separate historical and holdout
+tasks before selecting a version. A subsequent regression withdraws the
+selection and preserves the receipts for inspection.
+
+```bash
+xscientist research skill list --repo ./my-study
+xscientist research workflow contracts --skill --role inspector
+```
+
+See [the skill lifecycle and command examples](docs/RESEARCH_RUNS.md#distill-and-evaluate-a-reusable-skill)
+for distillation, evaluation, explicit reuse, rollback and retirement.
+
 ### Offline evolution harness audit
 
 An EvoTrainer-inspired, deterministic audit can compare a content-addressed
