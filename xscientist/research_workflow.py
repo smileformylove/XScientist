@@ -696,16 +696,15 @@ class _Workflow:
                         role: {
                             "matches": result["matches"],
                             "estimated_tokens": result["estimated_tokens"],
-                            **(
-                                {"dependency_hash": result["dependency_hash"]}
-                                if "dependency_hash" in result
-                                else {}
-                            ),
-                            **(
-                                {"requires": result["requires"]}
-                                if "requires" in result
-                                else {}
-                            ),
+                            **{
+                                key: result[key]
+                                for key in (
+                                    "outcome_hash",
+                                    "dependency_hash",
+                                    "requires",
+                                )
+                                if key in result
+                            },
                         }
                         for role, result in self.automatic.items()
                     }
@@ -816,6 +815,12 @@ def _composition_controls(
         "base_hash": canonical_content_hash(controls),
         "requires": {},
     }
+    outcomes = {result.get("outcome_hash") for result in automatic.values()}
+    if len(outcomes) > 1:
+        raise ResearchGitError("skill roles must use the same outcome ranking")
+    outcome_hash = next(iter(outcomes), None)
+    if outcome_hash is not None:
+        binding["outcome_hash"] = outcome_hash
     if dependency_hash is not None:
         binding.update(dependency_hash=dependency_hash, role_requires=graphs)
     else:
@@ -834,8 +839,9 @@ def _composition_controls(
             key: [item for item in result[key] if item["version_ref"] != omitted]
             for key in ("skills", "matches")
         }
-        if "dependency_hash" in result:
-            remaining["dependency_hash"] = result["dependency_hash"]
+        for key in ("dependency_hash", "outcome_hash"):
+            if key in result:
+                remaining[key] = result[key]
         if "requires" in result:
             remaining["requires"] = {
                 child: deps
@@ -866,6 +872,7 @@ def run_research_workflow(
     omit_skill: str | None = None,
     auto_improve: bool = False,
     learn_dependencies: bool = False,
+    rank_by_outcomes: bool = False,
     skill_requires: Mapping[str, Sequence[str]] | None = None,
     query_vector: Sequence[float] | None = None,
     skill_vectors: Mapping[str, Sequence[float]] | None = None,
@@ -908,6 +915,8 @@ def run_research_workflow(
         raise ResearchGitError(
             "automatic revision requires selected or automatic use without omission"
         )
+    if type(rank_by_outcomes) is not bool or (rank_by_outcomes and auto_skills is None):
+        raise ResearchGitError("outcome ranking requires automatic skills")
     if type(learn_dependencies) is not bool or (
         learn_dependencies and auto_skills is None
     ):
@@ -929,6 +938,8 @@ def run_research_workflow(
             _SKILL_BUDGET,
             skill_requires=skill_requires,
             learn_dependencies=learn_dependencies,
+            rank_by_outcomes=rank_by_outcomes,
+            exclude_targets=targets,
             query_vector=query_vector,
             skill_vectors=skill_vectors,
         )

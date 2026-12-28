@@ -186,6 +186,34 @@ def compose_skills(
     Optionally supply a query vector and precomputed vectors keyed by the
     exact skill_artifact_hash. Missing entries use the offline matcher alone.
     """
+    return _compose(
+        candidates,
+        task=task,
+        domain=domain,
+        role=role,
+        limit=limit,
+        budget_tokens=budget_tokens,
+        requires=requires,
+        query_vector=query_vector,
+        skill_vectors=skill_vectors,
+        reports=None,
+    )
+
+
+def _compose(
+    candidates: list[dict],
+    *,
+    task: str,
+    domain: str,
+    role: str,
+    limit: int,
+    budget_tokens: int,
+    requires: Mapping[str, Sequence[str]] | None,
+    query_vector: Sequence[float] | None,
+    skill_vectors: Mapping[str, Sequence[float]] | None,
+    reports: dict | None,
+) -> dict:
+    """Only SkillLibrary passes reports, recomputed under its read lease."""
     if (
         not isinstance(candidates, list)
         or not _slug(domain)
@@ -218,8 +246,24 @@ def compose_skills(
                 raise ResearchGitError("ambiguous skill version in retrieval")
             continue
         eligible[ref] = (candidate, procedure)
-        match = _match(candidate, task, query, role, procedure, embeddings)
+        scoring = candidate
+        if reports is not None:
+            # Eligibility and retirement always use the unfiltered operating state.
+            scoring = {**candidate, "health": reports[ref]["ranking_health"]}
+        match = _match(scoring, task, query, role, procedure, embeddings)
         if match is not None:
+            if reports is not None:
+                report = reports[ref]
+                policy = report["evolution"]
+                delta = policy["score_delta"]
+                match.update(
+                    outcome_delta=delta,
+                    outcome_action=policy["action"],
+                    signal_hash=report["signal_hash"],
+                )
+                if delta:
+                    match["score"] += delta
+                    match["reasons"].append("research_outcomes")
             ranked.append((match, candidate, procedure))
     ranked.sort(
         key=lambda row: (-row[0]["score"], row[0]["skill_id"], row[0]["version_ref"])

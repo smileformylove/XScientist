@@ -811,6 +811,7 @@ class SkillLibrary:
         limit: int = 3,
         budget_tokens: int = 1536,
         learn_dependencies: bool = False,
+        rank_by_outcomes: bool = False,
         skill_requires: Mapping[str, Sequence[str]] | None = None,
         query_vector: Sequence[float] | None = None,
         skill_vectors: Mapping[str, Sequence[float]] | None = None,
@@ -824,6 +825,7 @@ class SkillLibrary:
             budget_tokens,
             skill_requires=skill_requires,
             learn_dependencies=learn_dependencies,
+            rank_by_outcomes=rank_by_outcomes,
             query_vector=query_vector,
             skill_vectors=skill_vectors,
         )[role]
@@ -836,19 +838,24 @@ class SkillLibrary:
         limit: int,
         budget_tokens: int,
         *,
+        exclude_targets: Sequence[str] = (),
         learn_dependencies: bool = False,
+        rank_by_outcomes: bool = False,
         skill_requires: Mapping[str, Sequence[str]] | None = None,
         query_vector: Sequence[float] | None = None,
         skill_vectors: Mapping[str, Sequence[float]] | None = None,
     ) -> dict:
-        from .skill_retrieval import compose_skills
+        from .skill_retrieval import _compose
+
+        if type(rank_by_outcomes) is not bool:
+            raise ResearchGitError("expected a boolean outcome ranking flag")
 
         if type(learn_dependencies) is not bool:
             raise ResearchGitError("expected a boolean dependency learning flag")
         if skill_requires is not None and not isinstance(skill_requires, Mapping):
             raise ResearchGitError("expected a bounded skill dependency graph")
         with _repository_read_lock(self.repo.path):
-            if learn_dependencies:
+            if learn_dependencies or rank_by_outcomes:
                 from .skill_learning import _learn_snapshot
                 from .skill_statistics import _StudySnapshot
 
@@ -861,6 +868,13 @@ class SkillLibrary:
                 if learn_dependencies
                 else None
             )
+            reports = None
+            if rank_by_outcomes:
+                from .skill_outcomes import _reports
+
+                reports = _reports(
+                    snapshot, list(pins), exclude_targets=exclude_targets
+                )
             results = {}
             for role in roles:
                 edges = skill_requires
@@ -869,8 +883,9 @@ class SkillLibrary:
                         **learning["role_requires"][role],
                         **(skill_requires or {}),
                     }
-                result = compose_skills(
+                result = _compose(
                     candidates,
+                    reports=reports,
                     task=task,
                     domain=domain,
                     role=role,
@@ -880,6 +895,10 @@ class SkillLibrary:
                     query_vector=query_vector,
                     skill_vectors=skill_vectors,
                 )
+                if reports is not None:
+                    result["outcome_hash"] = canonical_content_hash(
+                        {key: row["signal_hash"] for key, row in reports.items()}
+                    )
                 if learning:
                     result["dependency_hash"] = learning["report_hash"]
                 for match in result["matches"]:

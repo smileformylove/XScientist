@@ -43,7 +43,7 @@ def _identity(report: dict, pair: dict) -> dict:
         "requires": controls["requires"],
         **{
             key: controls[key]
-            for key in ("dependency_hash", "role_requires")
+            for key in ("dependency_hash", "role_requires", "outcome_hash")
             if key in controls
         },
     }

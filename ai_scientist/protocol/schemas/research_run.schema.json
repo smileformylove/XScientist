@@ -75,6 +75,7 @@
             "repair_planner": {"$ref": "#/$defs/versions"}
           }
         },
+        "outcome_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "dependency_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "role_requires": {
           "type": "object", "additionalProperties": false, "required": ["inspector", "repair_planner"],

@@ -50,7 +50,7 @@ def _discover(snapshot, domain: str) -> tuple[dict, dict, set[tuple[str, str]]]:
     groups = defaultdict(lambda: defaultdict(list))
     for run_id, plan in starts.items():
         controls = plan["skill_controls"]
-        if "dependency_hash" in controls:
+        if "dependency_hash" in controls or "outcome_hash" in controls:
             continue
         if run_id not in closed:
             skipped["open_run"] += 1
@@ -96,6 +96,7 @@ def _paired_cases(stats: dict) -> dict:
         if (
             row["requires"]
             or "dependency_hash" in row
+            or "outcome_hash" in row
             or "role_requires" in row
             or len(active) != 1
         ):

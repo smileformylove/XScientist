@@ -10,6 +10,11 @@ from .skill_lifecycle import REASON_CODES
 
 def add_skill_requirements(parser: Any) -> None:
     parser.add_argument(
+        "--rank-by-outcomes",
+        action="store_true",
+        help="Adjust relevant skills using verified research history.",
+    )
+    parser.add_argument(
         "--learn-dependencies",
         action="store_true",
         help="Use role-specific prerequisites suggested by verified paired omissions.",
@@ -222,6 +227,7 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
         return library.retrieve(
             skill_requires=parse_requirements(args.requires),
             learn_dependencies=args.learn_dependencies,
+            rank_by_outcomes=args.rank_by_outcomes,
             task=args.task,
             domain=args.domain,
             role=args.role,
