@@ -2365,6 +2365,19 @@ def main(
                     print(
                         f"{item['object_id']}  {_display_text(item['payload']['title'])}"
                     )
+            elif "observations" in result:
+                for row in result["observations"]:
+                    assets = ", ".join(row["asset_ids"])
+                    print(
+                        f"{row['observation_ref']}  {assets}  "
+                        f"{row['scientific_status']}  "
+                        f"findings={len(row['findings'])}  gaps={len(row['gaps'])}"
+                    )
+                    for finding in row["findings"]:
+                        print(f"  {_display_text(finding['statement'])}")
+                    for gap in row["gaps"]:
+                        print(f"  Gap  {_display_text(gap)}")
+                print(f"Matches {result['match_count']}  omitted {result['omitted_count']}")
             elif "results" in result:
                 for item in result["results"]:
                     print(

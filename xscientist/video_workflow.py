@@ -15,9 +15,9 @@ from .research_actions import ResearchActionLedger
 from .research_git import ResearchGitError, _repository_lock
 from .research_run import ResearchRunLedger
 from .research_vcs import ResearchRepository
-from .video_evidence import VIDEO_ASSET_PROTOCOL, _asset
+from .video_evidence import VIDEO_ASSET_PROTOCOL, _asset, _VideoArtifacts
 from .video_inspection import VideoObservationError, structured_video_prompt
-from .video_observation import load_video_observation
+from .video_observation import _load_video_observation
 from .video_planning import run_video_inspection
 
 VIDEO_WORKFLOW_PROTOCOL = "xscientist.research-agent-workflow.video.v1"
@@ -206,14 +206,16 @@ class VideoReview:
                 "video review requires an explicit video asset target"
             )
         self.results: list[dict[str, Any]] = []
+        artifacts = _VideoArtifacts(repository) if observation_refs else None
         for ref in sorted(
             {
                 repository.resolve(ref, kind="context_snapshot")
                 for ref in observation_refs
             }
         ):
-            observation = load_video_observation(repository.path, ref)
-            inspection = repository.get(observation["inspection_ref"])["payload"]
+            observation, inspection = _load_video_observation(
+                repository, ref, artifacts=artifacts
+            )
             row = _observation_view(ref, observation, inspection)
             if row["asset_id"] not in self.assets:
                 raise ResearchGitError(

@@ -15,6 +15,7 @@ from ai_scientist.protocol.canonical_json import canonical_content_hash
 from ai_scientist.utils.semantic_memory import estimate_text_tokens
 from tests.test_video_inspection import provider
 from tests.test_video_retrieval import study, video_file as other_video
+from xscientist.research_cli import main
 from xscientist.research_git import ResearchGitError
 from xscientist.research_workflow import run_research_workflow
 from xscientist.video_evidence import register_video_asset
@@ -270,7 +271,7 @@ def test_video_budget_exhaustion_cannot_turn_a_gap_into_a_finding(
 
 
 def test_review_reuses_a_recorded_observation_only_for_its_asset(
-    study, pixel_reader, other_video
+    study, pixel_reader, other_video, capsys
 ):
     repo, asset = study
     other = register_video_asset(repo.path, other_video)["object"].object_id
@@ -286,6 +287,13 @@ def test_review_reuses_a_recorded_observation_only_for_its_asset(
         max_decodes=1,
         structured=True,
     )
+    assert (
+        main(["video", "observations", "--repo", str(repo.path), "--asset", asset]) == 0
+    )
+    display = capsys.readouterr().out
+    assert saved["observation_ref"] in display
+    assert "A white frame is visible." in display
+    assert "unverified_model_response" in display
     roles = []
 
     def respond(role, _prompt, request):

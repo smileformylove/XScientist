@@ -91,11 +91,15 @@ def parse_video_response(
     return result
 
 
-def _inspection(repository: ResearchRepository, inspection_ref: str) -> dict[str, Any]:
+def _inspection(
+    repository: ResearchRepository,
+    inspection_ref: str,
+    artifacts: _VideoArtifacts | None = None,
+) -> dict[str, Any]:
     from .video_inspection import STRUCTURED_INSPECTION_PROTOCOL, _validate_inspection
 
     record = repository.get(inspection_ref)
-    _validate_inspection(repository, record, _VideoArtifacts(repository))
+    _validate_inspection(repository, record, artifacts or _VideoArtifacts(repository))
     if record["payload"]["protocol_kind"] != STRUCTURED_INSPECTION_PROTOCOL:
         raise ResearchGitError("video observation requires a structured inspection")
     return record["payload"]
@@ -146,7 +150,17 @@ def record_video_observation(
 
 def load_video_observation(repo: str | Path, observation_ref: str) -> dict[str, Any]:
     """Recheck native commitments, receipt, references and retained CAS bytes."""
-    repository = ResearchRepository(repo)
+    payload, _ = _load_video_observation(ResearchRepository(repo), observation_ref)
+    return payload
+
+
+def _load_video_observation(
+    repository: ResearchRepository,
+    observation_ref: str,
+    *,
+    artifacts: _VideoArtifacts | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the checked observation and its inspection with a per-query CAS cache."""
     record = repository.get(
         repository.resolve(observation_ref, kind="context_snapshot")
     )
@@ -158,7 +172,7 @@ def load_video_observation(repo: str | Path, observation_ref: str) -> dict[str, 
     ):
         raise ResearchGitError("expected a valid completed video observation")
     inspection_ref = payload["inspection_ref"]
-    inspection = _inspection(repository, inspection_ref)
+    inspection = _inspection(repository, inspection_ref, artifacts)
     if (
         {"type": "derived_from", "target": inspection_ref} not in record["relations"]
         or payload["inspection_hash"] != inspection["context_hash"]
@@ -168,4 +182,4 @@ def load_video_observation(repo: str | Path, observation_ref: str) -> dict[str, 
         raise ResearchGitError("video observation inspection binding mismatch")
     _bind_frames(payload["findings"], inspection)
     _check_observation_hash(payload, inspection)
-    return payload
+    return payload, inspection

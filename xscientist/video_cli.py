@@ -85,6 +85,17 @@ def add_video_commands(subparsers: Any) -> None:
     )
     feedback.add_argument("--asset", action="append", default=[])
     feedback.add_argument("--limit", type=int, default=128)
+    observations = commands.add_parser(
+        "observations",
+        help="List unverified, frame-cited observations available for offline review.",
+    )
+    observations.add_argument(
+        "--asset",
+        action="append",
+        default=[],
+        help="Repeat to include all sources of a joint inspection. Omit for all assets.",
+    )
+    observations.add_argument("--limit", type=int, default=32)
     run = commands.add_parser(
         "run",
         help="Retrieve, prepare bounded visual inputs, call a VLM and record execution feedback.",
@@ -113,6 +124,7 @@ def add_video_commands(subparsers: Any) -> None:
         plan,
         inspect,
         feedback,
+        observations,
         run,
     ):
         command.add_argument("--repo", default=".")
@@ -244,6 +256,12 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
         from .video_inspection import video_execution_feedback
 
         return video_execution_feedback(
+            args.repo, asset_ids=args.asset, limit=args.limit
+        )
+    if args.video_command == "observations":
+        from .video_catalog import list_video_observations
+
+        return list_video_observations(
             args.repo, asset_ids=args.asset, limit=args.limit
         )
     return {"assets": list_video_assets(args.repo)}
