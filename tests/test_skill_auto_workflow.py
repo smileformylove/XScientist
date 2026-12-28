@@ -13,6 +13,7 @@ from ai_scientist.utils.semantic_memory import estimate_text_tokens
 from tests.test_research_workflow import _delegate, _repo
 from tests.test_skill_distill import reviewed_run
 from tests.test_skill_evaluation import record_run
+from tests.test_skill_retirement import _select
 from tests.test_skill_workflow import _activation
 from xscientist import research_cli
 from xscientist.research_run import ResearchRunLedger
@@ -259,3 +260,141 @@ def test_automatic_mode_without_matches_omits_context_and_activations(tmp_path):
         not {"skill_trial", "skill_trials"}.intersection(row["payload"])
         for row in ResearchRunLedger(repo).history("without-match")
     )
+
+
+@requires_git
+def test_single_skill_health_then_selection_changes_before_dispatch(tmp_path):
+    repo = _repo(tmp_path)
+    library = SkillLibrary(repo)
+    original = _select(library)
+    target = repo.record("evidence", {"summary": "The reference reads 1.00."}).object_id
+    routes = iter(
+        [
+            _delegate("inspector", target),
+            _delegate("judge", target),
+            {"action": "stop", "reason": "Calibration confirmed."},
+        ]
+    )
+    activated = []
+
+    def review(role, _prompt, request):
+        if role == "coordinator":
+            return next(routes)
+        if role == "inspector":
+            activated.extend(request["skills"])
+            return {
+                "summary": "The reference matches.",
+                "observations": [
+                    {"statement": "The reference reads 1.00.", "source_ids": [target]}
+                ],
+                "gaps": [],
+            }
+        return {
+            "summary": "Confirmed.",
+            "verdict": "sufficient",
+            "source_ids": [target],
+        }
+
+    first = run_research_workflow(
+        repo.path,
+        run_id="single",
+        task=_TASK,
+        target_ids=[target],
+        responder=review,
+        auto_skills=_DOMAIN,
+        max_dispatches=2,
+    )
+    assert first["status"] == "completed"
+    (skill,) = activated
+    assert skill["mode"] == "automatic" and skill["version_ref"] == original
+    step = ResearchRunLedger(repo).history("single")[2]["payload"]
+    assert step["skill_trial"] == _activation(skill) and "skill_trials" not in step
+    (usage,) = first["skill_usage"]
+    assert usage["version_ref"] == original
+    assert (usage["outcome"], usage["reason_code"]) == (
+        "success",
+        "reviewed_completion",
+    )
+    (before,) = first["skill_retrieval"]["inspector"]["matches"]
+    (after,) = library.retrieve(task=_TASK, domain=_DOMAIN)["matches"]
+    assert before["samples"] == 0
+    assert (after["version_ref"], after["samples"], after["failures"]) == (
+        original,
+        1,
+        0,
+    )
+    assert after["score"] > before["score"] and "successful_use" in after["reasons"]
+
+    # Prepare another reusable version without changing the current selection.
+    record_run(repo, "new-training", "Second training case.")
+    replacement = library.distill(
+        "new-training",
+        skill_id="calibrate",
+        domain=_DOMAIN,
+        producer_id="agent:trainer",
+        parent_ref=original,
+        commit=False,
+    )
+    new_ref = replacement["version_ref"]
+    for split in ("historical", "holdout"):
+        trial = f"replacement-{split}"
+        record_run(repo, trial, split, skill=_activation(replacement))
+        library.evaluate(
+            new_ref,
+            baseline_run=f"base-{split}",
+            trial_run=trial,
+            split=split,
+            evaluator_id="human:auditor",
+            commit=False,
+        )
+
+    dispatched = []
+
+    def change_selection(role, _prompt, request):
+        dispatched.append(role)
+        if len(dispatched) == 1:
+            library.decide(
+                "retire",
+                original,
+                actor_id="human:owner",
+                reason_code="superseded",
+                commit=False,
+            )
+            library.decide(
+                "select",
+                new_ref,
+                actor_id="human:owner",
+                reason_code="validated",
+                commit=False,
+            )
+            return _delegate("inspector", target)
+        return {"action": "wait", "reason": "Selection changed."}
+
+    second = run_research_workflow(
+        repo.path,
+        run_id="selection-changed",
+        task="Check calibration on another meter.",
+        target_ids=[target],
+        responder=change_selection,
+        auto_skills=_DOMAIN,
+        max_dispatches=1,
+    )
+    assert second["status"] == "waiting" and second["skill_usage"] == []
+    assert dispatched == ["coordinator", "coordinator"]
+    (pin,) = second["skill_retrieval"]["inspector"]["matches"]
+    assert pin["version_ref"] == original
+    steps = ResearchRunLedger(repo).history("selection-changed")
+    assert pin["selection_ref"] in steps[0]["payload"]["context_refs"]
+    blocked = steps[2]["payload"]
+    assert blocked["step_type"] == "inspect" and blocked["status"] == "failed"
+    assert blocked["error_code"] == "workflow_context_unusable"
+    assert blocked["action_ref"] is None and "agent_call" not in blocked
+    assert not {"skill_trial", "skill_trials"}.intersection(blocked)
+    assert {original, new_ref}.isdisjoint(blocked["context_refs"])
+
+    history = library.history("calibrate")
+    assert history["current_ref"] == new_ref
+    old, new = history["versions"]
+    assert old["health"] == usage["health"]
+    assert len(old["observations"]) == 1 and not new["observations"]
+    assert new["health"]["samples"] == 0
