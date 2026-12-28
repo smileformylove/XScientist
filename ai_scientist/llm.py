@@ -391,9 +391,32 @@ def get_batch_responses_from_llm(
     return content, new_msg_history
 
 
+def _validate_structured_response(response):
+    choices = getattr(response, "choices", None)
+    if (
+        not isinstance(choices, list)
+        or len(choices) != 1
+        or getattr(choices[0], "finish_reason", None) != "stop"
+        or getattr(choices[0].message, "refusal", None)
+        or not isinstance(choices[0].message.content, str)
+        or not choices[0].message.content.strip()
+    ):
+        raise LLMResponseContractError("Structured response incomplete or refused")
+
+
+def supports_workflow_schema(spec) -> bool:
+    """Only routes that forward a strict Chat Completions response_format."""
+    return spec.request_style == "openai_chat" and spec.provider in {
+        "ollama", "openai", "openai_compat",
+    }
+
+
 @track_token_usage
-def make_llm_call(client, model, temperature, system_message, prompt):
+def make_llm_call(client, model, temperature, system_message, prompt, *, response_format=None):
     spec = resolve_model_provider(model)
+    if response_format is not None and not supports_workflow_schema(spec):
+        raise ValueError("unsupported structured workflow provider")
+    options = {"response_format": response_format} if response_format is not None else {}
     if spec.provider == "ollama":
         return _budgeted_provider_call(
             model=model,
@@ -410,6 +433,7 @@ def make_llm_call(client, model, temperature, system_message, prompt):
                 max_tokens=OLLAMA_MAX_NUM_TOKENS,
                 n=1,
                 stop=None,
+                **options,
                 **({"timeout": timeout} if timeout is not None else {}),
             ),
         )
@@ -430,6 +454,7 @@ def make_llm_call(client, model, temperature, system_message, prompt):
                 n=1,
                 stop=None,
                 seed=0,
+                **options,
                 **({"timeout": timeout} if timeout is not None else {}),
             ),
         )
@@ -477,8 +502,8 @@ def get_response_from_llm(
     if msg_history is None:
         msg_history = []
     spec = resolve_model_provider(model)
-    if response_format is not None and spec.provider != "ollama":
-        raise ValueError("structured workflow output requires an Ollama provider")
+    if response_format is not None and not supports_workflow_schema(spec):
+        raise ValueError("unsupported structured workflow provider")
     response = None
     trace_model = model
     trace_provider = getattr(spec, "provider", "unknown")
@@ -553,6 +578,8 @@ def get_response_from_llm(
                 **({"timeout": timeout} if timeout is not None else {}),
             ),
         )
+        if response_format is not None:
+            _validate_structured_response(response)
         content = response.choices[0].message.content
         new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
     elif spec.request_style == "openai_chat" and spec.provider != "huggingface":
@@ -564,8 +591,11 @@ def get_response_from_llm(
             temperature,
             system_message=system_message,
             prompt=new_msg_history,
+            **({"response_format": response_format} if response_format is not None else {}),
         )
         _validate_openai_compat_response(spec, response)
+        if response_format is not None:
+            _validate_structured_response(response)
         content = response.choices[0].message.content
         new_msg_history = new_msg_history + [{"role": "assistant", "content": content}]
     elif spec.request_style == "openai_reasoning":

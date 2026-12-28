@@ -980,14 +980,29 @@ canonical hash of the submitted object) and `moved_into_comparison` on the
 run step. The input hash still binds the original request. This local operation
 does not consume the one extra model call counted by `repairs_used`.
 
-For an Ollama model supporting JSON Schema, add `--structured-output` to
-`workflow run`. This mode constructs a generation schema for each role
-using its allowed targets, visible identifiers and remaining dispatches.
-It keeps negative judgments available. A provider error does not trigger
-an unconstrained fallback. For a custom responder, call
-`xscientist.workflow_decoding.workflow_response_format(role, request)`
-to build the compatible response format. Grammar compliance alone cannot
-prove a direction, numerical result or scientific interpretation.
+### Request structured generation
+
+Add `--structured-output` to `workflow run` for Ollama, OpenAI Chat or a
+configured `openai_compat/<model>` endpoint supporting strict JSON Schema.
+The role-specific grammar uses allowed targets, visible identifiers and
+remaining dispatches. Negative judgments remain available. The host never
+retries with the schema disabled. Unsupported routes, refusals and
+incomplete responses fail the call.
+
+Ollama receives the role object directly. For OpenAI and compatible Chat
+Completions, the [strict structured output rules](https://developers.openai.com/api/docs/guides/structured-outputs)
+require an object root. The transport wraps role alternatives in a required
+`result` field, closes all objects and uses explicit nulls for absent optional
+fields. The host validates this envelope before stripping those nulls.
+Length, pattern, uniqueness, source checks and scientific validation still
+apply to the recovered role object. A provider that ignores the grammar
+and returns a bare role object fails validation.
+
+Custom responders can build the format with
+`xscientist.workflow_decoding.workflow_response_format(role, request, provider="openai_compat")`
+and pass the returned format and model text to
+`decode_workflow_response(text, response_format)`. Omit `provider` to keep
+the Ollama format. Use a provider authorized for the evidence in the request.
 
 For an explicitly recorded paired test, add `--require-paired-test`.
 Both metric records must include `n`, both correct counts and the same

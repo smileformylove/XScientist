@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import math
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
-from .research_workflow import research_workflow_contracts
+from jsonschema import Draft202012Validator
+
+from .research_workflow import _unambiguous_object, research_workflow_contracts
 
 
 def _ids(values, **bounds):
@@ -159,8 +163,78 @@ def _grammar(value):
     }
 
 
-def workflow_response_format(role: str, request: Mapping[str, Any]) -> dict:
-    """Build an OpenAI-compatible Ollama response_format for one host request."""
+def _strict(schema):
+    """Compile the workflow grammar to the strict Chat Completions subset.
+
+    The role validator retains text length, pattern and uniqueness checks.
+    None of the host output fields admits a literal null. Only optional
+    properties may use it in transit.
+    """
+    if "anyOf" in schema:
+        return {"anyOf": [_strict(branch) for branch in schema["anyOf"]]}
+    kind = schema.get("type", "string")
+    if kind == "object":
+        fields = {}
+        for key, child in schema["properties"].items():
+            item = _strict(child)
+            if key not in schema.get("required", ()):
+                alternatives = item.get("anyOf", [item])
+                item = {"anyOf": [*alternatives, {"type": "null"}]}
+            fields[key] = item
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": list(fields),
+            "properties": fields,
+        }
+    if kind == "array":
+        # Empty source sets produce a zero-length list without a host items schema.
+        value = {
+            "type": kind,
+            "items": _strict(schema.get("items", {"type": "string"})),
+        }
+        bounds = ("minItems", "maxItems")
+    elif kind in {"number", "integer"}:
+        value = {"type": kind}
+        bounds = ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")
+    elif kind in {"string", "boolean"}:
+        value = {"type": kind}
+        bounds = ()
+    else:
+        raise ValueError("unsupported workflow schema type")
+    if "const" in schema:
+        value["enum"] = [schema["const"]]
+    elif "enum" in schema:
+        value["enum"] = schema["enum"]
+    value.update({k: schema[k] for k in bounds if k in schema})
+    return value
+
+
+def _without_absent(value):
+    if isinstance(value, dict):
+        return {k: _without_absent(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_without_absent(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("nonfinite provider value")
+    return value
+
+
+def decode_workflow_response(text: str, response_format: dict) -> dict:
+    """Reject an ignored strict grammar before removing transport-only nulls."""
+    if not isinstance(text, str) or len(text) > 20000:
+        raise ValueError("invalid structured workflow response")
+    value = json.loads(text, object_pairs_hook=_unambiguous_object)
+    schema = response_format["json_schema"]["schema"]
+    if not Draft202012Validator(schema).is_valid(value):
+        raise ValueError("provider response violates the structured workflow grammar")
+    return _without_absent(value["result"])
+
+
+def workflow_response_format(
+    role: str, request: Mapping[str, Any], *, provider: str = "ollama"
+) -> dict:
+    """Build a per-request grammar, keeping Ollama's original wire format."""
     if role != request["role"]:
         raise ValueError("workflow role does not match request")
     schema = research_workflow_contracts(
@@ -189,11 +263,19 @@ def workflow_response_format(role: str, request: Mapping[str, Any]) -> dict:
             )
         else:
             observations["maxItems"] = 0
-    return {
-        "type": "json_schema",
-        "json_schema": {
-            "name": "workflow_" + role,
-            "strict": True,
-            "schema": _grammar(schema),
-        },
-    }
+    settings = {"name": "workflow_" + role, "strict": True}
+    if provider == "ollama":
+        settings["schema"] = _grammar(schema)
+    elif provider in {"openai", "openai_compat"}:
+        settings["description"] = (
+            "Put the requested role output in result. Use null for absent optional fields."
+        )
+        settings["schema"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"result": _strict(schema)},
+            "required": ["result"],
+        }
+    else:
+        raise ValueError("unsupported structured workflow provider")
+    return {"type": "json_schema", "json_schema": settings}

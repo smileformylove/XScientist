@@ -115,15 +115,18 @@ def _workflow_model_responder(model: str, *, structured_output: bool = False) ->
         ) from exc
 
     if structured_output:
+        from ai_scientist.llm import supports_workflow_schema
         from ai_scientist.utils.provider_registry import resolve_model_provider
-        from .workflow_decoding import workflow_response_format
+        from .workflow_decoding import decode_workflow_response, workflow_response_format
 
         try:
-            provider = resolve_model_provider(model).provider
+            spec = resolve_model_provider(model)
         except ValueError as exc:
             raise ResearchGitError("invalid workflow model configuration") from exc
-        if provider != "ollama":
-            raise ResearchGitError("--structured-output requires an Ollama model")
+        if not supports_workflow_schema(spec):
+            raise ResearchGitError(
+                "--structured-output requires Ollama, OpenAI Chat or openai_compat"
+            )
     try:
         with contextlib.redirect_stdout(sys.stderr):
             client, model = create_client(model)
@@ -132,10 +135,12 @@ def _workflow_model_responder(model: str, *, structured_output: bool = False) ->
             "could not initialize the workflow model; check provider configuration"
         ) from exc
 
-    def respond(_role: str, prompt: str, request: Mapping[str, Any]) -> str:
+    def respond(_role: str, prompt: str, request: Mapping[str, Any]) -> str | dict:
         options = {}
         if structured_output:
-            options["response_format"] = workflow_response_format(_role, request)
+            options["response_format"] = workflow_response_format(
+                _role, request, provider=spec.provider
+            )
         with contextlib.redirect_stdout(sys.stderr):
             result, _ = get_response_from_llm(
                 json.dumps(request, ensure_ascii=False),
@@ -145,6 +150,8 @@ def _workflow_model_responder(model: str, *, structured_output: bool = False) ->
                 temperature=0.2,
                 **options,
             )
+        if structured_output and spec.provider != "ollama":
+            return decode_workflow_response(result, options["response_format"])
         return result
 
     return respond
@@ -1969,7 +1976,7 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     workflow_run.add_argument("--model", required=True)
     workflow_run.add_argument(
         "--structured-output", action="store_true",
-        help="Use a per-role JSON Schema for Ollama generation. Host checks still apply.",
+        help="Request per-role JSON Schema from Ollama, OpenAI Chat or openai_compat. Host checks still apply.",
     )
     workflow_run.add_argument("--max-dispatches", type=int, default=4)
     workflow_run.add_argument(

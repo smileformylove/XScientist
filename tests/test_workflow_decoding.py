@@ -130,7 +130,11 @@ def test_provider_gets_schema_only_when_selected(monkeypatch):
     def send(**kwargs):
         seen.append(kwargs)
         return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))]
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop", message=SimpleNamespace(content="{}")
+                )
+            ]
         )
 
     client = SimpleNamespace(
@@ -151,7 +155,7 @@ def test_provider_gets_schema_only_when_selected(monkeypatch):
     assert seen[1]["response_format"] == workflow_response_format("inspector", req)
     assert json.loads(seen[1]["messages"][-1]["content"]) == req
     with pytest.raises(ResearchGitError, match="Ollama"):
-        _workflow_model_responder("gpt-4o", structured_output=True)
+        _workflow_model_responder("anthropic/claude-fake", structured_output=True)
     with pytest.raises(ResearchGitError):
         _workflow_model_responder("ollama/", structured_output=True)
     assert len(seen) == 2
