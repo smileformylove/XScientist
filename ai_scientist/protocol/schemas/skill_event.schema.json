@@ -121,7 +121,26 @@
       "oneOf": [
         {"properties": {"event": {"const": "select"}, "reason_code": {"const": "validated"}}},
         {"properties": {"event": {"const": "retire"}, "reason_code": {"enum": ["superseded", "unsafe", "obsolete", "manual"]}}},
-        {"properties": {"event": {"const": "rollback"}, "reason_code": {"enum": ["regression", "unsafe", "manual"]}}}
+        {"properties": {"event": {"const": "rollback"}, "reason_code": {"enum": ["regression", "unsafe", "manual"]}}},
+        {
+          "required": ["health_guard"],
+          "properties": {
+            "event": {"const": "rollback"},
+            "reason_code": {"const": "sustained_failures"},
+            "health_guard": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["policy", "child_ref", "child_selection_ref", "parent_selection_ref", "observation_refs"],
+              "properties": {
+                "policy": {"const": "xscientist.skill-auto-rollback.v1"},
+                "child_ref": {"$ref": "#/$defs/ref"},
+                "child_selection_ref": {"$ref": "#/$defs/ref"},
+                "parent_selection_ref": {"$ref": "#/$defs/ref"},
+                "observation_refs": {"type": "array", "minItems": 5, "maxItems": 5, "uniqueItems": true, "items": {"$ref": "#/$defs/ref"}}
+              }
+            }
+          }
+        }
       ]
     }
   ],

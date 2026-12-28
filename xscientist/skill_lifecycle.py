@@ -354,7 +354,24 @@ def reduce_skill_history(events: list[dict]) -> dict:
             continue
 
         reason = row.get("reason_code")
-        if not isinstance(kind, str) or reason not in REASON_CODES.get(kind, ()):
+        from .skill_rollback import ACTOR, REASON, proof
+
+        guard = row.get("health_guard")
+        if reason == REASON or "health_guard" in row:
+            if (
+                kind != "rollback"
+                or reason != REASON
+                or not isinstance(guard, dict)
+                or not isinstance(guard.get("child_ref"), str)
+                or current is not None
+                or MAX_SKILL_EVENTS - sequence <= 2
+                or not isinstance(event.get("actor"), dict)
+                or event["actor"].get("actor_id") != ACTOR
+                or guard != proof(versions, events[:sequence], guard["child_ref"])
+                or target != versions[guard["child_ref"]]["parent_ref"]
+            ):
+                raise ResearchGitError("invalid automatic Skill rollback proof")
+        elif not isinstance(kind, str) or reason not in REASON_CODES.get(kind, ()):
             raise ResearchGitError("invalid Skill decision or reason code")
         if kind == "retire":
             version.update(status="retired", retired_by=ref)
@@ -383,6 +400,7 @@ def reduce_skill_history(events: list[dict]) -> dict:
                 "event": kind,
                 "version_ref": target,
                 "reason_code": reason,
+                **({"health_guard": guard} if guard else {}),
             }
         )
     remaining = MAX_SKILL_EVENTS - len(events)

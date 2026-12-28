@@ -257,6 +257,15 @@ def add_skill_commands(subparsers: Any) -> None:
     observe.add_argument("--version", required=True)
     observe.add_argument("--run", required=True)
 
+    guard = command(
+        "auto-rollback",
+        "Preview recovery of the verified direct parent after sustained worker failures.",
+    )
+    guard.add_argument("--version", required=True, help="Exact retired child version.")
+    guard.add_argument(
+        "--apply", action="store_true", help="Commit one guarded rollback if eligible."
+    )
+
     for event, description in (
         ("select", "Choose a validated Skill for advisory retrieval only."),
         ("retire", "Retire a version while preserving its evidence and history."),
@@ -426,6 +435,8 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
         )
     if command == "observe":
         return library.observe(args.version, run_id=args.run, commit=not args.no_commit)
+    if command == "auto-rollback":
+        return library.auto_rollback(args.version, apply=args.apply)
     if command in REASON_CODES:
         return library.decide(
             command,

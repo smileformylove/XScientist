@@ -98,6 +98,13 @@ def _relations(row: dict) -> list[dict]:
                 edge("derived_from", ref, key)
     else:
         edge("depends_on", row["version_ref"], "skill_version")
+        if "health_guard" in row:
+            guard = row["health_guard"]
+            edge("depends_on", guard["child_ref"], "retired_child")
+            edge("depends_on", guard["child_selection_ref"], "child_selection")
+            edge("depends_on", guard["parent_selection_ref"], "parent_selection")
+            for ref in guard["observation_refs"]:
+                edge("derived_from", ref, "health_window")
         if row["event"] == "observation":
             edge("depends_on", row["selection_ref"], "skill_selection")
             for ref in row["observation"]["step_refs"]:
@@ -1055,6 +1062,12 @@ class SkillLibrary:
                 actor_id=_MONITOR,
                 commit=commit,
             )
+
+    def auto_rollback(self, version_ref: str, *, apply: bool = False) -> dict:
+        """Preview or commit recovery after verified sustained worker failures."""
+        from .skill_rollback import recover
+
+        return recover(self, version_ref, apply)
 
     def decide(
         self,
