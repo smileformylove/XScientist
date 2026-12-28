@@ -642,6 +642,9 @@ xscientist research workflow contracts --auto-skills --role inspector
 
 See [the skill lifecycle and command examples](docs/RESEARCH_RUNS.md#distill-and-evaluate-a-reusable-skill)
 for induction, evaluation, automatic or explicit reuse, recovery and rollback.
+You can also [declare prerequisites and compare a composition with one member removed](docs/RESEARCH_RUNS.md#declare-prerequisites-and-measure-a-members-contribution),
+[derive candidate revisions from failed work](docs/RESEARCH_RUNS.md#generate-a-candidate-from-a-failed-activation)
+and [find saved video findings for replay](docs/VIDEO_EVIDENCE.md#find-and-replay-saved-findings).
 
 ### Offline evolution harness audit
 

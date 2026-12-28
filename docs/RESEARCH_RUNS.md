@@ -281,9 +281,11 @@ xscientist research workflow contracts --auto-skills --role inspector
 ```
 
 The offline matcher checks the domain, selection history and artifact bytes.
-It scores task terms against skill IDs and procedure concepts using a small
-English and Chinese vocabulary. Role fit, shared operations and recent outcomes
-adjust the scores. Equivalent procedures are deduplicated. Each role gets at
+It combines exact IDs and topic overlap with cosine similarity over a small
+English and Chinese vocabulary. Related concepts share part of their weight.
+For example, a question about a shot boundary can retrieve a procedure that
+inspects video frames. A generic instruction like “review evidence” is too
+broad. Role fit, shared operations and recent outcomes adjust the scores. Equivalent procedures are deduplicated. Each role gets at
 most three whole procedures within 1,536 estimated tokens. An unrelated task
 or an insufficient budget leaves the skill context empty.
 
@@ -306,6 +308,104 @@ The text report prints the version, outcome, reason and available status for
 each observation, including a change to `retired`.
 Python callers can preview with `library.retrieve(task=..., domain=...)` and
 enable the same behavior with `run_research_workflow(..., auto_skills="measurement")`.
+
+For a local embedding model, pass `query_vector` and `skill_vectors` together
+to either Python method. Key each skill vector by the full `skill_artifact_hash`
+from `show`. Use finite, nonzero vectors with the same dimension (2–4,096)
+from one encoder. Missing entries use the offline matcher. The current
+thresholds for semantic recall are 0.4 for concept similarity and 0.85 for
+precomputed embeddings. These are ranking heuristics. The library sends no
+embedding requests and stores no vectors in the run ledger.
+
+### Declare prerequisites and measure a member's contribution
+
+Set `BASE` and `CHILD` to exact selected version IDs in one domain. The
+following example requires the base procedure before the dependent check.
+Repeat `--requires` for additional edges. The graph applies to this request.
+In Python pass `skill_requires={child_ref: [base_ref]}`.
+
+```bash
+xscientist research skill retrieve --task "Check calibration samples" \
+  --domain measurement --requires "$CHILD=$BASE" --repo ./study --json
+```
+
+The planner validates every referenced version and rejects cycles. It adds
+each matching member with all transitive prerequisites, in dependency order.
+A shared prerequisite appears once. If the group cannot fit, the dependent
+procedure is skipped. Independently relevant procedures can still match.
+Only the active edges appear in `requires`. Inspect the worker's
+`skill_requires` field alongside `skills`. Both count against its token budget.
+A worker should report a gap if a prerequisite cannot be satisfied.
+
+To compare the full composition against one without the child, choose a
+fresh task that matches the child. Both workflows use the configured model.
+Keep the provider, task, targets, budgets and graph fixed. Set `responder_id`
+for Python responders. Enable the monotonic receipt clock on both runs.
+
+```bash
+xscientist research workflow run full --task "Check calibration samples" \
+  --target "$TARGET" --model "$MODEL" --auto-skills measurement \
+  --requires "$CHILD=$BASE" --record-clock --repo ./study --json
+xscientist research workflow run minus-child --task "Check calibration samples" \
+  --target "$TARGET" --model "$MODEL" --auto-skills measurement \
+  --requires "$CHILD=$BASE" --omit-skill "$CHILD" --record-clock --repo ./study --json
+xscientist research skill contribution --full-run full --ablated-run minus-child \
+  --repo ./study --json
+```
+
+The first step binds `skill_controls.versions` by role, `requires`, the
+declared responder flag and a hash of the base controls. The comparison run
+records `skill_omission` separately. It removes one leaf wherever it appears,
+keeps the other members in order and leaves the slot empty. The omitted run
+does not affect the health window. Repeat `--ablated-run` for different
+leaves of the same full composition. The Python method is
+`library.contribution(full_run="full", ablated_runs=["minus-child"])`.
+
+The local report checks actual activations, evidence, assignments and reviews.
+For selected and automatic runs, `workflow_decision` stores a decision and
+the full result's digest. The action and step both commit to that pair.
+A completed stop needs a final `sufficient` judgment followed by the
+coordinator's `stop` decision. Older runs without those commitments cannot
+serve as controls for a new contribution report.
+
+`delta` is the full value minus the value with one member removed. Read
+`assessment` and `reasons` together. A mismatched plan is rejected. Missing
+timing, changes before the intervention and unequal video frame reuse can
+make a comparison inconclusive. For example, two runs may send the same
+four frames while only the second reuses them. Compare `video_reused_frames`
+and `video_decode_operations` before interpreting cost differences.
+The report describes one case. It cannot
+establish causality, select a candidate or retire a version.
+
+### Generate a candidate from a failed activation
+
+Enable `--auto-improve` on a selected or automatic workflow to propose a
+revision after a recorded single-version worker failure. To recover the
+same proposal later, use the failure's run ID and exact parent version.
+
+```bash
+xscientist research workflow run review-f --task "Inspect a fresh calibration" \
+  --target "$TARGET" --model "$MODEL" --skill-version "$VERSION" \
+  --auto-improve --repo ./study --json
+xscientist research skill improve --version "$VERSION" --run review-f \
+  --repo ./study --no-commit --json
+```
+
+The second command applies only when the first run produced an eligible
+failure. A failed workflow retains its original status and exit code. Check
+`skill_improvement` for the proposed version or a skipped revision. The
+Python equivalents are `auto_improve=True` and
+`library.improve(version_ref, run_id="review-f", commit=False)`.
+
+For example, an inspector response missing required fields produces a
+`missing_fields` diagnosis and a check for observations, gaps and source IDs.
+The generator uses fixed corrections tied to the role and diagnosis. The
+new `improvement` record links the parent to the observation and failed step.
+Raw rejected output stays out of the template. A repeated request returns
+the same version. A newer child blocks competing revisions of that parent.
+Combined use, provider errors, trials and omission runs cannot trigger this
+path. Review the diff, then repeat both independent evaluations on fresh
+cases before selecting the candidate.
 
 ### Monitor use and recover an interrupted observation
 

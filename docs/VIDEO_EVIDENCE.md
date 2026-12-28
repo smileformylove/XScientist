@@ -194,6 +194,42 @@ refutation when present; its minimum limit is two. Text matches are retrieval
 cues, not proof that a model inspected video or that a scientific claim holds.
 Search runs without FFmpeg or a model provider and makes no graph changes.
 
+## Find and replay saved findings
+
+Use a single video asset ID in `ASSET`. Optionally set `INDEX` to a timed
+text index of that same asset. The interval includes the start and excludes
+the end. All frames cited by a finding must fall inside it.
+
+```bash
+xscientist research video observations --asset "$ASSET" --query "red marker" \
+  --start 1.5 --end 1.75 --event-index "$INDEX" \
+  --limit 2 --budget-tokens 4096 --repo ./study --json
+```
+
+A result can match the finding's statement or a timed cue at an actual
+cited frame. Check `statement_score`, `event_match`, `frame_refs` and the
+region information. Aliases of the same finding are deduplicated. Different
+times, crops and conflicting statements remain distinct. The search checks
+source and frame bytes without decoding new frames or calling a model.
+Omit `--query` and the search options to list existing observations.
+
+Set `OBS` to one of the returned `observation_refs`. The workflow calls its
+configured text model and reuses the saved findings without a new visual
+model call. Each replay includes the **entire observation**, including any
+additional findings counted by `omitted_finding_count` and all recorded gaps.
+
+```bash
+xscientist research workflow run saved-review --task "Check the red marker" \
+  --target "$ASSET" --video-observation "$OBS" --model "$MODEL" \
+  --repo ./study --json
+```
+
+The search budget estimates a single-asset offline replay, with up to four
+observations. Supplying extra indexes or enabling live inspection changes
+the context cost. Treat replayed statements as unverified. For skill
+comparisons, [check frame reuse and inspection costs](RESEARCH_RUNS.md#declare-prerequisites-and-measure-a-members-contribution)
+before interpreting a reduction in decoding work.
+
 ## Planning, Inspection and Feedback
 
 ```bash
