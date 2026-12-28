@@ -16,6 +16,11 @@ def add_video_commands(subparsers: Any) -> None:
         help="Compare local sampling policies on synthetic clips, without a model.",
     )
     evaluate.add_argument("--json", action="store_true", dest="as_json")
+    seeks = commands.add_parser(
+        "evaluate-seeks",
+        help="Compare sequential and indexed tail reads on synthetic clips.",
+    )
+    seeks.add_argument("--json", action="store_true", dest="as_json")
     add = commands.add_parser("add", help="Register an immutable local video asset.")
     add.add_argument("source")
     add.add_argument("--title", default="")
@@ -209,6 +214,10 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
         return crop_video_evidence(
             args.repo, args.evidence, roi=roi, commit=not args.no_commit
         )
+    if args.video_command == "evaluate-seeks":
+        from .video_seek_eval import evaluate_video_seeks
+
+        return evaluate_video_seeks()
     if args.video_command == "evaluate":
         from .video_policy_eval import evaluate_video_policies
 

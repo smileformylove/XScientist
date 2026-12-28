@@ -149,3 +149,21 @@ def test_focus_and_crop_routing(capsys):
         assert plan.call_args.kwargs["event_index_id"] == "idx"
         assert plan.call_args.kwargs["roi"] == roi
     assert json.loads(capsys.readouterr().out) == {"actions": []}
+
+
+@pytest.mark.parametrize("ok", [False, True])
+def test_seek_report_and_incomplete_exit_code(ok, capsys):
+    report = {
+        "cases": [],
+        "report_hash": "hash",
+        "completed": ok,
+        "limitations": "Synthetic",
+    }
+    with patch("xscientist.video_seek_eval.evaluate_video_seeks", return_value=report):
+        for extra in ([], ["--json"]):
+            assert main(["video", "evaluate-seeks", *extra]) == (0 if ok else 3)
+            text = capsys.readouterr().out
+            if extra:
+                assert json.loads(text) == report
+            else:
+                assert "Synthetic" in text

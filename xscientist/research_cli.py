@@ -2351,6 +2351,22 @@ def main(
             from .video_cli import run_video_command
 
             result = run_video_command(args)
+            if args.video_command == "evaluate-seeks":
+                if args.as_json:
+                    _print_json(result)
+                else:
+                    for row in result["cases"]:
+                        print(
+                            f"{row['duration_seconds']}s {row['width']}x{row['height']}  "
+                            f"build_ms={row['index_build_ms']}  "
+                            f"sequential_ms={row['sequential']['total_ms']}  "
+                            f"indexed_ms={row['indexed']['total_ms']}  "
+                            f"pts_match={row['pts_match']}  pixels_match={row['pixel_hashes_match']}  "
+                            f"flash_detected={row['flash_detected']}"
+                        )
+                    print(result["limitations"])
+                    print(f"Report {result['report_hash']}")
+                return 0 if result["completed"] else 3
             if args.video_command == "evaluate":
                 if args.as_json:
                     _print_json(result)
