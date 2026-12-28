@@ -613,6 +613,12 @@ class SkillLibrary:
                 markdown=text,
             )
 
+    def statistics(self, *, studies: Mapping[str, Sequence[str]]) -> dict:
+        """Summarize paired omissions across unique cases and exact versions."""
+        from .skill_statistics import aggregate_skill_contributions
+
+        return aggregate_skill_contributions(self.repo, studies=studies)
+
     def contribution(self, *, full_run: str, ablated_runs: Sequence[str]) -> dict:
         """Compare a composition with its recorded leave-one-out controls."""
         from .skill_contribution import evaluate_skill_contribution

@@ -356,62 +356,71 @@ def evaluate_skill_contribution(
     repository: ResearchRepository, *, full_run: str, ablated_runs: Sequence[str]
 ) -> dict:
     """Audit one full deployment and one or more same-case single omissions."""
+    runs = _validated_runs(full_run, ablated_runs)
+    with _repository_read_lock(repository.path):
+        return _evaluate_snapshot(
+            _Snapshot(repository), full_run=full_run, ablated_runs=runs
+        )
+
+
+def _validated_runs(full_run: str, ablated_runs: Sequence[str]) -> tuple[str, ...]:
     if (
         isinstance(ablated_runs, (str, bytes))
         or not isinstance(ablated_runs, Sequence)
         or not 1 <= len(ablated_runs) <= 6
         or not all(
-            isinstance(run, str) and run == run.strip()
+            isinstance(run, str) and run and run == run.strip()
             for run in (full_run, *ablated_runs)
         )
         or len(set((full_run, *ablated_runs))) != 1 + len(ablated_runs)
     ):
         raise ResearchGitError("expected distinct full and ablated workflow run IDs")
-    with _repository_read_lock(repository.path):
-        repo = _Snapshot(repository)
-        ledger = ResearchRunLedger(repo)
-        rows = ledger.history(full_run)
+    return tuple(sorted(ablated_runs))
+
+
+def _evaluate_snapshot(
+    repo: _Snapshot, *, full_run: str, ablated_runs: tuple[str, ...]
+) -> dict:
+    """Replay a validated request inside the caller's repository read lock."""
+    ledger = ResearchRunLedger(repo)
+    rows = ledger.history(full_run)
+    if not rows:
+        raise ResearchGitError("missing full skill workflow")
+    plan = rows[0]["payload"]
+    if (
+        plan.get("skill_mode") != "automatic"
+        or "skill_controls" not in plan
+        or "skill_omission" in plan
+    ):
+        raise ResearchGitError("expected a full automatic workflow with bound controls")
+    pins, gaps = _pins(repo, plan)
+    full = _measure(repo, rows, pins)
+    comparisons = {}
+    used = set(full["action_refs"])
+    for run in ablated_runs:
+        rows = ledger.history(run)
         if not rows:
-            raise ResearchGitError("missing full skill workflow")
-        plan = rows[0]["payload"]
-        if (
-            plan.get("skill_mode") != "automatic"
-            or "skill_controls" not in plan
-            or "skill_omission" in plan
-        ):
-            raise ResearchGitError(
-                "expected a full automatic workflow with bound controls"
+            raise ResearchGitError("missing ablated workflow")
+        candidate = rows[0]["payload"]
+        omitted = candidate.get("skill_omission")
+        if omitted not in pins or omitted in comparisons:
+            raise ResearchGitError("each ablation must omit a distinct member")
+        if any(
+            candidate.get(key) != plan[key]
+            for key in (
+                "skill_mode",
+                "input_hash",
+                "output_hash",
+                "context_refs",
+                "skill_controls",
             )
-        pins, gaps = _pins(repo, plan)
-        full = _measure(repo, rows, pins)
-        comparisons = {}
-        used = set(full["action_refs"])
-        for run in ablated_runs:
-            rows = ledger.history(run)
-            if not rows:
-                raise ResearchGitError("missing ablated workflow")
-            candidate = rows[0]["payload"]
-            omitted = candidate.get("skill_omission")
-            if omitted not in pins or omitted in comparisons:
-                raise ResearchGitError("each ablation must omit a distinct member")
-            if any(
-                candidate.get(key) != plan[key]
-                for key in (
-                    "skill_mode",
-                    "input_hash",
-                    "output_hash",
-                    "context_refs",
-                    "skill_controls",
-                )
-            ):
-                raise ResearchGitError(
-                    "ablation must use the same case, pins and controls"
-                )
-            arm = _measure(repo, rows, pins)
-            if used.intersection(arm["action_refs"]):
-                raise ResearchGitError("skill comparisons cannot reuse actions")
-            used.update(arm["action_refs"])
-            comparisons[omitted] = _compare(full, arm, omitted, gaps)
+        ):
+            raise ResearchGitError("ablation must use the same case, pins and controls")
+        arm = _measure(repo, rows, pins)
+        if used.intersection(arm["action_refs"]):
+            raise ResearchGitError("skill comparisons cannot reuse actions")
+        used.update(arm["action_refs"])
+        comparisons[omitted] = _compare(full, arm, omitted, gaps)
     report = {
         "protocol_kind": _PROTOCOL,
         "full_run": full_run,

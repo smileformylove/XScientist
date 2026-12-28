@@ -18,6 +18,18 @@ def add_skill_requirements(parser: Any) -> None:
     )
 
 
+def parse_studies(entries: list[str]) -> dict[str, list[str]]:
+    from .research_git import ResearchGitError
+
+    studies = {}
+    for entry in entries:
+        full, sep, arm = entry.partition("=")
+        if not sep or not full or not arm or "=" in arm:
+            raise ResearchGitError("expected --study FULL_RUN=OMISSION_RUN")
+        studies.setdefault(full, []).append(arm)
+    return studies
+
+
 def add_skill_commands(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         "skill",
@@ -54,6 +66,18 @@ def add_skill_commands(subparsers: Any) -> None:
     )
     improve.add_argument("--version", required=True)
     improve.add_argument("--run", required=True)
+
+    statistics = command(
+        "statistics",
+        "Aggregate verified omission comparisons by version, role and case.",
+    )
+    statistics.add_argument(
+        "--study",
+        action="append",
+        required=True,
+        metavar="FULL_RUN=OMISSION_RUN",
+        help="Pair recorded full and ablated runs. Repeat for every arm and task.",
+    )
 
     contribution = command(
         "contribution",
@@ -140,6 +164,8 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
         )
     if command == "improve":
         return library.improve(args.version, run_id=args.run, commit=not args.no_commit)
+    if command == "statistics":
+        return library.statistics(studies=parse_studies(args.study))
     if command == "contribution":
         return library.contribution(
             full_run=args.full_run, ablated_runs=args.ablated_run
