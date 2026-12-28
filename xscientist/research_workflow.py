@@ -498,6 +498,16 @@ class _Workflow:
                     "The dispatch budget was reached.",
                     code="workflow_dispatch_limit",
                 )
+            if (
+                choice["action"] == "inspect_video"
+                and self.video is not None
+                and self.video.already_inspected(choice["arguments"])
+            ):
+                return self.finish(
+                    "blocked",
+                    "This video inspection already completed. Reuse its observation or refine the request.",
+                    code="workflow_video_repeated_request",
+                )
             self.remaining -= 1
             if choice["action"] == "inspect_video" and self.video is not None:
                 # A new observation always invalidates a previous stop decision.

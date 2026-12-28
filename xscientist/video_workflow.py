@@ -176,6 +176,24 @@ def _observation_view(
     }
 
 
+def _inspection_signature(args: Mapping[str, Any]) -> str:
+    """Match repeat questions across JSON number spellings and retry budgets."""
+    from .video_region import normalize_roi
+
+    return canonical_content_hash(
+        {
+            "asset": args["asset_id"],
+            "target": args.get("target_id"),
+            "event_index": args.get("event_index_id"),
+            "roi": normalize_roi(args["roi"]) if "roi" in args else None,
+            "query": " ".join(args["query"].split()),
+            "start": float(args["start_seconds"]) or 0.0,
+            "end": float(args["end_seconds"]),
+            "frames": args["max_frames"],
+        }
+    )
+
+
 class VideoReview:
     """Hold a per-run grant. Each dispatch reserves one logical VLM call."""
 
@@ -244,6 +262,7 @@ class VideoReview:
                 "video review requires an explicit video asset target"
             )
         self.results: list[dict[str, Any]] = []
+        self._completed: set[str] = set()
         artifacts = (
             _VideoArtifacts(repository) if observation_refs or index_refs else None
         )
@@ -298,6 +317,9 @@ class VideoReview:
                 view["omitted_results"] += 1
         return view
 
+    def already_inspected(self, args: Mapping[str, Any]) -> bool:
+        return _inspection_signature(args) in self._completed
+
     def inspect(
         self,
         run_id: str,
@@ -319,8 +341,12 @@ class VideoReview:
         inputs = [args["asset_id"], decision["step_ref"]]
         if "target_id" in args:
             inputs.append(args["target_id"])
-        if "event_index_id" in args:
-            inputs.append(args["event_index_id"])
+        indexes = {
+            rows[0]["index_ref"]
+            for rows, _ in self.indexes
+            if rows and rows[0]["asset_id"] == args["asset_id"]
+        }
+        inputs.extend(sorted(indexes))
         with _repository_lock(self.repository.path):
             if actions.current(action_id) is not None:
                 raise ResearchGitError("video decision has already been claimed")
@@ -345,7 +371,7 @@ class VideoReview:
             saved = run_video_inspection(
                 self.repository.path,
                 **args,
-                _index_scope={rows[0]["index_ref"] for rows, _ in self.indexes if rows},
+                _index_scope=indexes,
                 client=self.client,
                 model=self.model,
                 structured=True,
@@ -358,6 +384,7 @@ class VideoReview:
             if observation["asset_id"] != args["asset_id"]:
                 raise ResearchGitError("video tool returned a different asset")
             row.update(observation)
+            self._completed.add(_inspection_signature(args))
             self.frames += args["max_frames"] - inspection["frame_count"]
             self.decodes += (
                 args["max_decodes"] - inspection["preparation"]["decode_operations"]
