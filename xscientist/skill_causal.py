@@ -1,8 +1,8 @@
-"""Randomize Skill exposure within paired, blinded prediction-choice tasks.
+"""Randomize Skill exposure within paired prediction choices or metric reviews.
 
 The experimental units are model calls in pairs, not the samples within a call.
-Labels and scores stay in the verifier. No original result, selection, operational
-health, or scientific approval is updated by this prospective experiment.
+Labels stay local. Only the review task sends aggregate scores to the model.
+Neither task updates results, selection, operational health or approval.
 """
 
 from __future__ import annotations

@@ -24,6 +24,32 @@ from xscientist.video_semantic import _Timeline
 from xscientist.video_vectors import _vector
 
 
+def test_cli_explains_filtered_empty_results(capsys, tmp_path):
+    flags = ["--index", "idx", "--model-dir", "clip", "--repo", str(tmp_path)]
+    empty = dict(results=[], omitted_count=0, limitations="Inspect samples.")
+    frames = dict(
+        **empty,
+        match_count=0,
+        min_score=0.95,
+        filtered_below_min_score=3,
+        score_kind="hybrid",
+    )
+    with patch("xscientist.video_cli.run_video_command", return_value=frames):
+        assert main(["video", "search-deep", "--image", "ref", "--hybrid", *flags]) == 0
+    assert "Frames below hybrid cutoff 0.95  3" in capsys.readouterr().out
+    events = dict(
+        **empty,
+        event_count=0,
+        min_margin=0.05,
+        filtered_for_margin=4,
+        filtered_below_min_score=2,
+    )
+    steps = ["--step", "left", "--step", "right"]
+    with patch("xscientist.video_cli.run_video_command", return_value=events):
+        assert main(["video", "search-events", *steps, *flags]) == 0
+    assert "Samples below score 2  below margin 4" in capsys.readouterr().out
+
+
 class _Collapsed(SideEncoder):
     """A semantic encoder that maps both layouts to the same category."""
 

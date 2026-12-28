@@ -282,6 +282,12 @@ with `next_role`, `reason`, and `missing_inputs`. The coordinator can cite
 prior step IDs in `basis_step_refs`. The harness validates the citations and
 records the exact `handoff_step_refs` seen by each invocation.
 
+On the current main branch, `available_targets` lists delegation targets
+and `available_step_refs` lists valid prior steps. Use
+[`workflow run --auto-repair`](docs/RESEARCH_RUNS.md#run-a-coordinator-led-asset-review)
+to allow one additional coordinator call to correct a recoverable protocol
+error. Both attempts remain in the ledger.
+
 ```bash
 xscientist research workflow contracts --role inspector
 xscientist research run show review-01 --goals --json
@@ -655,7 +661,10 @@ and [find saved video findings for replay](docs/VIDEO_EVIDENCE.md#find-and-repla
 For sampled videos, [index frames with local CLIP](docs/VIDEO_EVIDENCE.md#search-sampled-frames-with-local-clip)
 and [find ordered events across assets](docs/VIDEO_EVIDENCE.md#find-events-in-sampled-video)
 using `research video search-events`. Each match retains its source, region
-and sample timestamps.
+and sample timestamps. For [aligned frame matching](docs/VIDEO_EVIDENCE.md#locate-an-aligned-frame-across-videos),
+`search-deep --hybrid` combines CLIP similarity with color and local structure.
+Ordered deep event search now requires a 0.05 cosine lead by default.
+Use `--min-margin 0` to reproduce the previous behavior.
 
 Use `research skill statistics` to [compare omissions across tasks](docs/RESEARCH_RUNS.md#compare-contributions-across-tasks).
 Preview [role-specific dependency suggestions](docs/RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)
@@ -674,7 +683,11 @@ stays in service until a candidate passes evaluation and explicit selection.
 Use `research skill causal` to [randomize access to a Skill](docs/RESEARCH_RUNS.md#measure-the-effect-of-skill-access-on-prediction-choices)
 and measure the effect on a model's choices between frozen predictions.
 The experiment sends numeric predictions and advisory text to the chosen
-model. Replay the pinned receipt locally with `skill causal-replay`.
+model. To [test scientific result review](docs/RESEARCH_RUNS.md#measure-the-effect-of-a-skill-on-research-result-reviews),
+use `--task metric-audit`. The model receives aggregate measurements
+and drafts with controlled reporting errors. Compare correct reviews,
+missed errors and false alarms. Replay either pinned receipt locally with
+`skill causal-replay`.
 
 ### Offline evolution harness audit
 

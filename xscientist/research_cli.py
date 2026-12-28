@@ -2499,6 +2499,12 @@ def main(
                         f"score={item['score']:.3f}  {item['event_hash']}"
                     )
                 print(f"Events {result['event_count']}  omitted {result['omitted_count']}")
+                if "filtered_for_margin" in result:
+                    print(
+                        f"Samples below score {result['filtered_below_min_score']}  "
+                        f"below margin {result['filtered_for_margin']}  "
+                        f"minimum margin {result['min_margin']}"
+                    )
                 print(_display_text(result["limitations"]))
             elif args.video_command in {"search-semantic", "search-vectors", "search-deep"}:
                 for item in result["results"]:
@@ -2511,6 +2517,11 @@ def main(
                     for ref in item["observation_refs"]:
                         print(f"  Observation  {ref}")
                 print(f"Matches {result['match_count']}  omitted {result['omitted_count']}")
+                if result.get("min_score") is not None and "score_kind" in result:
+                    print(
+                        f"Frames below {result['score_kind']} cutoff {result['min_score']}  "
+                        f"{result['filtered_below_min_score']}"
+                    )
                 print(_display_text(result["limitations"]))
             elif "operation" in result:
                 _print_json(result["operation"])

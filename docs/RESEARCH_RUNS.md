@@ -670,6 +670,44 @@ The Python API exposes `library.causal` and `library.replay_causal`.
 Supply a trusted stateless `responder(role, prompt, request)` and its
 `responder_id` to `library.causal`.
 
+### Measure the effect of a Skill on research result reviews
+
+Use `--task metric-audit` to test whether the same model catches a reporting
+mistake when it can read the Skill. Choose a new private receipt path.
+The default `--task prediction-choice` remains available for row-level decisions.
+
+```bash
+AUDIT="$(mktemp -d)/audit.jsonl"
+xscientist research skill causal --task metric-audit --version "$VERSION" \
+  --attempt "$ATTEMPT" --model "$MODEL" --blocks 8 --out "$AUDIT" --repo ./study --json
+```
+
+Each disjoint block needs at least eight held-out samples. The verifier
+recomputes candidate and baseline scores from the original paired predictions.
+Use a model authorized to receive these aggregate scores, the metric and its
+direction, the sample count, a draft and, in the treatment arm, the Skill text.
+Raw predictions, labels and the answer key stay local.
+
+The verifier introduces a single reporting error in half the drafts (rounded
+down), balancing errors across the candidate, baseline, improvement and
+conclusion fields. The rest stay correct. These are temporary drafts. The
+research records remain unchanged. The model checks each field against the
+displayed evidence, returning `{"issue":"none"}` or the incorrect field name.
+The expected improvement is candidate minus baseline for higher-is-better
+metrics and baseline minus candidate otherwise. A tie means unchanged.
+
+The primary effect measures the difference in the fraction of correctly
+reviewed drafts, including clean drafts. For example, `-0.125` over eight
+pairs means one fewer correct review with the Skill. Check `audit.control`
+and `audit.skill` for missed defects, false alarms on clean drafts and
+incorrect field locations. A high detection recall can coexist with many
+false alarms. The errors are controlled, so this experiment cannot estimate
+how often researchers make mistakes or how much the Skill helped training.
+
+The same paired call order, missing-response rules and offline replay apply.
+Pass `task="metric-audit"` to `library.causal` in Python. Keep the original
+`receipt_hash` for `skill causal-replay`. No result changes Skill selection.
+
 ### Generate a candidate from a failed activation
 
 Enable `--auto-improve` on a selected or automatic workflow to propose a
@@ -783,6 +821,26 @@ xscientist research workflow run evidence-review-01 --repo ./study \
 xscientist research run show evidence-review-01 --repo ./study --goals --json
 ```
 
+For a first delegation the coordinator should return only `action`, `role`,
+`assignment` and `target_ids`. Choose targets from `available_targets`.
+When citing an earlier decision, use up to three entries from
+`available_step_refs` with a `reason`. Omit `basis_step_refs` when that
+list is empty. Source IDs belong in the specialist's evidence fields.
+
+Add `--auto-repair` to `workflow run` or set `auto_repair=True` in Python
+to allow one additional coordinator call across the entire run. The default
+is off. The host can request a correction for malformed JSON, missing or
+unexpected fields, or invalid step references. It reuses the same snapshot
+and handoffs and sends a fixed `repair.issue` and `repair.instruction`.
+The rejected text stays out of the correction prompt. The new decision
+must pass the same scope, dispatch and judgment checks. Private values,
+unauthorized targets and provider errors do not trigger this retry.
+
+Inspect `repairs_used` in the opt-in report, the first call's `response_issue`
+and the corrective call's `repair_of`. The latter links the rejected step in
+the run ledger. Both calls remain visible, including an unsuccessful repair.
+A repaired run can complete while its Skill outcome remains inconclusive.
+
 Use the Python API `xscientist.research_workflow.run_research_workflow` to
 provide a custom model responder. The CLI sends the task, bounded context and
 eligible handoffs to the configured model provider. The output report includes
@@ -811,7 +869,7 @@ role, target scope and visible sources before invoking a specialist.
 | --- | --- | --- |
 | `result.handoff.next_role` | Specialist | Suggested follow-up role for the coordinator |
 | `result.handoff.reason` and `missing_inputs` | Specialist | Explain the follow-up and the assets or information it needs |
-| `basis_step_refs` and `reason` | Coordinator | Optional explicit basis for a decision. The harness resolves each reference against the coordinator's visible `recent` rows. |
+| `basis_step_refs` and `reason` | Coordinator | Optional explicit basis for a decision. The harness resolves each reference against step IDs from visible `recent` rows and video results. |
 | `agent_call.handoff_step_refs` | Harness | Ordered prior step refs supplied in the invocation. The run receipt links these alongside the context snapshot. |
 
 For example, an Inspector can return an observation with its source ID and a

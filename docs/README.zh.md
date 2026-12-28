@@ -204,6 +204,14 @@ VLM 检查受明确的帧数和 Token 预算限制；返回结果在通过既有
 主 Agent 可用 `basis_step_refs` 引用决策所依据的前序步骤。
 Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_refs`。
 
+当前主分支将可委派的 `available_targets` 和可引用的 `available_step_refs` 分开。
+后者为空时省略 `basis_step_refs`。在 `workflow run` 中加上 `--auto-repair` 后，
+主 Agent 遇到 JSON 格式、字段缺失或多余、步骤引用错误时，整次运行最多额外调用一次。
+修复沿用原上下文，委派额度不变。系统会再次校验结果，仍保留失败记录。
+通过 `response_issue`、`repair_of` 和 `repairs_used` 可以追溯两次调用。
+越权目标、隐私违规和模型服务异常不会触发这次重试。
+详见[主 Agent 协议与恢复流程](RESEARCH_RUNS.md#run-a-coordinator-led-asset-review)。
+
 ```bash
 xscientist research workflow contracts --role inspector
 xscientist research run show review-01 --goals --json
@@ -356,6 +364,24 @@ xscientist research skill causal-replay --receipt "$RECEIPT" \
 重复试验未做多重检验校正。请保留私有回执，使用相同研究检查点和选用版本离线复算。
 详见[实验假设与验证方法](RESEARCH_RUNS.md#measure-the-effect-of-skill-access-on-prediction-choices)。
 
+### 测量 Skill 对科研结果审阅的影响
+
+`--task metric-audit` 使用同一检查点的真实预测计算每组指标，再生成待审阅的临时草稿。
+每组至少 8 条样本。半数草稿（向下取整）在候选值、基线值、改善量或结论中植入一处错误。
+模型只收到汇总证据、指标方向、样本数和草稿，实验组额外收到 Skill 正文。
+原始预测、真实标签和标准答案保留在本地。实验不会改写原始记录。
+
+```bash
+AUDIT="$(mktemp -d)/audit.jsonl"
+xscientist research skill causal --task metric-audit --version "$VERSION" \
+  --attempt "$ATTEMPT" --model "$MODEL" --blocks 8 --out "$AUDIT" --repo ./my-study --json
+```
+
+正效应表示启用 Skill 后，正确放行或准确定位错误的草稿占比提高。对照 `audit.control`
+与 `audit.skill` 的 `false_alarms`、`missed_defects` 和 `wrong_field`，可以区分误报、
+漏报和定位错误。此实验衡量受控审阅能力，不能据此推断训练收益或自动升降级。
+可用上面的 `causal-replay` 复算，换成本次回执和对应的哈希。
+
 ### 检索视频中的已有证据
 
 对已经采样的单个资产，可以用[多模态索引](VIDEO_EVIDENCE.md#search-a-multimodal-video-index)
@@ -401,8 +427,16 @@ xscientist research video search-events --step "a red screen" --step "a blue scr
   --max-gap 2 --min-score 0.35 --repo ./my-study --json
 ```
 
+查找同一画面的精确时间点时，可用 `search-deep --hybrid`，传入 `--image` 或
+`--evidence` 加 `--timestamp`。它在原有索引上按 20% 归一化语义相似度、
+40% RGB 一致性和 40% 局部结构相似度排序。`--min-score` 按最终分数过滤。
+混合检索适合构图对齐的画面，大幅裁剪或视角变化会影响结果。每次查询内部复用
+已核验的资产和存储配置，下一次读取仍会复核源文件。
+
 [事件检索](VIDEO_EVIDENCE.md#find-events-in-sampled-video)支持单条查询或 2 至 6 个有序步骤。
 各视频分别匹配后统一排序。不同视频、不同裁剪区域的帧不会拼成一个事件。
+有序深度查询默认要求最佳步骤领先次优步骤至少 0.05。可通过 `filtered_for_margin`
+查看因此被过滤的采样点数量，`--min-margin 0` 恢复旧行为。
 已采样的未命中帧、步骤歧义和超时都会中断匹配。`0.35` 是示例阈值，需按模型与场景校准。
 结果起止时间代表首尾命中帧，区间内仍可能有未观察的内容。
 

@@ -24,6 +24,7 @@ RESEARCH_SMOKE_FILES = (
     "ai_scientist/protocol/schemas/research_run.schema.json",
     "xscientist/private_output.py",
     "xscientist/skill_causal.py",
+    "xscientist/skill_metric_audit.py",
     "xscientist/skill_evidence.py",
     "xscientist/skill_learning.py",
     "xscientist/skill_metrics.py",
@@ -111,12 +112,12 @@ for key, value in learned.items():
 for command, options in (
     (("workflow", "run"), (
         "--requires", "--omit-skill", "--auto-improve", "--learn-dependencies", "--rank-by-outcomes",
-        "--auto-revise-outcomes",
+        "--auto-revise-outcomes", "--auto-repair",
     )),
     (("skill", "retrieve"), ("--requires", "--learn-dependencies", "--rank-by-outcomes")),
     (("skill", "outcomes"), ("--version",)),
     (("skill", "revise-outcomes"), ("--version", "--no-commit")),
-    (("skill", "causal"), ("--version", "--attempt", "--model", "--blocks", "--out")),
+    (("skill", "causal"), ("--version", "--attempt", "--model", "--blocks", "--task", "--out")),
     (("skill", "causal-replay"), ("--receipt", "--receipt-hash")),
     (("skill", "dependencies"), ("--domain", "--study")),
     (("skill", "statistics"), ("--study",)),
@@ -127,8 +128,8 @@ for command, options in (
     (("video", "index-semantic"), ("--asset", "--out")),
     (("video", "search-semantic"), ("--asset", "--index", "--index-hash", "--budget-tokens")),
     (("video", "index-deep"), ("--asset", "--model-dir", "--out")),
-    (("video", "search-deep"), ("--index", "--model-dir", "--image", "--evidence")),
-    (("video", "search-events"), ("--step", "--min-samples", "--max-gap", "--min-score")),
+    (("video", "search-deep"), ("--index", "--model-dir", "--image", "--evidence", "--hybrid", "--min-score")),
+    (("video", "search-events"), ("--step", "--min-samples", "--max-gap", "--min-score", "--min-margin")),
     (("video", "index-vectors"), ("--asset", "--out")),
     (("video", "search-vectors"), ("--index", "--asset", "--image", "--evidence", "--timestamp")),
 ):

@@ -348,13 +348,39 @@ Choose one query form. Keep text within 512 characters and the model's
 token limit. Image and frame queries follow the same input limits and
 source exclusions as `search-vectors`. Check `scores.cosine` and inspect
 the cited `frame_ref`. Even weak matches can rank first. Deep search
-compares the query with image embeddings only. It returns frame locators
-without a saved workflow observation.
+uses image embeddings by default. It returns frame locators without a
+saved workflow observation.
+
+### Locate an aligned frame across videos
+
+If several frames depict the same subject, add `--hybrid` to a reference
+image or exact frame query to distinguish positions and layouts. Choose a
+different target asset to avoid self-matches. Reuse the same deep index.
+
+```bash
+xscientist research video search-deep --evidence "$EVIDENCE_A" --timestamp "$PTS" \
+  --hybrid --asset "$ASSET_B" --index "$DEEP" --index-hash "$INDEX_HASH" \
+  --model-dir "$CLIP" --repo ./study --json
+```
+
+Each match exposes cosine, normalized semantic similarity, RGB agreement
+and local structure. The final score combines 20% `(1 + cosine) / 2`, 40%
+`1 - RGB RMSE / 255` and 40% mean nonnegative SSIM over 8×8 luminance
+blocks of a 32×32 thumbnail. Thumbnails stay in memory during the query.
+Camera motion, cropping or viewpoint changes can reduce the score. Use
+regular deep search for text queries or similar subjects in different layouts.
+
+An optional inclusive `--min-score` cutoff uses the final score in [0, 1]
+for hybrid results or cosine in [-1, 1] for regular search. Check
+`filtered_below_min_score` separately from omissions due to response limits.
 
 Keep the index private. Embeddings can reveal visual information. Save
 the build's `index_hash` separately and pass that trusted value with
 `--index-hash` to reuse embeddings. Otherwise search recomputes them.
 Both paths check the live inventory, source bytes and model identity.
+During one read, repeated frame references share the validated source,
+pointer inventory, object store configuration and verified blobs. A later
+query opens a fresh read and checks the assets again, even for a pinned index.
 Rebuild to a new path after changing samples, model files or preprocessing
 dependencies. The frame limits above also apply to deep indexes, with
 additional caps of 1,048,576 embedding components and 32 MiB per index.
@@ -387,6 +413,14 @@ a gap greater than `--max-gap` (default 2 seconds) ends the run.
   `VECTORS` requires all query terms to match within a single source.
   The deep default is 0.25 cosine similarity. Calibrate the cutoff with
   known matches and counterexamples for your model. The example uses 0.35.
+- For ordered deep queries, `--min-margin` requires the winning step's
+  cosine to beat the strongest different step by at least 0.05 by default.
+  Even a competing step below the cutoff counts. Ambiguous samples break
+  a run. Inspect `filtered_for_margin`, `filtered_below_min_score` and the
+  retained samples' `sources.embedding.margin` and `runner_up_score`.
+  A larger margin can suppress valid events. Set `--min-margin 0` for
+  the earlier score-only behavior. Positive values up to 2 are supported
+  only with multiple deep steps.
 - The event score averages samples within each step and gives each step
   equal weight. `--limit` (1–16, default 4) and `--budget-tokens`
   (1–8192, default 4096) apply to the ranked results. Compare
