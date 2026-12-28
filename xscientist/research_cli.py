@@ -4525,6 +4525,7 @@ def main(
                 responder=_workflow_model_responder(args.model),
                 max_dispatches=args.max_dispatches,
                 record_clock=args.record_clock,
+                responder_id=args.model,
                 trial_skill=args.trial_skill,
                 skill_version=args.skill_version,
                 video_client=video_client,

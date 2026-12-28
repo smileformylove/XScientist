@@ -199,6 +199,41 @@ def test_native_baseline_and_trial_share_the_plan_and_can_be_evaluated(candidate
     )
 
 
+def test_case_identity_excludes_controls_but_paired_workflows_must_match(candidate):
+    library, target, version = candidate
+    ref = version["version_ref"]
+    plans = []
+    for name, budget, model in (
+        ("base", 3, "m1"),
+        ("budget", 4, "m1"),
+        ("model", 3, "m2"),
+    ):
+        run_research_workflow(
+            library.repo.path,
+            run_id=name,
+            task=_TASK,
+            target_ids=[target],
+            responder=lambda *_: {"action": "stop", "reason": "Test plan controls."},
+            max_dispatches=budget,
+            responder_id=model,
+            trial_skill=None if name == "base" else ref,
+        )
+        plans.append(ResearchRunLedger(library.repo).history(name)[0]["payload"])
+        if name != "base":
+            with pytest.raises(ResearchGitError, match="matching controls"):
+                library.evaluate(
+                    ref,
+                    baseline_run="base",
+                    trial_run=name,
+                    split="holdout",
+                    evaluator_id="human:verifier",
+                    commit=False,
+                )
+    assert len({plan["input_hash"] for plan in plans}) == 1
+    assert len({plan["output_hash"] for plan in plans}) == 3
+    assert library.history("calibrate")["event_count"] == 1
+
+
 def test_invalid_modes_and_retired_skills_are_rejected_before_dispatch(candidate):
     library, target, version = candidate
     ref = version["version_ref"]

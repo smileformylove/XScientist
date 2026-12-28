@@ -624,6 +624,7 @@ def run_research_workflow(
     responder: Responder,
     max_dispatches: int = 4,
     record_clock: bool = False,
+    responder_id: str | None = None,
     trial_skill: str | None = None,
     skill_version: str | None = None,
     video_client: Any = None,
@@ -661,7 +662,14 @@ def run_research_workflow(
     if skill_version is not None:
         skill = _skill_context(repository, skill_version, "selected")
     video = None
-    start = {"task": task, "targets": targets, "max_dispatches": max_dispatches}
+    # A case remains the same when the reviewer changes a model or budget.
+    # The separate plan output commits to the controls for a fair comparison.
+    case = {"task": " ".join(task.split()), "targets": targets}
+    controls = {
+        "task_hash": canonical_content_hash(task),
+        "max_dispatches": max_dispatches,
+        "responder_id": responder_id,
+    }
     start_refs = list(targets)
     if video_index_refs and video_model is None and not video_observation_refs:
         raise ResearchGitError(
@@ -680,9 +688,9 @@ def run_research_workflow(
             max_frames=max_video_frames,
             max_decodes=max_video_decodes,
         )
-        start["video"] = video.view(targets)
-        start["video_model"] = video_model
-        start_refs.extend(video_refs(start["video"]))
+        controls["video"] = video.view(targets)
+        controls["video_model"] = video_model
+        start_refs.extend(video_refs(controls["video"]))
     workflow = _Workflow(
         repository,
         run_id,
@@ -704,8 +712,8 @@ def run_research_workflow(
             "workflow-start",
             "plan",
             "completed",
-            start,
-            output_value={"protocol_kind": workflow.protocol},
+            case,
+            output_value={"protocol_kind": workflow.protocol, "controls": controls},
             context_refs=start_refs,
             # Keep the initial task hash comparable to the no-skill baseline.
             skill_trial=_trial(skill, "selected") if skill is not None else None,

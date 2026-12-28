@@ -39,11 +39,12 @@ def _principal(item: dict) -> str:
 def _measure(
     repository: ResearchRepository,
     steps: list[dict],
-    skill: dict,
+    version: dict,
     *,
     trial: bool,
     used_actions: set[str],
 ) -> dict:
+    skill = version["payload"]
     terminal = steps[-1]["payload"]
     if (
         terminal["step_type"] != "stop"
@@ -63,6 +64,23 @@ def _measure(
         payload = step["payload"]
         kind = payload["step_type"]
         activation = payload.get("skill_trial", {})
+        if "agent_call" in payload:
+            # A copied use label alone cannot attribute a workflow invocation.
+            # _check_action also binds these refs to the terminal action.
+            mounted = [
+                ref
+                for ref in payload["context_refs"]
+                if repository.get(ref)["payload"].get("protocol_kind")
+                == "xscientist.skill-event.v1"
+            ]
+            worker = payload["agent_call"]["role"] in {"inspector", "repair_planner"}
+            expected = [version["object_id"]] if trial and worker else []
+            if mounted != expected or bool(expected) != (
+                activation.get("use") == "activated"
+            ):
+                raise ResearchGitError(
+                    "workflow skill activation does not match the consumed version"
+                )
         if activation.get("use") == "activated":
             if (
                 not trial
@@ -207,6 +225,29 @@ def evaluate_skill_pair(
     case_hash = base[0]["payload"]["input_hash"]
     if case_hash != test[0]["payload"]["input_hash"]:
         raise ResearchGitError("skill runs must use the same plan input")
+    control, treatment = base[0]["payload"], test[0]["payload"]
+    if any(
+        step["payload"]["step_id"] == "workflow-start"
+        or "agent_call" in step["payload"]
+        for trace in (base, test)
+        for step in trace
+    ):
+        selection = {
+            "skill_id": skill["skill_id"],
+            "skill_artifact_hash": skill["skill_artifact_hash"],
+            "use": "selected",
+        }
+        if (
+            control["step_id"] != "workflow-start"
+            or treatment["step_id"] != "workflow-start"
+            or control["output_hash"] != treatment["output_hash"]
+            or control["context_refs"] != treatment["context_refs"]
+            or "skill_trial" in control
+            or treatment.get("skill_trial") != selection
+        ):
+            raise ResearchGitError(
+                "paired workflows require matching controls and a pinned trial"
+            )
     source = ledger.history(skill["source_run_id"])
     if (
         [s["object_id"] for s in source] != skill["step_refs"]
@@ -219,9 +260,11 @@ def evaluate_skill_pair(
             repository.get(ref)["payload"]["action_id"] for ref in skill["action_refs"]
         }
         before = _measure(
-            repository, base, skill, trial=False, used_actions=used_actions
+            repository, base, stored, trial=False, used_actions=used_actions
         )
-        after = _measure(repository, test, skill, trial=True, used_actions=used_actions)
+        after = _measure(
+            repository, test, stored, trial=True, used_actions=used_actions
+        )
         pair = {
             "case_hash": case_hash,
             "baseline_run": baseline_run,
