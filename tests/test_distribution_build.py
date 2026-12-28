@@ -15,6 +15,7 @@ from tools.build_distribution import GENERATED_TARGETS, REPOSITORY_ROOT
 from tools.check_distribution import (
     ISOLATED_WHEEL_SMOKE_TIMEOUT_SECONDS,
     RESEARCH_CLI_SMOKE,
+    RESEARCH_SMOKE_FILES,
     smoke_install,
 )
 
@@ -36,6 +37,8 @@ class DistributionBuildTests(unittest.TestCase):
         install_command = run.call_args_list[0].args[0]
         self.assertNotIn("--no-deps", install_command)
         self.assertIn("--target", install_command)
+        script = run.call_args_list[1].args[0][2]
+        compile(script, "<isolated wheel smoke>", "exec")
         self.assertEqual(
             run.call_args_list[1].kwargs["timeout"],
             ISOLATED_WHEEL_SMOKE_TIMEOUT_SECONDS,
@@ -143,6 +146,7 @@ class DistributionBuildTests(unittest.TestCase):
                 archive.extractall(install_root)
 
             required = {
+                *RESEARCH_SMOKE_FILES,
                 "xscientist/__init__.py",
                 "xscientist/cli.py",
                 "xscientist/onboarding.py",
@@ -215,7 +219,6 @@ class DistributionBuildTests(unittest.TestCase):
                 "ai_scientist/protocol/schemas/exploration_audit.schema.json",
                 "ai_scientist/protocol/schemas/research_rollout.schema.json",
                 "ai_scientist/protocol/schemas/research_rollout_audit.schema.json",
-                "ai_scientist/protocol/schemas/research_run.schema.json",
                 "ai_scientist/protocol/schemas/research_agent_workflow.schema.json",
                 "ai_scientist/protocol/schemas/ara_asset_assessment.schema.json",
                 "ai_scientist/utils/ara_assessment.py",
@@ -438,6 +441,7 @@ class DistributionBuildTests(unittest.TestCase):
                 "sdist should retain repository-only validation",
             )
             for source_asset in (
+                *RESEARCH_SMOKE_FILES,
                 "CHANGELOG.md",
                 "CITATION.cff",
                 ".github/CODE_OF_CONDUCT.md",

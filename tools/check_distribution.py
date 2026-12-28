@@ -20,36 +20,80 @@ if str(REPOSITORY_ROOT) not in sys.path:
 from tools.engineering_checks import _project_version  # noqa: E402
 
 ISOLATED_WHEEL_SMOKE_TIMEOUT_SECONDS = 120
+RESEARCH_SMOKE_FILES = (
+    "ai_scientist/protocol/schemas/research_run.schema.json",
+    "xscientist/skill_learning.py",
+    "xscientist/skill_reflection.py",
+    "xscientist/skill_statistics.py",
+    "xscientist/video_semantic.py",
+)
 
 # Run the same offline checks against pip's install target and the wheel
 # extracted by the build test. No repository, model or optional extra needed.
 RESEARCH_CLI_SMOKE = """
 import contextlib
 import io
+from ai_scientist.protocol.schemas import schema_validator
 from xscientist.cli import main as cli_main
+from xscientist.skill_cli import parse_studies
 from xscientist.skill_contribution import evaluate_skill_contribution
 from xscientist.skill_graph import parse_requirements
 from xscientist.skill_improvement import revise
+from xscientist.skill_learning import learn_skill_dependencies
 from xscientist.skill_library import SkillLibrary
+from xscientist.skill_reflection import reflect_skill
 from xscientist.skill_semantic import concept_similarity, terms
+from xscientist.skill_statistics import aggregate_skill_contributions
 from xscientist.video_catalog import search_video_observations
+from xscientist.video_semantic import index_video_semantic, search_video_semantic
 
 assert all(callable(item) for item in (
     SkillLibrary.improve, SkillLibrary.contribution, revise,
     evaluate_skill_contribution, search_video_observations,
+    SkillLibrary.dependencies, SkillLibrary.reflect, SkillLibrary.statistics,
+    learn_skill_dependencies, reflect_skill, aggregate_skill_contributions,
+    index_video_semantic, search_video_semantic,
 ))
+assert parse_studies(["full=left", "full=right"]) == {"full": ["left", "right"]}
 first, second, third = ("rso-" + char * 16 for char in "abc")
 assert parse_requirements([f"{second}={first}", f"{third}={second}"]) == {
     second: [first], third: [second],
 }
 assert concept_similarity(terms("timeline"), terms("video"), set()) > 0
 
+run_validator = schema_validator("research_run")
+hash_value = "sha256:" + "a" * 64
+controls = {
+    "versions": {"inspector": [first, second], "repair_planner": []},
+    "requires": {}, "base_hash": hash_value, "responder_bound": True,
+}
+plan = {
+    "protocol_kind": "xscientist.research-run.v1", "run_id": "smoke",
+    "sequence": 0, "step_id": "workflow-start", "step_type": "plan",
+    "status": "completed", "input_hash": hash_value, "output_hash": hash_value,
+    "action_ref": None, "context_refs": [], "requires_human": False,
+    "next_action": None, "step_hash": hash_value, "skill_mode": "automatic",
+}
+learned = {
+    "role_requires": {"inspector": {second: [first]}, "repair_planner": {}},
+    "dependency_hash": hash_value,
+}
+run_validator.validate(dict(plan, skill_controls=controls))
+run_validator.validate(dict(plan, skill_controls={**controls, **learned}))
+for key, value in learned.items():
+    assert not run_validator.is_valid(dict(plan, skill_controls={**controls, key: value}))
+
 for command, options in (
-    (("workflow", "run"), ("--requires", "--omit-skill", "--auto-improve")),
-    (("skill", "retrieve"), ("--requires",)),
+    (("workflow", "run"), ("--requires", "--omit-skill", "--auto-improve", "--learn-dependencies")),
+    (("skill", "retrieve"), ("--requires", "--learn-dependencies")),
+    (("skill", "dependencies"), ("--domain", "--study")),
+    (("skill", "statistics"), ("--study",)),
+    (("skill", "reflect"), ("--version", "--run")),
     (("skill", "contribution"), ("--full-run", "--ablated-run")),
     (("skill", "improve"), ("--version", "--run")),
     (("video", "observations"), ("--query",)),
+    (("video", "index-semantic"), ("--asset", "--out")),
+    (("video", "search-semantic"), ("--asset", "--index", "--index-hash", "--budget-tokens")),
 ):
     help_output = io.StringIO()
     with contextlib.redirect_stdout(help_output):
@@ -94,6 +138,7 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
                 errors.append("wheel Requires-Python must remain >=3.10")
 
         required_wheel = {
+            *RESEARCH_SMOKE_FILES,
             "xscientist/__init__.py",
             "xscientist/cli.py",
             "ai_scientist/protocol/SPEC.md",
@@ -178,7 +223,6 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "ai_scientist/protocol/schemas/research_rollout.schema.json",
             "ai_scientist/protocol/schemas/research_rollout_audit.schema.json",
             "ai_scientist/protocol/schemas/research_action.schema.json",
-            "ai_scientist/protocol/schemas/research_run.schema.json",
             "ai_scientist/protocol/schemas/research_agent_workflow.schema.json",
             "ai_scientist/protocol/schemas/ara_asset_assessment.schema.json",
             "ai_scientist/utils/ara_assessment.py",
@@ -206,6 +250,7 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
     required_sdist = {
         root_prefix + relative
         for relative in (
+            *RESEARCH_SMOKE_FILES,
             "CHANGELOG.md",
             "CITATION.cff",
             "LICENSE",
@@ -368,11 +413,21 @@ assert demo_exit == 0
 assert demo["provider_used"] is False and demo["network_used"] is False
 assert demo["cost_usd"] == 0.0 and demo["dag"]["integrity_ok"] is True
 assert demo["autopilot_fixture"]["resumable"] is True
-for skill_args in (["list"], ["retrieve", "--domain", "samples", "--task", "check data"]):
+def demo_skill(*skill_args):
     skill_output = io.StringIO()
     with contextlib.redirect_stdout(skill_output):
         assert cli_main(["research", "skill", *skill_args, "--json", "--repo", str(demo_root)]) == 0
-    assert json.loads(skill_output.getvalue())["skills"] == []
+    return json.loads(skill_output.getvalue())
+
+assert demo_skill("list")["skills"] == []
+retrieve = ("retrieve", "--domain", "samples", "--task", "check data")
+assert demo_skill(*retrieve)["skills"] == []
+dependencies = demo_skill("dependencies", "--domain", "samples")
+assert dependencies == SkillLibrary(ResearchRepository(demo_root)).dependencies(domain="samples")
+assert dependencies["role_requires"] == {"inspector": {}, "repair_planner": {}}
+assert not dependencies["causal_claim"] and not dependencies["automatic_promotion_allowed"]
+preview = demo_skill(*retrieve, "--learn-dependencies")
+assert preview["skills"] == [] and preview["dependency_hash"] == dependencies["report_hash"]
 status_output = io.StringIO()
 with contextlib.redirect_stdout(status_output):
     status_exit = cli_main(["status", str(demo_root), "--json"])
