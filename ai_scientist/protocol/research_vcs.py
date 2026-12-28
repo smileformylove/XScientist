@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
 from jsonschema import ValidationError, validate as validate_json
+from jsonschema.exceptions import best_match
 
 from .canonical_json import canonical_content_hash
 from .hashing import content_hash
@@ -1567,6 +1568,14 @@ def _discovery_protocol_issues(kind: str, payload: Mapping[str, Any]) -> list[st
     return issues
 
 
+def _validate_record_schema(kind: str, value: dict[str, Any]) -> None:
+    """Validate ledger records without rechecking the published schema per row."""
+    # Preserve jsonschema.validate's diagnostic choice for multi-error records.
+    error = best_match(schema_validator(kind).iter_errors(value))
+    if error is not None:
+        raise error
+
+
 def research_payload_issues(
     kind: str,
     payload: Mapping[str, Any],
@@ -1701,7 +1710,7 @@ def research_payload_issues(
             if action_hash != expected:
                 issues.append("research_action action_hash mismatch")
         try:
-            validate_json(dict(payload), load_schema("research_action"))
+            _validate_record_schema("research_action", dict(payload))
         except ValidationError as exc:
             issues.append(f"research_action schema invalid: {exc.message}")
     issues.extend(_discovery_protocol_issues(normalized_kind, payload))
@@ -1716,7 +1725,7 @@ def research_payload_issues(
             issues.append(f"research_rollout schema invalid: {exc.message}")
     if normalized_kind in RUN_RESEARCH_OBJECT_KINDS:
         try:
-            validate_json(dict(payload), load_schema("research_run"))
+            _validate_record_schema("research_run", dict(payload))
         except ValidationError as exc:
             issues.append(f"research run step is invalid at {exc.json_path}")
         else:
@@ -2102,7 +2111,7 @@ def build_research_object(
     }
     result["envelope_hash"] = content_hash(_envelope_payload(result))
     try:
-        validate_json(result, load_schema("research_object"))
+        _validate_record_schema("research_object", result)
     except ValidationError as exc:
         raise ResearchObjectError(f"invalid research object: {exc.message}") from exc
     return result
@@ -2115,7 +2124,7 @@ def validate_research_object(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise ResearchObjectError("research object must be a mapping")
     result = deepcopy(dict(payload))
     try:
-        validate_json(result, load_schema("research_object"))
+        _validate_record_schema("research_object", result)
     except ValidationError as exc:
         raise ResearchObjectError(f"invalid research object: {exc.message}") from exc
     semantic_profile = result.get("semantic_profile")
