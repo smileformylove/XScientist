@@ -804,7 +804,6 @@ def _build_video_evidence_pack(
                     ref["artifact_hash"],
                 )
             )
-    matched_refs = set()
     items, seen = [], set()
     core = {
         "protocol_kind": "xscientist.video-evidence-pack.v1",
@@ -836,6 +835,16 @@ def _build_video_evidence_pack(
         seen.add(item["object_id"])
         payload = item["payload"]
         asset = _video_evidence(repository, item, artifacts)
+        candidates = [
+            frame
+            for frame in payload["frames"]
+            if requested_refs is None
+            or (item["object_id"], frame["timestamp_seconds"], frame["artifact_hash"])
+            in requested_refs
+        ]
+        if not candidates:
+            # Unrequested annotations must not use the selected frames' budget.
+            continue
         row = {
             "evidence_id": item["object_id"],
             "source_id": asset["object_id"],
@@ -851,23 +860,7 @@ def _build_video_evidence_pack(
             items.pop()
             continue
         artifacts.path(payload["source_content_hash"])
-        candidates = []
-        for frame in payload["frames"]:
-            ref = (
-                item["object_id"],
-                frame["timestamp_seconds"],
-                frame["artifact_hash"],
-            )
-            if requested_refs is None or ref in requested_refs:
-                candidates.append(frame)
-            if requested_refs is not None and ref in requested_refs:
-                matched_refs.add(ref)
-        queues.append(_temporal_priority(candidates) if candidates else [])
-
-    if requested_refs is not None and requested_refs != matched_refs:
-        raise _VideoFrameSelectionError(
-            "exact frame references are absent from the supplied video evidence or context budget"
-        )
+        queues.append(_temporal_priority(candidates))
 
     included: set[tuple[Any, ...]] = set()
     # Allocate one frame per evidence per round, spreading each interval over time.
@@ -893,6 +886,17 @@ def _build_video_evidence_pack(
     # A row with no submitted image must not disclose another source's
     # observations or influence a response attributed to the remaining sources.
     items[:] = [row for row in items if row["frames"]]
+    # Check the final manifest after both limits. Multiple evidence IDs may
+    # share one image but each requested reference must still be attributable.
+    if requested_refs is not None and requested_refs != {
+        (row["evidence_id"], frame["timestamp_seconds"], frame["artifact_hash"])
+        for row in items
+        for frame in row["frames"]
+    }:
+        raise _VideoFrameSelectionError(
+            "exact frame references are absent from the supplied video evidence "
+            "or exceed the frame or context budget"
+        )
     for row in items:
         row["frames"].sort(key=lambda frame: frame["timestamp_seconds"])
     core.update(omitted_evidence_count=len(seen) - len(items))
