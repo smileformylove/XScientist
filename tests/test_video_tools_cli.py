@@ -117,3 +117,35 @@ def test_timeline(capsys):
         )
     run.assert_called_once_with(".", "asset", commit=False)
     assert json.loads(capsys.readouterr().out)["operation"] == operation
+
+
+def test_focus_and_crop_routing(capsys):
+    roi = {"x": 0.25, "y": 0.0, "width": 0.5, "height": 1.0}
+    common = ["--roi", "0.25", "0", ".5", "1", "--json"]
+    with patch(
+        "xscientist.video_crops.crop_video_evidence", return_value={"ok": True}
+    ) as crop:
+        assert main(["video", "crop", "--evidence", "ev", "--no-commit", *common]) == 0
+        crop.assert_called_once_with(".", "ev", roi=roi, commit=False)
+    assert json.loads(capsys.readouterr().out) == {"ok": True}
+    with patch(
+        "xscientist.video_planning.plan_video_inspection", return_value={"actions": []}
+    ) as plan:
+        assert (
+            main(
+                [
+                    "video",
+                    "plan",
+                    "flash",
+                    "--asset",
+                    "asset",
+                    "--event-index",
+                    "idx",
+                    *common,
+                ]
+            )
+            == 0
+        )
+        assert plan.call_args.kwargs["event_index_id"] == "idx"
+        assert plan.call_args.kwargs["roi"] == roi
+    assert json.loads(capsys.readouterr().out) == {"actions": []}

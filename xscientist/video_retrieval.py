@@ -21,7 +21,7 @@ from .research_git import ResearchGitError
 from .research_vcs import ResearchRepository
 from .video_evidence import (
     TIME_ORIGIN,
-    VIDEO_EVIDENCE_PROTOCOL,
+    VIDEO_EVIDENCE_PROTOCOLS,
     _VideoArtifacts,
     _asset,
     _number,
@@ -216,6 +216,7 @@ def search_video_evidence(
     end_seconds: float | None = None,
     limit: int = 8,
     _artifacts: _VideoArtifacts | None = None,
+    _index_scope: set[str] | None = None,
 ) -> dict[str, Any]:
     """Retrieve timed source text and observations, retaining support and refutation."""
     if not isinstance(query, str) or not query.strip() or len(query) > 512:
@@ -282,6 +283,11 @@ def search_video_evidence(
                         "stream_index", payload.get("selector", {}).get("stream_index")
                     ),
                     "time_origin": TIME_ORIGIN,
+                    **(
+                        {"region": payload["selector"]["region"]}
+                        if "region" in payload.get("selector", {})
+                        else {}
+                    ),
                 },
                 "locator": _locator(payload["source_content_hash"], begin, finish),
                 "text": text,
@@ -300,12 +306,12 @@ def search_video_evidence(
     for item in _video_objects(repository, "evidence"):
         payload = item["payload"]
         if (
-            payload.get("protocol_kind") != VIDEO_EVIDENCE_PROTOCOL
+            payload.get("protocol_kind") not in VIDEO_EVIDENCE_PROTOCOLS
             or item["state"] not in {"completed", "verified", "promoted"}
             or (selected and payload["source_id"] not in selected)
         ):
             continue
-        _video_evidence(repository, item)
+        _video_evidence(repository, item, artifacts)
         artifacts.path(payload["source_content_hash"])
         selector = payload["selector"]
         consider(
@@ -321,6 +327,7 @@ def search_video_evidence(
         payload = item["payload"]
         if (
             payload.get("protocol_kind") != VIDEO_TEXT_PROTOCOL
+            or (_index_scope is not None and item["object_id"] not in _index_scope)
             or item["state"] not in {"completed", "verified", "promoted"}
             or (selected and payload["source_id"] not in selected)
         ):

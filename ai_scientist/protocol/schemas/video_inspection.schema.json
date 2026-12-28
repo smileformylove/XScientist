@@ -26,6 +26,24 @@
           "source_id": {"type": "string", "pattern": "^rso-[0-9a-f]+$"},
           "source_content_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
           "stream_index": {"type": "integer", "minimum": 0},
+          "region": {
+            "type": "object", "additionalProperties": false,
+            "required": ["coordinate_space", "parent_evidence_id", "roi"],
+            "properties": {
+              "coordinate_space": {"const": "normalized_sampled_frame_top_left"},
+              "parent_evidence_id": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
+              "roi": {
+                "type": "object", "additionalProperties": false,
+                "required": ["x", "y", "width", "height"],
+                "properties": {
+                  "x": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+                  "y": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+                  "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+                  "height": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+                }
+              }
+            }
+          },
           "frames": {
             "type": "array", "minItems": 1, "maxItems": 16,
             "items": {

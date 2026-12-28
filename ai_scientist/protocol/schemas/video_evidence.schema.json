@@ -2,10 +2,23 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xscientist.io/protocol/research-vcs.v1/video_evidence.schema.json",
   "title": "XScientist Timestamped Video Evidence",
+  "if": {"properties": {"protocol_kind": {"const": "xscientist.video-evidence.v1"}}},
+  "then": {
+    "properties": {
+      "selector": {"properties": {"region": false}},
+      "sampling": {"properties": {"policy": {"const": "uniform_first_frame_at_or_after"}}}
+    }
+  },
+  "else": {
+    "anyOf": [
+      {"properties": {"selector": {"required": ["region"]}}},
+      {"properties": {"sampling": {"properties": {"policy": {"const": "explicit_first_frame_at_or_after"}}}}}
+    ]
+  },
   "type": "object",
   "required": ["protocol_kind", "result", "source_id", "source_content_hash", "selector", "frames", "sampling", "artifact_hashes", "verification_status", "evidence_hash"],
   "properties": {
-    "protocol_kind": {"const": "xscientist.video-evidence.v1"},
+    "protocol_kind": {"enum": ["xscientist.video-evidence.v1", "xscientist.video-evidence.v2"]},
     "result": {"type": "string", "minLength": 1, "maxLength": 10000},
     "source_id": {"type": "string", "pattern": "^rso-[0-9a-f]+$"},
     "source_content_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
@@ -18,7 +31,25 @@
         "start_seconds": {"type": "number", "minimum": 0},
         "end_seconds": {"type": "number", "exclusiveMinimum": 0},
         "stream_index": {"type": "integer", "minimum": 0},
-        "time_origin": {"const": "first_decoded_video_frame"}
+        "time_origin": {"const": "first_decoded_video_frame"},
+        "region": {
+          "type": "object", "additionalProperties": false,
+          "required": ["coordinate_space", "parent_evidence_id", "roi"],
+          "properties": {
+            "coordinate_space": {"const": "normalized_sampled_frame_top_left"},
+            "parent_evidence_id": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
+            "roi": {
+              "type": "object", "additionalProperties": false,
+              "required": ["x", "y", "width", "height"],
+              "properties": {
+                "x": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+                "y": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+                "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+                "height": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+              }
+            }
+          }
+        }
       },
       "additionalProperties": false
     },
@@ -38,7 +69,7 @@
       "type": "object",
       "required": ["policy", "requested_seconds", "max_dimension", "decoder_version"],
       "properties": {
-        "policy": {"const": "uniform_first_frame_at_or_after"},
+        "policy": {"enum": ["uniform_first_frame_at_or_after", "explicit_first_frame_at_or_after"]},
         "requested_seconds": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "number", "minimum": 0}},
         "max_dimension": {"const": 768},
         "decoder_version": {"type": "string", "minLength": 1, "maxLength": 256}

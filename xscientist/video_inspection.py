@@ -166,6 +166,11 @@ def inspect_video_evidence(
                 "source_id": item["source_id"],
                 "source_content_hash": item["source_content_hash"],
                 "stream_index": item["selector"]["stream_index"],
+                **(
+                    {"region": item["selector"]["region"]}
+                    if "region" in item["selector"]
+                    else {}
+                ),
                 "frames": item["frames"],
             }
         )
@@ -243,6 +248,16 @@ def inspect_video_evidence(
     return saved
 
 
+def inspection_regions(inspection: Mapping[str, Any]) -> dict[str, Any]:
+    """Expose spatial scope alongside findings, including on offline replay."""
+    regions = [
+        {"evidence_id": item["evidence_id"], **item["region"]}
+        for item in inspection["items"]
+        if "region" in item
+    ]
+    return {"regions": regions} if regions else {}
+
+
 def _inspection_key(item: dict[str, Any], frame: dict[str, Any]) -> tuple[Any, ...]:
     return (
         item["source_content_hash"],
@@ -270,13 +285,14 @@ def _validate_inspection(
         raise ResearchGitError("invalid video inspection: " + "; ".join(issues))
     for item in payload["items"]:
         evidence = repository.get(item["evidence_id"])
-        _video_evidence(repository, evidence)
+        _video_evidence(repository, evidence, artifacts)
         source = evidence["payload"]
         if (
             source["evidence_hash"] != item["evidence_hash"]
             or source["source_id"] != item["source_id"]
             or source["source_content_hash"] != item["source_content_hash"]
             or source["selector"]["stream_index"] != item["stream_index"]
+            or source["selector"].get("region") != item.get("region")
             or any(frame not in source["frames"] for frame in item["frames"])
             or {"type": "derived_from", "target": item["evidence_id"]}
             not in record["relations"]

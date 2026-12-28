@@ -17,6 +17,7 @@ VIDEO_PROTOCOLS = {
         "source_hash",
     ),
     "xscientist.video-evidence.v1": ("evidence", "video_evidence", "evidence_hash"),
+    "xscientist.video-evidence.v2": ("evidence", "video_evidence", "evidence_hash"),
     "xscientist.video-text-index.v1": (
         "source_snapshot",
         "video_text_index",
@@ -153,11 +154,30 @@ def video_payload_issues(kind: str, payload: Mapping[str, Any]) -> list[str]:
         issues.append("video evidence frames must be inside an ordered interval")
     if times != sorted(set(times)) or requested != sorted(set(requested)):
         issues.append("video evidence timestamps must be strictly increasing")
-    if requested != [
+    region = payload["selector"].get("region")
+    if region:
+        from fractions import Fraction
+
+        roi = region["roi"]
+        if any(
+            Fraction(str(roi[axis])) + Fraction(str(roi[size])) > 1
+            for axis, size in (("x", "width"), ("y", "height"))
+        ):
+            issues.append("video region lies outside the sampled frame")
+    uniform = payload["sampling"]["policy"] == "uniform_first_frame_at_or_after"
+    if uniform and requested != [
         start + (end - start) * index / len(requested)
         for index in range(len(requested))
     ]:
         issues.append("video evidence sampling policy mismatch")
+    if not uniform and any(
+        not any(
+            (i == 0 or times[i - 1] < target) and target <= time + 1e-9
+            for target in requested
+        )
+        for i, time in enumerate(times)
+    ):
+        issues.append("video frame has no corresponding explicit target")
     if len(times) > len(requested):
         issues.append("video evidence exceeds the requested frame count")
     expected_artifacts = {

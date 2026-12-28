@@ -105,10 +105,14 @@ def _is_sha256(value: Any) -> bool:
 
 def _summary(item: Mapping[str, Any]) -> str:
     payload = item.get("payload") or {}
-    if payload.get("protocol_kind") == "xscientist.video-evidence.v1":
+    if payload.get("protocol_kind") in (
+        "xscientist.video-evidence.v1",
+        "xscientist.video-evidence.v2",
+    ):
         selector = payload.get("selector") or {}
         return (
             f"Video [{selector.get('start_seconds')}, {selector.get('end_seconds')})s: "
+            + ("Cropped region. " if "region" in selector else "")
             + str(payload.get("result") or "")[:160]
         )
     for key in (
@@ -214,12 +218,20 @@ def _localize_evidence(
         result["evidence_slice"] = truncate_text_to_tokens(matches[0][2], 48)
         result["evidence_locator"] = matches[0][1]
         payload = item.get("payload") or {}
-        if payload.get("protocol_kind") == "xscientist.video-evidence.v1":
+        if payload.get("protocol_kind") in (
+            "xscientist.video-evidence.v1",
+            "xscientist.video-evidence.v2",
+        ):
             selector = payload["selector"]
             result["evidence_locator"] = (
                 f"video:{payload['source_content_hash']}"
                 f"#t={selector['start_seconds']},{selector['end_seconds']}"
             )
+            if "region" in selector:
+                roi = selector["region"]["roi"]
+                result["evidence_locator"] += "&roi=" + ",".join(
+                    str(roi[key]) for key in ("x", "y", "width", "height")
+                )
     return result
 
 

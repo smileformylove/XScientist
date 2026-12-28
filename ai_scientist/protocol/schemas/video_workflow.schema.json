@@ -7,6 +7,16 @@
   "$defs": {
     "id": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
     "text": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"},
+    "video_roi": {
+      "type": "object", "additionalProperties": false,
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+        "y": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+        "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "height": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+      }
+    },
     "video_arguments": {
       "type": "object", "additionalProperties": false,
       "required": ["asset_id", "query", "start_seconds", "end_seconds", "max_frames", "max_decodes"],
@@ -14,6 +24,8 @@
         "asset_id": {"$ref": "#/$defs/id"},
         "target_id": {"$ref": "#/$defs/id"},
         "query": {"$ref": "#/$defs/text"},
+        "event_index_id": {"$ref": "#/$defs/id"},
+        "roi": {"$ref": "#/$defs/video_roi"},
         "start_seconds": {"type": "number", "minimum": 0},
         "end_seconds": {"type": "number", "exclusiveMinimum": 0},
         "max_frames": {"type": "integer", "minimum": 1, "maximum": 16},
@@ -63,6 +75,19 @@
         "observation_ref": {"$ref": "#/$defs/id"},
         "findings": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/video_finding"}},
         "gaps": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/text"}},
+        "regions": {
+          "type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["evidence_id", "coordinate_space", "parent_evidence_id", "roi"],
+            "properties": {
+              "evidence_id": {"$ref": "#/$defs/id"},
+              "coordinate_space": {"const": "normalized_sampled_frame_top_left"},
+              "parent_evidence_id": {"$ref": "#/$defs/id"},
+              "roi": {"$ref": "#/$defs/video_roi"}
+            }
+          }
+        },
         "sampled_seconds": {
           "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
           "items": {"type": "number", "minimum": 0}

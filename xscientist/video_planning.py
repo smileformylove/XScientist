@@ -12,7 +12,8 @@ from .research_git import ResearchGitError
 from .research_vcs import ResearchRepository
 from .video_evidence import (
     TIME_ORIGIN,
-    VIDEO_EVIDENCE_PROTOCOL,
+    VIDEO_EVIDENCE_PROTOCOLS,
+    _cached_frame_derivation,
     _VideoArtifacts,
     _asset,
     _frame_limit,
@@ -36,8 +37,21 @@ def plan_video_inspection(
     max_frames: int = 8,
     max_decodes: int = 4,
     target_id: str | None = None,
+    event_index_id: str | None = None,
+    roi: dict[str, float] | None = None,
+    _index_scope: set[str] | None = None,
 ) -> dict[str, Any]:
     """Recommend bounded tool actions; never decode, call a provider or mutate."""
+    if roi is not None:
+        from .video_region import normalize_roi
+
+        roi = normalize_roi(roi)
+    if (
+        event_index_id is not None
+        and _index_scope is not None
+        and event_index_id not in _index_scope
+    ):
+        raise ResearchGitError("event index is outside the authorized video indexes")
     _frame_limit(max_frames)
     if type(max_decodes) is not int or not 0 <= max_decodes <= 8:
         raise ResearchGitError("max_decodes must be between 0 and 8")
@@ -64,13 +78,15 @@ def plan_video_inspection(
         end_seconds=end,
         limit=8,
         _artifacts=artifacts,
+        _index_scope=_index_scope,
     )
     artifacts.path(source["content_hash"])
     available: dict[tuple[Any, ...], dict[str, Any]] = {}
     for item in _video_objects(repository, "evidence"):
         payload = item["payload"]
         if (
-            payload.get("protocol_kind") != VIDEO_EVIDENCE_PROTOCOL
+            payload.get("protocol_kind") not in VIDEO_EVIDENCE_PROTOCOLS
+            or "region" in payload["selector"]
             or payload["source_id"] != asset["object_id"]
             or item["state"] not in {"completed", "verified", "promoted"}
         ):
@@ -92,6 +108,141 @@ def plan_video_inspection(
         if start <= frame["timestamp_seconds"] < end
     }
 
+    event = None
+    if event_index_id is not None:
+        from .video_cues import video_cues
+        from .video_focus import event_sampling
+
+        cues, total = video_cues(
+            repository,
+            event_index_id,
+            [asset["object_id"]],
+            artifacts,
+            query=query,
+            start=start,
+            end=end,
+            limit=16,
+        )
+        hits = [
+            row
+            for row in retrieval["results"]
+            if target_id is not None and row["relations"]
+        ]
+        sampling = event_sampling(
+            cues, start=start, end=end, max_frames=max_frames, relations=hits
+        )
+        targets = sampling["target_seconds"]
+        event = {
+            "event_index_id": cues[0]["index_ref"],
+            **sampling,
+            "omitted_segments": total - len(sampling["selected_segments"]),
+        }
+        selector = {
+            "start_seconds": start,
+            "end_seconds": end,
+            "time_origin": TIME_ORIGIN,
+            "stream_index": source["media"]["stream_index"],
+        }
+        # Reuse the exact schedule, including targets that collapsed to one PTS.
+        # Density-based matching could replace a flash with a nearby dark frame.
+        cached = _cached_frame_derivation(
+            repository, asset, selector, targets, artifacts, explicit=True
+        )
+        action = {
+            **event,
+            "asset_id": asset["object_id"],
+            "source_content_hash": source["content_hash"],
+            "max_frames": len(targets),
+            "start_seconds": start,
+            "end_seconds": end,
+            "cue_ids": [event["event_index_id"], *(hit["object_id"] for hit in hits)],
+            "reason": "Inspect ranked source events and neighboring sampled points.",
+        }
+        if cached:
+            action.update(
+                tool="inspect_existing_evidence",
+                evidence_ids=[cached["object_id"]],
+                frame_refs=[
+                    {"evidence_id": cached["object_id"], **row}
+                    for row in cached["payload"]["frames"]
+                ],
+            )
+        else:
+            action.update(tool="sample_interval", evidence_ids=[])
+        actions = [action] if cached or max_decodes else []
+        decodes = int(bool(actions) and not cached)
+        omitted = int(not actions)
+    else:
+        actions, decodes, omitted = _uniform_actions(
+            retrieval,
+            start,
+            end,
+            target_id,
+            max_frames,
+            max_decodes,
+            available,
+            asset,
+            artifacts,
+        )
+
+    report = {
+        "protocol_kind": "xscientist.video-inspection-plan.v1",
+        "asset_id": asset["object_id"],
+        "source_content_hash": source["content_hash"],
+        "query": query,
+        "selector": {
+            "start_seconds": start,
+            "end_seconds": end,
+            "time_origin": TIME_ORIGIN,
+            "stream_index": source["media"]["stream_index"],
+        },
+        "retrieval_hash": retrieval["search_hash"],
+        "retrieval_cues": retrieval["results"],
+        "actions": actions,
+        "max_frames": max_frames,
+        "planned_frames": sum(row["max_frames"] for row in actions),
+        "max_decodes": max_decodes,
+        "planned_decodes": decodes,
+        "omitted_windows": omitted,
+        "available_point_count": len(available),
+        "previously_submitted_point_count": len(responded),
+        "prior_response_receipts": [row["object_id"] for row in prior],
+        "omitted_prior_receipts": omitted_receipts,
+        "temporal_pair_budget_available": bool(actions)
+        and all(row["max_frames"] >= 2 for row in actions),
+        "continuous_coverage_established": False,
+        "audio_inspected": False,
+        "policy": "retrieval_then_temporal_density.v1",
+        "limitations": "Plans are read-only recommendations. Text cues are unverified; decoded points and prior provider submissions do not prove comprehension or continuous coverage. Pass exact frame_refs when inspecting an existing-evidence action.",
+    }
+    if event is not None:
+        report.update(
+            protocol_kind="xscientist.video-inspection-plan.v2",
+            policy="ranked_event_onsets_and_neighbors.v1",
+            event=event,
+        )
+    if roi is not None:
+        report.update(
+            protocol_kind="xscientist.video-inspection-plan.v2",
+            roi=roi,
+            coordinate_space="normalized_sampled_frame_top_left",
+        )
+    report["plan_hash"] = canonical_content_hash(report)
+    return report
+
+
+def _uniform_actions(
+    retrieval,
+    start,
+    end,
+    target_id,
+    max_frames,
+    max_decodes,
+    available,
+    asset,
+    artifacts,
+):
+    source = asset["payload"]
     windows = []
     for priority, hit in enumerate(retrieval["results"]):
         selector = hit["selector"]
@@ -215,38 +366,7 @@ def plan_video_inspection(
             blocked += 1
             continue
         actions.append(action)
-    report = {
-        "protocol_kind": "xscientist.video-inspection-plan.v1",
-        "asset_id": asset["object_id"],
-        "source_content_hash": source["content_hash"],
-        "query": query,
-        "selector": {
-            "start_seconds": start,
-            "end_seconds": end,
-            "time_origin": TIME_ORIGIN,
-            "stream_index": source["media"]["stream_index"],
-        },
-        "retrieval_hash": retrieval["search_hash"],
-        "retrieval_cues": retrieval["results"],
-        "actions": actions,
-        "max_frames": max_frames,
-        "planned_frames": sum(row["max_frames"] for row in actions),
-        "max_decodes": max_decodes,
-        "planned_decodes": decodes,
-        "omitted_windows": len(merged) - len(selected) + blocked,
-        "available_point_count": len(available),
-        "previously_submitted_point_count": len(responded),
-        "prior_response_receipts": [row["object_id"] for row in prior],
-        "omitted_prior_receipts": omitted_receipts,
-        "temporal_pair_budget_available": bool(actions)
-        and all(row["max_frames"] >= 2 for row in actions),
-        "continuous_coverage_established": False,
-        "audio_inspected": False,
-        "policy": "retrieval_then_temporal_density.v1",
-        "limitations": "Plans are read-only recommendations. Text cues are unverified; decoded points and prior provider submissions do not prove comprehension or continuous coverage. Pass exact frame_refs when inspecting an existing-evidence action.",
-    }
-    report["plan_hash"] = canonical_content_hash(report)
-    return report
+    return actions, decodes, len(merged) - len(selected) + blocked
 
 
 def run_video_inspection(
@@ -261,6 +381,9 @@ def run_video_inspection(
     max_frames: int = 8,
     max_decodes: int = 4,
     target_id: str | None = None,
+    event_index_id: str | None = None,
+    roi: dict[str, float] | None = None,
+    _index_scope: set[str] | None = None,
     commit: bool = True,
     structured: bool = False,
 ) -> dict[str, Any]:
@@ -278,6 +401,9 @@ def run_video_inspection(
         max_frames=max_frames,
         max_decodes=max_decodes,
         target_id=target_id,
+        event_index_id=event_index_id,
+        roi=roi,
+        _index_scope=_index_scope,
     )
     refs = []
     preparation = {
@@ -301,6 +427,7 @@ def run_video_inspection(
                 start_seconds=action["start_seconds"],
                 end_seconds=action["end_seconds"],
                 max_frames=action["max_frames"],
+                requested_seconds=action["target_seconds"] if "event" in plan else None,
                 allow_seek_fallback=(
                     preparation["decode_operations"] + remaining_decodes + 2
                     <= max_decodes
@@ -326,6 +453,23 @@ def run_video_inspection(
         )
     if preparation["decode_operations"] > max_decodes:
         raise ResearchGitError("video inspection exceeded its decode operation budget")
+    if "roi" in plan:
+        from .video_crops import crop_video_evidence
+
+        # Keep the full-frame evidence in CAS. Only selected crops go to the model.
+        crops = {}
+        for ref in refs:
+            parent = ref["evidence_id"]
+            if parent not in crops:
+                saved = crop_video_evidence(
+                    repo, parent, roi=plan["roi"], commit=commit
+                )
+                child = repository.get(saved["object"].object_id)
+                crops[parent] = {
+                    row["timestamp_seconds"]: {"evidence_id": child["object_id"], **row}
+                    for row in child["payload"]["frames"]
+                }
+        refs = [crops[ref["evidence_id"]][ref["timestamp_seconds"]] for ref in refs]
     message = query
     if plan["retrieval_cues"]:
         cues = [

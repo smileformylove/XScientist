@@ -40,6 +40,10 @@ def add_video_commands(subparsers: Any) -> None:
     )
     observe.add_argument("--supports", action="append", default=[])
     observe.add_argument("--refutes", action="append", default=[])
+    crop = commands.add_parser(
+        "crop", help="Derive a verified region from sampled full frames."
+    )
+    crop.add_argument("--evidence", required=True)
     context = commands.add_parser(
         "context", help="Compile bounded, timestamped video evidence references."
     )
@@ -142,6 +146,19 @@ def add_video_commands(subparsers: Any) -> None:
     run.add_argument("--target")
     run.add_argument("--max-frames", type=int, default=8)
     run.add_argument("--max-decodes", type=int, default=4)
+    for command in (crop, plan, run):
+        command.add_argument(
+            "--roi",
+            nargs=4,
+            type=float,
+            required=command is crop,
+            metavar=("X", "Y", "WIDTH", "HEIGHT"),
+            help="Normalized rectangle on the sampled frame, measured from the top left.",
+        )
+    for command in (plan, run):
+        command.add_argument(
+            "--event-index", help="Focus on events from this source-bound text index."
+        )
     for command in (inspect, run):
         command.add_argument(
             "--structured",
@@ -153,6 +170,7 @@ def add_video_commands(subparsers: Any) -> None:
         timeline,
         listing,
         observe,
+        crop,
         context,
         text,
         ocr,
@@ -166,7 +184,7 @@ def add_video_commands(subparsers: Any) -> None:
     ):
         command.add_argument("--repo", default=".")
         command.add_argument("--json", action="store_true", dest="as_json")
-    for command in (add, timeline, observe, text, ocr, shots, inspect, run):
+    for command in (add, timeline, observe, crop, text, ocr, shots, inspect, run):
         command.add_argument("--no-commit", action="store_true")
 
 
@@ -178,6 +196,19 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
         register_video_asset,
     )
 
+    roi = None
+    if getattr(args, "roi", None):
+        from .video_region import normalize_roi
+
+        roi = normalize_roi(
+            dict(zip(("x", "y", "width", "height"), args.roi, strict=True))
+        )
+    if args.video_command == "crop":
+        from .video_crops import crop_video_evidence
+
+        return crop_video_evidence(
+            args.repo, args.evidence, roi=roi, commit=not args.no_commit
+        )
     if args.video_command == "evaluate":
         from .video_policy_eval import evaluate_video_policies
 
@@ -271,6 +302,8 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             end_seconds=args.end,
             max_frames=args.max_frames,
             max_decodes=args.max_decodes,
+            event_index_id=args.event_index,
+            roi=roi,
             target_id=args.target,
         )
     if args.video_command in {"inspect", "run"}:
@@ -306,6 +339,8 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
                 end_seconds=args.end,
                 max_frames=args.max_frames,
                 max_decodes=args.max_decodes,
+                event_index_id=args.event_index,
+                roi=roi,
                 structured=args.structured,
                 target_id=args.target,
                 commit=not args.no_commit,

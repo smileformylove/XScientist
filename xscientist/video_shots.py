@@ -9,19 +9,19 @@ from typing import Any
 
 from .research_git import ResearchGitError
 from .research_vcs import ResearchRepository
-from .video_evidence import _VideoArtifacts, _number, _run_media_tool
+from .video_evidence import (
+    _VideoArtifacts,
+    _first_tick,
+    _number,
+    _run_media_tool,
+    _stream_time_base,
+)
 from .video_extractors import _store_markers, _window
 from .video_retrieval import _point_end
 
 SHOT_PRODUCER = "xscientist.ffmpeg-scene"
 _FRAME = re.compile(r"frame:(\d+)\s+pts:(\d+)\s+pts_time:\S+")
 _SCORE = re.compile(r"lavfi\.scene_score=(0(?:\.\d+)?|1(?:\.0+)?)")
-
-
-def _first_tick(seconds: float, time_base: Fraction) -> int:
-    """Round-trip the same float representation used by decoded frame refs."""
-    tick = Fraction(seconds) // time_base
-    return tick + int(float(tick * time_base) < seconds)
 
 
 def _scene_markers(
@@ -85,11 +85,7 @@ def extract_video_shots(
     payload = asset["payload"]
     media = payload["media"]
     source = _VideoArtifacts(repository).path(payload["content_hash"])
-    if not re.fullmatch(r"[1-9]\d{0,9}/[1-9]\d{0,9}", media["time_base"]):
-        raise ResearchGitError("scene detection requires a positive video time base")
-    time_base = Fraction(media["time_base"])
-    if max(time_base.numerator, time_base.denominator) >= 2**31:
-        raise ResearchGitError("video time base exceeds FFmpeg limits")
+    time_base = _stream_time_base(media["time_base"])
     start_pts = _first_tick(start, time_base)
     end_pts = _first_tick(end, time_base)
     if end_pts >= 2**53:

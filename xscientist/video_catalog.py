@@ -11,7 +11,7 @@ from ai_scientist.protocol.canonical_json import canonical_content_hash
 from .research_git import ResearchGitError
 from .research_vcs import ResearchRepository
 from .video_evidence import TIME_ORIGIN, _VideoArtifacts, _asset, _video_objects
-from .video_inspection import STRUCTURED_INSPECTION_PROTOCOL
+from .video_inspection import STRUCTURED_INSPECTION_PROTOCOL, inspection_regions
 from .video_observation import VIDEO_OBSERVATION_PROTOCOL, _load_video_observation
 
 
@@ -90,6 +90,7 @@ def list_video_observations(
                     key: sorted(times) for key, times in seconds.items()
                 },
                 "workflow_reusable": len(assets) == 1,
+                **inspection_regions(inspection),
                 **{
                     key: observation[key]
                     for key in (

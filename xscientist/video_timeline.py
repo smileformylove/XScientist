@@ -27,7 +27,14 @@ from ai_scientist.utils.safe_files import BoundedFileError, read_bounded_regular
 from .research_commands import _ensure_direct_save_is_safe
 from .research_git import ResearchGitError
 from .research_vcs import ResearchRepository
-from .video_evidence import TIME_ORIGIN, _asset, _save, _video_objects, _VideoArtifacts
+from .video_evidence import (
+    TIME_ORIGIN,
+    _asset,
+    _save,
+    _video_objects,
+    _VideoArtifacts,
+    _first_tick,
+)
 
 VIDEO_TIMELINE_PROTOCOL = "xscientist.video-timeline.v1"
 _MAX_FRAMES = 1_000_000
@@ -64,7 +71,7 @@ class _Timeline:
         """Resolve first-at-or-after targets using actual decoded ticks, never FPS."""
         base = Fraction(self.record["payload"]["time_base"])
         first = self.pts[0]
-        start_ticks = first + math.floor(Fraction(f"{targets[0]:.9f}") / base)
+        start_ticks = first + _first_tick(targets[0], base)
         index = bisect_right(self.keyframes, start_ticks) - 1
         if index < 0 or self.keyframes[index] <= max(0, first):
             return None
@@ -73,7 +80,7 @@ class _Timeline:
         seconds, fraction = divmod(micros, 1_000_000)
         expected = []
         for value in targets:
-            ticks = first + math.ceil(Fraction(f"{value:.9f}") / base)
+            ticks = first + _first_tick(value, base)
             position = bisect_left(self.pts, ticks)
             if position == len(self.pts):
                 break
