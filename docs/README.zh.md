@@ -206,11 +206,30 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 
 当前主分支将可委派的 `available_targets` 和可引用的 `available_step_refs` 分开。
 后者为空时省略 `basis_step_refs`。在 `workflow run` 中加上 `--auto-repair` 后，
-主 Agent 遇到 JSON 格式、字段缺失或多余、步骤引用错误时，整次运行最多额外调用一次。
+主 Agent 和启用了结构化校验的评审员在整次运行中共享一次额外纠错机会。
+主 Agent 可纠正 JSON 格式、字段缺失或多余、步骤引用错误。
 修复沿用原上下文，委派额度不变。系统会再次校验结果，仍保留失败记录。
 通过 `response_issue`、`repair_of` 和 `repairs_used` 可以追溯两次调用。
 越权目标、隐私违规和模型服务异常不会触发这次重试。
 详见[主 Agent 协议与恢复流程](RESEARCH_RUNS.md#run-a-coordinator-led-asset-review)。
+
+### 对照实验的结构化判断
+
+`--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。
+原始证据和唯一的来源实验要有相同的准确率，取值范围为 0 到 1。
+
+```bash
+xscientist research workflow contracts --role judge --compare-accuracy
+xscientist research workflow run compare-01 --repo ./my-study --target "$EVIDENCE" \
+  --task "核对两个方法的准确率和差距" --model "$MODEL" --auto-repair \
+  --compare-accuracy "$EVIDENCE" logistic_accuracy majority_accuracy --json
+```
+
+评审员收到 `measurement`，判定 `sufficient` 时必须提交 `comparison` 并引用可见的证据。
+系统复核百分制数值、按原始比率计算的带符号百分点差、方向、单位、推断类型和摘要。
+若要求推断，可加 `--require-paired-test`。此时两份记录都必须具备样本量、正确数和
+配对不一致计数等数据，以复算双侧精确 McNemar 检验。不会从两个准确率推测配对关系。
+详见[协议字段与示例](RESEARCH_RUNS.md#validate-an-accuracy-comparison)。
 
 ```bash
 xscientist research workflow contracts --role inspector
@@ -382,6 +401,29 @@ xscientist research skill causal --task metric-audit --version "$VERSION" \
 漏报和定位错误。此实验衡量受控审阅能力，不能据此推断训练收益或自动升降级。
 可用上面的 `causal-replay` 复算，换成本次回执和对应的哈希。
 
+### 根据审阅错误改版并在独立数据上评估
+
+为新的 `skill causal --task metric-audit` 加上 `--auto-revise-audit`，或用已有回执运行
+`revise-audit`。系统复验父版本和回执，按 Skill 组的误报、漏报、字段定位错误生成候选版。
+缺失响应或 Skill 组没有错误时跳过自动改版。原版继续生效，私有回执请保存在两个仓库之外。
+
+```bash
+xscientist research skill revise-audit --version "$VERSION" --receipt "$AUDIT" \
+  --receipt-hash "$AUDIT_HASH" --repo ./my-study --json
+TEST="$(mktemp -d)/holdout.jsonl"
+xscientist research skill audit-holdout --version "$CANDIDATE" --training-receipt "$AUDIT" \
+  --study ./independent --attempt "$NEW_ATTEMPT" --blocks 8 --model "$MODEL" \
+  --out "$TEST" --repo ./my-study --json
+xscientist research skill audit-holdout-replay --training-receipt "$AUDIT" \
+  --study ./independent --receipt "$TEST" --receipt-hash "$TEST_HASH" --repo ./my-study --json
+```
+
+`CANDIDATE` 来自候选版的 `version_ref`，`TEST_HASH` 来自独立评估的 `receipt_hash`。
+独立仓库需要已提交的确认性实验，使用相同指标和方向。系统拒绝与改版来源重叠的样本 ID，
+仍需自行核实数据来源，避免给相同样本改名。`audit.control` 对应父版，`audit.skill` 对应子版。
+`error_delta` 为负表示该类错误减少。结果不自动触发选用或淘汰。
+详见[独立评估协议](RESEARCH_RUNS.md#revise-a-skill-from-audit-errors-and-test-it-on-a-separate-study)。
+
 ### 检索视频中的已有证据
 
 对已经采样的单个资产，可以用[多模态索引](VIDEO_EVIDENCE.md#search-a-multimodal-video-index)
@@ -439,6 +481,15 @@ xscientist research video search-events --step "a red screen" --step "a blue scr
 查看因此被过滤的采样点数量，`--min-margin 0` 恢复旧行为。
 已采样的未命中帧、步骤歧义和超时都会中断匹配。`0.35` 是示例阈值，需按模型与场景校准。
 结果起止时间代表首尾命中帧，区间内仍可能有未观察的内容。
+
+[增量构建](VIDEO_EVIDENCE.md#refresh-a-deep-index-by-content)可在 `index-deep` 中传入
+`--previous-index` 与可信的 `--previous-index-hash`。列出新索引所需的全部资产并指定新输出文件。
+每次仍校验源文件和帧内容，仅编码新增图片。`incremental` 报告复用、新编码和移除的向量数。
+
+[时序检索](VIDEO_EVIDENCE.md#recover-weak-steps-with-temporal-scoring)可在多步深度查询中加
+`--temporal`。每步只保留接近局部峰值的采样，`--max-peak-drop` 默认 0.05。
+`--min-margin` 此时校验相邻步骤平均领先分的等权均值。强步骤可以补偿弱步骤，也可能造成误报。
+通过 `peak_frame_ref` 和 `transition_margins` 复核，尤其注意重复片段和缺目标的负例。
 
 ## 运行自主研究
 

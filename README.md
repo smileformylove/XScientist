@@ -285,8 +285,11 @@ records the exact `handoff_step_refs` seen by each invocation.
 On the current main branch, `available_targets` lists delegation targets
 and `available_step_refs` lists valid prior steps. Use
 [`workflow run --auto-repair`](docs/RESEARCH_RUNS.md#run-a-coordinator-led-asset-review)
-to allow one additional coordinator call to correct a recoverable protocol
-error. Both attempts remain in the ledger.
+to allow one additional call to correct a recoverable protocol error.
+The coordinator shares that allowance with the optional structured Judge.
+Both attempts remain in the ledger. Use [`--compare-accuracy`](docs/RESEARCH_RUNS.md#validate-an-accuracy-comparison)
+to require evidence-bound values, signed percentage points and direction.
+Add `--require-paired-test` to verify a recorded exact paired McNemar test.
 
 ```bash
 xscientist research workflow contracts --role inspector
@@ -665,6 +668,10 @@ and sample timestamps. For [aligned frame matching](docs/VIDEO_EVIDENCE.md#locat
 `search-deep --hybrid` combines CLIP similarity with color and local structure.
 Ordered deep event search now requires a 0.05 cosine lead by default.
 Use `--min-margin 0` to reproduce the previous behavior.
+[Refresh a deep index](docs/VIDEO_EVIDENCE.md#refresh-a-deep-index-by-content)
+with `--previous-index` and its trusted hash to encode only new images.
+Try [`search-events --temporal`](docs/VIDEO_EVIDENCE.md#recover-weak-steps-with-temporal-scoring)
+to score adjacent steps together and inspect local peaks.
 
 Use `research skill statistics` to [compare omissions across tasks](docs/RESEARCH_RUNS.md#compare-contributions-across-tasks).
 Preview [role-specific dependency suggestions](docs/RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)
@@ -687,7 +694,10 @@ model. To [test scientific result review](docs/RESEARCH_RUNS.md#measure-the-effe
 use `--task metric-audit`. The model receives aggregate measurements
 and drafts with controlled reporting errors. Compare correct reviews,
 missed errors and false alarms. Replay either pinned receipt locally with
-`skill causal-replay`.
+`skill causal-replay`. With [`--auto-revise-audit`](docs/RESEARCH_RUNS.md#revise-a-skill-from-audit-errors-and-test-it-on-a-separate-study),
+a completed metric audit can propose a child tailored to the observed
+errors. Use `skill audit-holdout` to compare it with the selected parent on
+another study. Selection still requires explicit approval.
 
 ### Offline evolution harness audit
 

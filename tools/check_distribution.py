@@ -25,6 +25,8 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/private_output.py",
     "xscientist/skill_causal.py",
     "xscientist/skill_metric_audit.py",
+    "xscientist/skill_audit_holdout.py",
+    "xscientist/workflow_comparison.py",
     "xscientist/skill_evidence.py",
     "xscientist/skill_learning.py",
     "xscientist/skill_metrics.py",
@@ -112,12 +114,16 @@ for key, value in learned.items():
 for command, options in (
     (("workflow", "run"), (
         "--requires", "--omit-skill", "--auto-improve", "--learn-dependencies", "--rank-by-outcomes",
-        "--auto-revise-outcomes", "--auto-repair",
+        "--auto-revise-outcomes", "--auto-repair", "--compare-accuracy", "--require-paired-test",
     )),
     (("skill", "retrieve"), ("--requires", "--learn-dependencies", "--rank-by-outcomes")),
     (("skill", "outcomes"), ("--version",)),
     (("skill", "revise-outcomes"), ("--version", "--no-commit")),
-    (("skill", "causal"), ("--version", "--attempt", "--model", "--blocks", "--task", "--out")),
+    (("workflow", "contracts"), ("--compare-accuracy",)),
+    (("skill", "causal"), ("--version", "--attempt", "--model", "--blocks", "--task", "--out", "--auto-revise-audit")),
+    (("skill", "revise-audit"), ("--version", "--receipt", "--receipt-hash", "--no-commit")),
+    (("skill", "audit-holdout"), ("--training-receipt", "--study", "--version", "--attempt", "--model", "--out")),
+    (("skill", "audit-holdout-replay"), ("--training-receipt", "--study", "--receipt", "--receipt-hash")),
     (("skill", "causal-replay"), ("--receipt", "--receipt-hash")),
     (("skill", "dependencies"), ("--domain", "--study")),
     (("skill", "statistics"), ("--study",)),
@@ -127,9 +133,9 @@ for command, options in (
     (("video", "observations"), ("--query",)),
     (("video", "index-semantic"), ("--asset", "--out")),
     (("video", "search-semantic"), ("--asset", "--index", "--index-hash", "--budget-tokens")),
-    (("video", "index-deep"), ("--asset", "--model-dir", "--out")),
+    (("video", "index-deep"), ("--asset", "--model-dir", "--out", "--previous-index", "--previous-index-hash")),
     (("video", "search-deep"), ("--index", "--model-dir", "--image", "--evidence", "--hybrid", "--min-score")),
-    (("video", "search-events"), ("--step", "--min-samples", "--max-gap", "--min-score", "--min-margin")),
+    (("video", "search-events"), ("--step", "--min-samples", "--max-gap", "--min-score", "--min-margin", "--temporal", "--max-peak-drop")),
     (("video", "index-vectors"), ("--asset", "--out")),
     (("video", "search-vectors"), ("--index", "--asset", "--image", "--evidence", "--timestamp")),
 ):
@@ -420,6 +426,9 @@ assert "run_snapshot_hash" in load_schema("video_replay_grant")["required"]
 assert "events" in load_schema("video_replay")["required"]
 assert "skill" in research_workflow_contracts(skill=True)["roles"]["inspector"]["input_schema"]["required"]
 assert "skills" in research_workflow_contracts(auto_skills=True)["roles"]["inspector"]["input_schema"]["properties"]
+assert "measurement" in research_workflow_contracts(compare_accuracy=True)["roles"]["judge"]["input_schema"]["required"]
+assert callable(SkillLibrary.revise_from_audit) and callable(SkillLibrary.audit_holdout)
+assert callable(SkillLibrary.replay_audit_holdout)
 assert "video" in research_workflow_contracts(video=True)["roles"]["judge"]["input_schema"]["required"]
 assert load_schema("manifest")["type"] == "object"
 assert "context_pack" in available_schemas()

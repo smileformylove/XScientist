@@ -385,6 +385,35 @@ Rebuild to a new path after changing samples, model files or preprocessing
 dependencies. The frame limits above also apply to deep indexes, with
 additional caps of 1,048,576 embedding components and 32 MiB per index.
 
+### Refresh a deep index by content
+
+Pass the original `index_hash` from a trusted build and the corresponding
+private file together. List **all** wanted assets. Omit an asset to remove
+it from the new index without deleting the source. Always use a new output
+path. An old index can be a refresh input even after new evidence makes it
+stale for direct search.
+
+```bash
+NEXT="$(mktemp -d)/updated.json"
+xscientist research video index-deep --repo ./study --model-dir "$CLIP" \
+  --previous-index "$DEEP" --previous-index-hash "$INDEX_HASH" \
+  --asset "$ASSET_A" --asset "$ASSET_B" --asset "$ASSET_C" --out "$NEXT" --json
+```
+
+The builder validates the prior file, vector dimensions, model identity and
+preprocessing. Use a full build for a different encoder space. The host
+rechecks the current sources, evidence and PNG bytes, reconstructs locators
+and reuses only vectors with matching image content hashes. It still pays
+the cost of reading and checking the current inventory. Recomputing the hash
+of an untrusted index cannot establish the origin of its embeddings.
+
+The v1 output format is unchanged. Inspect `incremental.reused_vectors`,
+`encoded_vectors` and `dropped_vectors` alongside `added_assets`,
+`removed_assets`, `changed_assets` and `unchanged_assets`. Repeated images
+can share a vector. Save the new hash separately for the next query.
+In Python supply `previous_index` and `previous_index_hash` to
+`index_video_deep`.
+
 ## Find events in sampled video
 
 Use `search-events` with the `VECTORS` index above for visual tags, timed
@@ -434,6 +463,38 @@ endpoints, counts hidden samples in `omitted_sample_count` and binds the
 complete sequence with `trace_hash`. These sparse points leave the gaps
 unobserved. Inspect additional frames before claiming an onset, duration
 or uninterrupted action. Neither search inspects audio.
+
+### Recover weak steps with temporal scoring
+
+Enable `--temporal` for ordered deep queries when one step is difficult
+to separate from its competitors. Compare results against the default
+before deploying a cutoff.
+
+```bash
+xscientist research video search-events --step "a red screen" --step "a blue screen" \
+  --index "$DEEP" --index-hash "$INDEX_HASH" --model-dir "$CLIP" --temporal \
+  --max-peak-drop 0.05 --min-margin 0.05 --repo ./study --json
+```
+
+1. Inside the time window and region, each sample still needs a unique
+   winner above or at the score cutoff. A sampling gap above `--max-gap`
+   starts a new block. For each step, keep winners within `--max-peak-drop`
+   of its highest winning score in that block. The default is 0.05 and
+   valid values range from 0 to 1.
+2. A miss, tie or rejected sample still breaks the sequence. Compute each
+   step's mean lead over its closest competitor. The equally weighted mean
+   lead of **each adjacent pair** must meet `--min-margin`. Repeated
+   samples of a strong step cannot give it extra weight.
+3. Inspect `temporal.step_margins`, `transition_margins` and
+   `weak_sample_count` on each event. At the report level, `temporal`
+   counts ties, drops below peak and rejected sequences and transitions.
+   Each retained sample's `sources.embedding.peak_frame_ref` can point
+   outside the event but stays within the same sampling block.
+
+A strong step can make a weak neighbor pass. Strong peaks can also suppress
+weaker occurrences of the same event. Check negative examples and temporal
+boundaries. Omit `--temporal` to return to per-sample filtering. Python
+accepts `temporal=True` and `max_peak_drop` on `search_video_events`.
 
 ## Find and replay saved findings
 

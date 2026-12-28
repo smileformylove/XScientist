@@ -708,6 +708,68 @@ The same paired call order, missing-response rules and offline replay apply.
 Pass `task="metric-audit"` to `library.causal` in Python. Keep the original
 `receipt_hash` for `skill causal-replay`. No result changes Skill selection.
 
+### Revise a Skill from audit errors and test it on a separate study
+
+Start with a completed metric audit of the latest available selected parent.
+Keep the private receipt outside both studies and its original hash in a
+separate trusted location. To generate a candidate from this existing audit,
+run the following command.
+
+```bash
+xscientist research skill revise-audit --version "$VERSION" --receipt "$AUDIT" \
+  --receipt-hash "$AUDIT_HASH" --repo ./study --json
+```
+
+For a new audit, add `--auto-revise-audit` to `skill causal --task metric-audit`
+to request this step automatically. Use a clean, checkpointed research
+repository. The opt-in report adds a separate `revision` result. An incomplete
+audit or a clean Skill arm skips the write. If the append is blocked, the
+report retains the score and receipt hash and the CLI exits with code 3.
+The scoring receipt always refers to the pre-revision checkpoint.
+
+Only errors in the Skill arm trigger changes. False alarms add a clean-draft
+acceptance check, missed defects add independent field checks and a wrong
+location adds a comparison order. The procedure is generated from fixed
+instructions. The ledger binds the parent selection, experiment, checkpoint,
+comparison and receipt hashes and the category names. The per-call responses
+stay in the private file. Repeating `revise-audit` with the original receipt
+returns the existing child. Keep the original selection active and the
+candidate unselected for the comparison.
+
+Use the returned child `version_ref` as `CANDIDATE`. Provide a second research
+repository containing a committed confirmatory experiment with paired
+predictions and the same metric and direction. Choose data independent of
+the revision process, with stable, globally distinct sample IDs. The verifier
+rejects overlap with the audit splits in this lineage. Renaming or duplicating
+examples can defeat an ID check, so record dataset provenance separately.
+
+```bash
+TEST="$(mktemp -d)/revision-test.jsonl"
+xscientist research skill audit-holdout --version "$CANDIDATE" \
+  --training-receipt "$AUDIT" --study ./independent --attempt "$NEW_ATTEMPT" \
+  --model "$MODEL" --blocks 8 --out "$TEST" --repo ./study --json
+# Save the output receipt_hash separately as TEST_HASH.
+xscientist research skill audit-holdout-replay --training-receipt "$AUDIT" \
+  --study ./independent --receipt "$TEST" --receipt-hash "$TEST_HASH" \
+  --repo ./study --json
+```
+
+Both commands verify the private training trial against the original
+checkpoint and the child recipe. The live test pins both current checkpoints,
+records its randomized plan before the first call and checks the sources
+again before scoring. Authorize the chosen model to read both Skill versions
+and the holdout aggregates. Each pair uses the same draft and prompt.
+`audit.control` is the selected parent and `audit.skill` is the candidate.
+A positive `effect.mean_block_improvement` means more correct reviews.
+Negative values in `error_delta` mean fewer errors in those categories.
+A missing call makes the result incomplete. Replay requires both private
+receipts and unchanged study checkpoints. Keep these diagnostics separate
+from lifecycle backtests, independent evaluator approval and selection.
+
+Python equivalents are `library.revise_from_audit`, `library.audit_holdout`
+and `library.replay_audit_holdout`. Pass a `ResearchRepository` as `study`.
+For automatic generation set `auto_revise_audit=True` on `library.causal`.
+
 ### Generate a candidate from a failed activation
 
 Enable `--auto-improve` on a selected or automatic workflow to propose a
@@ -836,8 +898,9 @@ When citing an earlier decision, use up to three entries from
 list is empty. Source IDs belong in the specialist's evidence fields.
 
 Add `--auto-repair` to `workflow run` or set `auto_repair=True` in Python
-to allow one additional coordinator call across the entire run. The default
-is off. The host can request a correction for malformed JSON, missing or
+to allow one additional call shared by the coordinator and an optional
+structured Judge across the entire run. The default is off. For the
+coordinator the host can request a correction for malformed JSON, missing or
 unexpected fields, or invalid step references. It reuses the same snapshot
 and handoffs and sends a fixed `repair.issue` and `repair.instruction`.
 The rejected text stays out of the correction prompt. The new decision
@@ -848,6 +911,72 @@ Inspect `repairs_used` in the opt-in report, the first call's `response_issue`
 and the corrective call's `repair_of`. The latter links the rejected step in
 the run ledger. Both calls remain visible, including an unsuccessful repair.
 A repaired run can complete while its Skill outcome remains inconclusive.
+
+### Validate an accuracy comparison
+
+Use `--compare-accuracy` to require a machine-checked result for two accuracy
+fields stored as fractions in [0, 1]. Supply one completed or verified
+evidence target with a valid measurement hash and a single completed source
+experiment. Both records must agree. The two distinct metric keys must end
+in `_accuracy`. When counts are included, supply `n` and both corresponding
+`*_correct` counts.
+
+```bash
+xscientist research workflow contracts --role judge --compare-accuracy
+xscientist research workflow run paired-review --repo ./study --target "$EVIDENCE" \
+  --task "Compare the two recorded accuracies on this split" --model "$MODEL" \
+  --compare-accuracy "$EVIDENCE" logistic_accuracy majority_accuracy \
+  --auto-repair --json
+```
+
+The host projects the two measures into the Judge's `measurement` input.
+A `sufficient` verdict requires the visible source ID, the exact checked
+summary and a `comparison` object. For example, 143 and 50 correct predictions
+out of 150 give these fields.
+
+```json
+{
+  "source_id": "rso-0123456789abcdef",
+  "candidate": 95.33,
+  "baseline": 33.33,
+  "unit": "percent",
+  "difference": 62.0,
+  "difference_unit": "percentage_points",
+  "direction": "higher",
+  "inference": "descriptive_only"
+}
+```
+
+The signed difference uses the unrounded rates. Direction is `higher`,
+`lower` or `equal`. The host rejects nonzero differences unresolved at two
+decimal places. An invalid structured judgment cannot complete the run.
+When a repair is eligible, `measurement_repair` carries a fixed hint and the
+original source is checked again. The stop reason uses the verified summary.
+
+For an explicitly recorded paired test, add `--require-paired-test`.
+Both metric records must include `n`, both correct counts and the same
+`paired_test`. For example, with 80 and 70 correct out of 100, ten pairs
+correct only for the candidate and zero only for the baseline are consistent
+with the following record.
+
+```json
+{
+  "method": "mcnemar_exact_two_sided",
+  "candidate_metric": "model_accuracy",
+  "baseline_metric": "base_accuracy",
+  "candidate_only": 10,
+  "baseline_only": 0,
+  "p_value": 0.001953125
+}
+```
+
+This example uses `model_accuracy` and `base_accuracy` as the two metric
+keys. The verifier checks the paired counts, recomputes the exact two-sided
+McNemar p-value and requires the Judge to include it. Limits are 1 billion
+observations and 1,000 discordant pairs. Marginal accuracies alone cannot
+supply the paired counts. This check does not validate sampling assumptions
+or approve scientific claims. In Python use `compare_accuracy=(ref, key_a,
+key_b)` and optionally `require_paired_test=True`.
 
 Use the Python API `xscientist.research_workflow.run_research_workflow` to
 provide a custom model responder. The CLI sends the task, bounded context and
