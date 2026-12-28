@@ -86,7 +86,7 @@ def _video_cost(repo: _Snapshot, actions: list[dict], targets: list[str]) -> dic
     from .video_evidence import _VideoArtifacts
     from .video_inspection import _INSPECTION_PROTOCOLS, _validate_inspection
 
-    frames = decodes = 0
+    frames = decodes = reused = 0
     inspections = set()
     artifacts = _VideoArtifacts(repo) if actions else None
     for action in actions:
@@ -98,7 +98,10 @@ def _video_cost(repo: _Snapshot, actions: list[dict], targets: list[str]) -> dic
         ]
         if len(records) != 1:
             return dict(
-                video_inspections=None, video_frames=None, video_decode_operations=None
+                video_inspections=None,
+                video_frames=None,
+                video_decode_operations=None,
+                video_reused_frames=None,
             )
         record = records[0]
         if record["object_id"] in inspections:
@@ -113,12 +116,17 @@ def _video_cost(repo: _Snapshot, actions: list[dict], targets: list[str]) -> dic
         ):
             raise ResearchGitError("video inspection source does not match its action")
         frames += payload["frame_count"]
-        count = payload.get("preparation", {}).get("decode_operations")
-        decodes = decodes + count if decodes is not None and count is not None else None
+        preparation = payload.get("preparation")
+        if preparation is None:
+            decodes = reused = None
+        elif decodes is not None:
+            decodes += preparation["decode_operations"]
+            reused += preparation["cached_frames"] + preparation["existing_frame_refs"]
     return dict(
         video_inspections=len(inspections),
         video_frames=frames,
         video_decode_operations=decodes,
+        video_reused_frames=reused,
     )
 
 
@@ -305,6 +313,10 @@ def _compare(full: dict, arm: dict, omitted: str, gaps: list[str]) -> dict:
         reasons.append("missing_comparable_time")
     if any(delta[key] is None for key in _COSTS if key.startswith("video_")):
         reasons.append("missing_video_receipt")
+    elif full.get("video_reused_frames") != arm.get("video_reused_frames"):
+        # A previous run may have warmed the cache, even if a worker first
+        # requested the inspection after the omitted skill became visible.
+        reasons.append("unequal_frame_reuse")
     if "unverified_outcome" in {full["outcome"], arm["outcome"]}:
         reasons.append("unverified_outcome")
     result = "inconclusive"
