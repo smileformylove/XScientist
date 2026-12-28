@@ -967,7 +967,8 @@ measured field. For example, an inspector could include this field.
 ```
 
 Use percent for both accuracies and percentage points for candidate minus
-baseline. Supply `p_value` only for a recorded paired test. The host checks
+baseline. Supply `p_value` only for a recorded paired test. In descriptive
+mode the generation grammar omits that key, including placeholders. The host checks
 every submitted field against the pinned native measurement. It can also
 check a small set of complete English assertions tied to that single source,
 such as `Candidate 95.33%.`, `The candidate is higher than the baseline.`,

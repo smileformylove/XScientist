@@ -219,3 +219,42 @@ def test_claim_provenance_and_distinct_grammars():
     with pytest.raises(ValueError):
         _result("inspector", valid, req, schema)
     assert req == orig
+
+
+@pytest.mark.parametrize("provider", ["ollama", "openai_compat"])
+@pytest.mark.parametrize("paired", [True, False])
+@pytest.mark.parametrize("role", ["inspector", "repair_planner", "planner"])
+def test_generation_claim_p_value_requires_paired_scope(provider, paired, role):
+    req = {
+        "role": role,
+        "context": {"sources": [{"object_id": SOURCE}]},
+        "task_scope": {
+            "source_id": SOURCE,
+            "inference": "mcnemar_exact_two_sided" if paired else "descriptive_only",
+        },
+    }
+    schema = workflow_response_format(role, req, provider=provider)["json_schema"][
+        "schema"
+    ]
+    if provider != "ollama":
+        schema = schema["properties"]["result"]
+    claim = schema["properties"]["accuracy_claim"]
+    if provider != "ollama":
+        claim = claim["anyOf"][0]
+    assert ("p_value" in claim["properties"]) == paired
+    data = {
+        "source_id": SOURCE,
+        "candidate": 95.33,
+        "baseline": 33.33,
+        "difference": 62,
+        "direction": "higher",
+        "inference": req["task_scope"]["inference"],
+    }
+    if paired:
+        data["p_value"] = 0.05
+    validator = Draft202012Validator(claim)
+    validator.validate(data)
+    assert not validator.is_valid({**data, "p_value": 0})
+    if not paired:
+        assert not validator.is_valid({**data, "p_value": 0.02})
+        assert not validator.is_valid({**data, "p_value": None})

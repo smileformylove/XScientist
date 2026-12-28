@@ -12,7 +12,8 @@ CLAIM_INSTRUCTION = (
     "If stating a measured fact, include accuracy_claim with task_scope.source_id "
     "and only the fields you can substantiate. Use percentages, a signed gap in "
     "percentage points, and direction for candidate relative to baseline. "
-    "Omit accuracy_claim for proposals or questions."
+    "Omit accuracy_claim for proposals or questions. For descriptive_only, omit "
+    "p_value entirely. Do not use a placeholder or request a test in the handoff."
 )
 CONFLICT_INSTRUCTION = (
     "If scope_conflicts appears, the host withheld unsupported specialist claims. "

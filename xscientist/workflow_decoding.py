@@ -244,6 +244,10 @@ def workflow_response_format(
         source = request["task_scope"].get("source_id")
         if source and source in {s["object_id"] for s in request["context"]["sources"]}:
             claim["properties"]["source_id"] = {"const": source}
+            if request["task_scope"].get("inference") != "mcnemar_exact_two_sided":
+                # Numeric decoders can fill an unused optional p-value with zero.
+                # Descriptive evidence never licenses this field, even as null.
+                del claim["properties"]["p_value"]
         else:
             del schema["properties"]["accuracy_claim"]
     if "video_request" in schema.get("properties", {}):
