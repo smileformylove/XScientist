@@ -1,0 +1,497 @@
+"""A local, evidence-backed advisory skill library on top of Research VCS."""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import re
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from ai_scientist.protocol.canonical_json import canonical_content_hash
+from ai_scientist.protocol.research_vcs import (
+    ResearchObjectError,
+    build_research_object,
+)
+from ai_scientist.utils.safe_files import BoundedFileError, read_bounded_regular_file
+
+from .research_commands import _ensure_direct_save_is_safe, _finish
+from .research_git import (
+    ResearchGitError,
+    _add_research_objects_atomically,
+    _git_paths,
+    _head,
+    _pointer_records,
+    _pointer_store_path,
+    _repository_lock,
+    _repository_read_lock,
+    _rollback_new_research_object_pointers_locked,
+)
+from .research_vcs import ResearchRepository
+from .skill_distill import distill_skill
+from .skill_evaluation import evaluate_skill_pair
+from .skill_lifecycle import REASON_CODES, reduce_skill_history
+
+SKILL_EVENT = "xscientist.skill-event.v1"
+_KIND = "source_snapshot"
+_AUTHORITY = {"version": "research_agent", "evaluation": "independent_evaluator"}
+
+
+def _path(digest: str) -> str:
+    return f"skills/{digest[7:]}/SKILL.md"
+
+
+def _digest(markdown: str) -> str:
+    return "sha256:" + hashlib.sha256(markdown.encode("utf-8")).hexdigest()
+
+
+def _relations(row: dict) -> list[dict]:
+    edges = []
+
+    def edge(kind: str, target: str | None, role: str) -> None:
+        if target is not None:
+            edges.append({"type": kind, "target": target, "role": role})
+
+    edge("supersedes", row["previous_ref"], "skill_event")
+    if row["event"] == "version":
+        edge("depends_on", row["parent_ref"], "skill_parent")
+        for key in ("step", "action"):
+            for ref in row[f"{key}_refs"]:
+                edge("derived_from", ref, key)
+    else:
+        edge("depends_on", row["version_ref"], "skill_version")
+        if row["event"] == "evaluation":
+            for key in ("baseline", "trial"):
+                for ref in row["evaluation"][f"{key}_steps"]:
+                    edge("derived_from", ref, key)
+    return sorted(edges, key=lambda e: (e["type"], e["target"], e["role"]))
+
+
+def _actor(event: str, actor_id: str) -> dict:
+    if not isinstance(actor_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", actor_id
+    ):
+        raise ResearchGitError("invalid skill actor")
+    return {"actor_id": actor_id, "authority": _AUTHORITY.get(event, "recorder")}
+
+
+class _Snapshot(ResearchRepository):
+    """Reuse verified receipts only within one locked read or append operation."""
+
+    def __init__(self, repo: ResearchRepository):
+        super().__init__(repo.path)
+        self._by_id = {}
+        self._runs = None
+        self.groups: dict[str, list[dict]] = {}
+        self.templates: dict[str, str] = {}
+        self.versions: dict[str, dict] = {}
+        # A missing tail would silently resurrect the selection before a retirement.
+        if _head(self.path) and _git_paths(
+            self.path,
+            [
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=DMT",
+                "-z",
+                "HEAD",
+                "--",
+                ".xscientist/objects/source_snapshot",
+            ],
+        ):
+            raise ResearchGitError(
+                "restore changed or deleted source snapshots before reading skills"
+            )
+        for item in repo.objects(kind=_KIND):
+            row = item["payload"]
+            if row.get("protocol_kind") == SKILL_EVENT:
+                self.groups.setdefault(row["skill_id"], []).append(item)
+                if row["event"] == "version":
+                    self.versions[item["object_id"]] = item
+        for events in self.groups.values():
+            events.sort(key=lambda e: e["payload"]["sequence"])
+
+    def objects(self, *, kind=None, state=None):
+        if kind != "research_run" or state is not None:
+            return super().objects(kind=kind, state=state)
+        if self._runs is None:
+            self._runs = super().objects(kind=kind)
+        return self._runs
+
+    def get(self, object_id: str) -> dict:
+        if object_id not in self._by_id:
+            value = super().get(object_id)
+            if value["object_id"] != object_id:
+                raise ResearchGitError("skill provenance requires exact object IDs")
+            self._by_id[object_id] = value
+        return self._by_id[object_id]
+
+    def version(self, ref: str) -> dict:
+        if ref not in self.versions:
+            raise ResearchGitError("unknown skill version, expected a full version ID")
+        return self.versions[ref]
+
+    def verify(self, skill_id: str) -> dict:
+        events = self.groups.get(skill_id)
+        if not events:
+            raise ResearchGitError("unknown skill")
+        state = reduce_skill_history(events)
+        for item in events:
+            row = item["payload"]
+            event = row["event"]
+            actor_id = item["actor"]["actor_id"]
+            if (
+                item["state"] != "completed"
+                or item["relations"] != _relations(row)
+                or item["actor"] != _actor(event, actor_id)
+            ):
+                raise ResearchGitError("inconsistent skill provenance")
+            if event == "version":
+                derived = distill_skill(
+                    self, row["source_run_id"], skill_id=skill_id, domain=row["domain"]
+                )
+                text = derived.pop("markdown")
+                if (
+                    row["producer_id"] != actor_id
+                    or _digest(text) != row["skill_artifact_hash"]
+                    or any(row[k] != v for k, v in derived.items())
+                ):
+                    raise ResearchGitError(
+                        "skill version does not match its source run"
+                    )
+                self.templates[item["object_id"]] = text
+            elif event == "evaluation":
+                pair = row["evaluation"]
+                expected = evaluate_skill_pair(
+                    self,
+                    self.version(row["version_ref"]),
+                    baseline_run=pair["baseline_run"],
+                    trial_run=pair["trial_run"],
+                    split=pair["backtest"]["split"],
+                    evaluator_id=actor_id,
+                )
+                if pair != expected:
+                    raise ResearchGitError(
+                        "skill evaluation does not match its run receipts"
+                    )
+        return state
+
+    def read(self, ref: str, state: dict) -> dict:
+        """Check the exact CAS pointer and bytes before exposing a template."""
+        row = self.version(ref)["payload"]
+        if row["skill_id"] != state["skill_id"]:
+            raise ResearchGitError("expected versions of the same skill")
+        digest = row["skill_artifact_hash"]
+        expected = self.templates[ref].encode("utf-8")
+        pointers = [
+            p
+            for p in _pointer_records(self.path, strict=True).get(digest, [])
+            if p["logical_path"] == _path(digest) and p["size"] == len(expected)
+        ]
+        if len(pointers) != 1:
+            raise ResearchGitError("missing or ambiguous skill artifact pointer")
+        try:
+            data = read_bounded_regular_file(
+                _pointer_store_path(self.path, pointers[0]),
+                maximum=len(expected),
+                label="skill_artifact",
+            )
+        except BoundedFileError as exc:
+            raise ResearchGitError("unreadable skill artifact") from exc
+        if data != expected:
+            raise ResearchGitError("skill artifact differs from its verified procedure")
+        version = _summary(state, ref)
+        return {
+            **version,
+            "markdown": self.templates[ref],
+            "selected": ref == state["current_ref"],
+        }
+
+
+def _summary(state: dict, ref: str) -> dict:
+    version = next(v for v in state["versions"] if v["version_ref"] == ref)
+    return {
+        "skill_id": state["skill_id"],
+        "domain": state["domain"],
+        "current_ref": state["current_ref"],
+        "version_ref": ref,
+        "version": version["version"],
+        "skill_artifact_hash": version["skill_artifact_hash"],
+        "status": version["status"],
+        "automatic_application_allowed": False,
+        "production_promotion_allowed": False,
+    }
+
+
+class SkillLibrary:
+    """Append versioned procedures and backtests. Never execute or install a skill."""
+
+    def __init__(self, repository: ResearchRepository):
+        self.repo = repository
+
+    def _append(
+        self,
+        snapshot: _Snapshot,
+        skill_id: str,
+        domain: str,
+        event: str,
+        fields: dict,
+        *,
+        actor_id: str,
+        commit: bool,
+        markdown: str | None = None,
+    ) -> dict[str, Any]:
+        events = snapshot.groups.get(skill_id, [])
+        row = {
+            "protocol_kind": SKILL_EVENT,
+            "title": f"Skill {skill_id} {event}",
+            "event": event,
+            "skill_id": skill_id,
+            "domain": domain,
+            "sequence": len(events),
+            "previous_ref": events[-1]["object_id"] if events else None,
+            **fields,
+        }
+        row["content_hash"] = (
+            _digest(markdown) if markdown else canonical_content_hash(row)
+        )
+        row["source_hash"] = canonical_content_hash(row)
+        record = dict(
+            kind=_KIND,
+            payload=row,
+            state="completed",
+            actor=_actor(event, actor_id),
+            relations=_relations(row),
+        )
+        try:
+            proposed = build_research_object(**record)
+        except ResearchObjectError as exc:
+            raise ResearchGitError(str(exc)) from exc
+        state = reduce_skill_history([*events, proposed])
+        _ensure_direct_save_is_safe(self.repo, commit=commit)
+        head = _head(self.repo.path)
+        pointers = []
+        if markdown:
+            digest = row["content_hash"]
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "SKILL.md"
+                path.write_bytes(markdown.encode("utf-8"))
+                pointers = _add_research_objects_atomically(
+                    self.repo.path, [(path, _path(digest), "text/markdown", digest)]
+                )
+        result = None
+        try:
+            result = self.repo.record(**record)
+            if result.object_id != proposed["object_id"]:
+                raise ResearchGitError("skill event identity changed during recording")
+            saved = _finish(
+                self.repo,
+                result,
+                stage="evolve",
+                subject=row["title"],
+                status="completed",
+                commit=commit,
+                include_paths=[
+                    p.pointer_path.relative_to(self.repo.path).as_posix()
+                    for p in pointers
+                    if not p.linked
+                ],
+                object_refs=row.get("artifact_hashes", []),
+            )
+        except BaseException:
+            if _head(self.repo.path) == head:
+                if result is not None and result.created:
+                    result.path.unlink(missing_ok=True)
+                _rollback_new_research_object_pointers_locked(pointers)
+            raise
+        checkpoint = saved["checkpoint"]
+        ref = row.get("version_ref", result.object_id)
+        answer = {
+            **_summary(state, ref),
+            "event_ref": result.object_id,
+            "event": event,
+            "commit": checkpoint.commit if checkpoint else None,
+        }
+        if event == "evaluation":
+            answer["evaluation"] = row["evaluation"]
+        return answer
+
+    def distill(
+        self,
+        run_id: str,
+        *,
+        skill_id: str,
+        domain: str,
+        producer_id: str,
+        parent_ref: str | None = None,
+        commit: bool = True,
+    ) -> dict:
+        with _repository_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            version = 1
+            if skill_id in snapshot.groups:
+                state = snapshot.verify(skill_id)
+                version += len(state["versions"])
+                if parent_ref != state["versions"][-1]["version_ref"]:
+                    raise ResearchGitError(
+                        "expected --parent to match the latest skill version"
+                    )
+            derived = distill_skill(snapshot, run_id, skill_id=skill_id, domain=domain)
+            text = derived.pop("markdown")
+            digest = _digest(text)
+            return self._append(
+                snapshot,
+                skill_id,
+                domain,
+                "version",
+                {
+                    **derived,
+                    "source_run_id": run_id,
+                    "producer_id": producer_id,
+                    "skill_artifact_hash": digest,
+                    "artifact_hashes": [digest],
+                    "version": version,
+                    "parent_ref": parent_ref,
+                },
+                actor_id=producer_id,
+                commit=commit,
+                markdown=text,
+            )
+
+    def evaluate(
+        self,
+        version_ref: str,
+        *,
+        baseline_run: str,
+        trial_run: str,
+        split: str,
+        evaluator_id: str,
+        commit: bool = True,
+    ) -> dict:
+        with _repository_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            item = snapshot.version(version_ref)
+            row = item["payload"]
+            state = snapshot.verify(row["skill_id"])
+            snapshot.read(version_ref, state)
+            evaluation = evaluate_skill_pair(
+                snapshot,
+                item,
+                baseline_run=baseline_run,
+                trial_run=trial_run,
+                split=split,
+                evaluator_id=evaluator_id,
+            )
+            return self._append(
+                snapshot,
+                row["skill_id"],
+                row["domain"],
+                "evaluation",
+                {"version_ref": version_ref, "evaluation": evaluation},
+                actor_id=evaluator_id,
+                commit=commit,
+            )
+
+    def decide(
+        self,
+        event: str,
+        version_ref: str,
+        *,
+        actor_id: str,
+        reason_code: str,
+        commit: bool = True,
+    ) -> dict:
+        if event not in REASON_CODES or reason_code not in REASON_CODES[event]:
+            raise ResearchGitError("invalid skill decision or reason")
+        with _repository_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            row = snapshot.version(version_ref)["payload"]
+            state = snapshot.verify(row["skill_id"])
+            if event != "retire":
+                snapshot.read(version_ref, state)
+            return self._append(
+                snapshot,
+                row["skill_id"],
+                row["domain"],
+                event,
+                {"version_ref": version_ref, "reason_code": reason_code},
+                actor_id=actor_id,
+                commit=commit,
+            )
+
+    def history(self, skill_id: str) -> dict:
+        with _repository_read_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            state = snapshot.verify(skill_id)
+            events = {e["object_id"]: e for e in snapshot.groups[skill_id]}
+            for version in state["versions"]:
+                payload = events[version["version_ref"]]["payload"]
+                for field in ("step_refs", "action_refs", "run_snapshot_hash"):
+                    version[field] = payload[field]
+                for evaluation in version["evaluations"]:
+                    evaluation.update(
+                        events[evaluation["evaluation_ref"]]["payload"]["evaluation"]
+                    )
+            for decision in state["decisions"]:
+                decision["actor_id"] = events[decision["event_ref"]]["actor"][
+                    "actor_id"
+                ]
+            return state
+
+    def list_skills(self, *, domain: str | None = None) -> dict:
+        with _repository_read_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            skills = []
+            for name, events in sorted(snapshot.groups.items()):
+                if domain is not None and events[0]["payload"]["domain"] != domain:
+                    continue
+                state = snapshot.verify(name)
+                latest = state["versions"][-1]
+                skills.append(
+                    {
+                        "skill_id": name,
+                        "domain": state["domain"],
+                        "current_ref": state["current_ref"],
+                        "latest_ref": latest["version_ref"],
+                        "latest_status": latest["status"],
+                        "version_count": len(state["versions"]),
+                    }
+                )
+            return {"skills": skills}
+
+    def show(self, version_ref: str) -> dict:
+        with _repository_read_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            skill = snapshot.version(version_ref)["payload"]["skill_id"]
+            return snapshot.read(version_ref, snapshot.verify(skill))
+
+    def diff(self, left_ref: str, right_ref: str) -> dict:
+        with _repository_read_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            skill = snapshot.version(left_ref)["payload"]["skill_id"]
+            state = snapshot.verify(skill)
+            left = snapshot.read(left_ref, state)
+            right = snapshot.read(right_ref, state)
+            return {
+                "skill_id": skill,
+                "left_ref": left_ref,
+                "right_ref": right_ref,
+                "diff": "".join(
+                    difflib.unified_diff(
+                        left["markdown"].splitlines(True),
+                        right["markdown"].splitlines(True),
+                        f"{left_ref}/SKILL.md",
+                        f"{right_ref}/SKILL.md",
+                    )
+                ),
+            }
+
+    def export(self, skill_id: str, *, version_ref: str | None = None) -> dict:
+        with _repository_read_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            state = snapshot.verify(skill_id)
+            current = state["current_ref"]
+            if current is None or (version_ref is not None and current != version_ref):
+                raise ResearchGitError("no matching selected skill version")
+            return snapshot.read(current, state)

@@ -1,0 +1,120 @@
+"""CLI for reviewing, evaluating and explicitly selecting advisory Skills."""
+
+from __future__ import annotations
+
+import argparse
+from typing import Any
+
+from .skill_lifecycle import REASON_CODES
+
+
+def add_skill_commands(subparsers: Any) -> None:
+    parser = subparsers.add_parser(
+        "skill",
+        help="Manage local Skill versions, evaluations and advisory selections.",
+    )
+    commands = parser.add_subparsers(dest="skill_command", required=True)
+
+    def command(name: str, description: str, *, writes: bool = False):
+        sub = commands.add_parser(name, help=description, description=description)
+        sub.add_argument("--repo", default=".", help="Research repository.")
+        sub.add_argument("--json", action="store_true", dest="as_json")
+        if writes:
+            sub.add_argument(
+                "--no-commit", action="store_true", help="Record without a checkpoint."
+            )
+        return sub
+
+    distill = command(
+        "distill", "Derive a candidate Skill from a reviewed run.", writes=True
+    )
+    distill.add_argument("--run", required=True)
+    distill.add_argument("--skill", required=True)
+    distill.add_argument("--domain", required=True)
+    distill.add_argument("--producer", required=True)
+    distill.add_argument("--parent", help="Previous Skill version object ID.")
+
+    evaluate = command(
+        "evaluate", "Compare a baseline and a trial on the same case.", writes=True
+    )
+    evaluate.add_argument("--version", required=True)
+    evaluate.add_argument("--baseline-run", required=True)
+    evaluate.add_argument("--trial-run", required=True)
+    evaluate.add_argument("--split", choices=("historical", "holdout"), required=True)
+    evaluate.add_argument("--evaluator", required=True)
+
+    for event, description in (
+        ("select", "Choose a validated Skill for advisory retrieval only."),
+        ("retire", "Retire a version while preserving its evidence and history."),
+        ("rollback", "Restore a previously selected, still valid older version."),
+    ):
+        decision = command(event, description, writes=True)
+        decision.add_argument("--version", required=True)
+        decision.add_argument("--actor", required=True)
+        decision.add_argument(
+            "--reason",
+            choices=REASON_CODES[event],
+            default="validated" if event == "select" else None,
+            required=event != "select",
+        )
+
+    history = command("history", "Review one Skill's versions and decisions.")
+    history.add_argument("--skill", required=True)
+    listing = command("list", "List local Skills, optionally by domain.")
+    listing.add_argument("--domain")
+    show = command("show", "Read an individual Skill version as Markdown.")
+    show.add_argument("--version", required=True)
+    diff = command("diff", "Compare the Markdown of two versions.")
+    diff.add_argument("--left", required=True)
+    diff.add_argument("--right", required=True)
+    export = command(
+        "export", "Print the selected Skill without installing or running it."
+    )
+    export.add_argument("--skill", required=True)
+    export.add_argument("--version", help="Require this exact selected version.")
+
+
+def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
+    from .research_git import ResearchGitError
+    from .research_vcs import ResearchRepository
+    from .skill_library import SkillLibrary
+
+    library = SkillLibrary(ResearchRepository(args.repo))
+    command = args.skill_command
+    if command == "distill":
+        return library.distill(
+            args.run,
+            skill_id=args.skill,
+            domain=args.domain,
+            producer_id=args.producer,
+            parent_ref=args.parent,
+            commit=not args.no_commit,
+        )
+    if command == "evaluate":
+        return library.evaluate(
+            args.version,
+            baseline_run=args.baseline_run,
+            trial_run=args.trial_run,
+            split=args.split,
+            evaluator_id=args.evaluator,
+            commit=not args.no_commit,
+        )
+    if command in REASON_CODES:
+        return library.decide(
+            command,
+            args.version,
+            actor_id=args.actor,
+            reason_code=args.reason,
+            commit=not args.no_commit,
+        )
+    if command == "history":
+        return library.history(args.skill)
+    if command == "list":
+        return library.list_skills(domain=args.domain)
+    if command == "show":
+        return library.show(args.version)
+    if command == "diff":
+        return library.diff(args.left, args.right)
+    if command == "export":
+        return library.export(args.skill, version_ref=args.version)
+    raise ResearchGitError("unknown Skill command")

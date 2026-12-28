@@ -470,8 +470,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    from .skill_cli import add_skill_commands
     from .video_cli import add_video_commands
 
+    add_skill_commands(subparsers)
     add_video_commands(subparsers)
 
     doctor_parser = subparsers.add_parser(
@@ -2347,6 +2349,17 @@ def main(
     parser = _build_parser(prog=prog)
     args = parser.parse_args(argv)
     try:
+        if args.command == "skill":
+            from .skill_cli import run_skill_command
+
+            result = run_skill_command(args)
+            if not args.as_json and args.skill_command in {"show", "export", "diff"}:
+                key = "diff" if args.skill_command == "diff" else "markdown"
+                print(result[key], end="")
+            else:
+                _print_json(result)
+            return 0
+
         if args.command == "video":
             from .video_cli import run_video_command
 
