@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xscientist.io/protocol/research-vcs.v1/video_replay.schema.json",
+  "title": "Read-only comparison of clocked run receipts with sampled video frames",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_kind", "grant_hash", "asset_id", "source_content_hash", "run_id",
+    "clock_id", "run_snapshot_hash", "tolerance_ms", "events", "omitted_count", "matched_count",
+    "missing_count", "conflict_count", "needs_review", "scientific_promotion_allowed",
+    "raw_content_included", "limitations", "report_hash"
+  ],
+  "properties": {
+    "protocol_kind": {"const": "xscientist.video-replay.v1"},
+    "grant_hash": {"$ref": "video_replay_grant.schema.json#/$defs/hash"},
+    "run_snapshot_hash": {"$ref": "video_replay_grant.schema.json#/$defs/hash"},
+    "asset_id": {"$ref": "video_replay_grant.schema.json#/$defs/id"},
+    "source_content_hash": {"$ref": "video_replay_grant.schema.json#/$defs/hash"},
+    "run_id": {"$ref": "research_run.schema.json#/properties/run_id"},
+    "clock_id": {"$ref": "video_replay_grant.schema.json#/properties/clock_id"},
+    "tolerance_ms": {"type": "integer", "minimum": 0, "maximum": 1000},
+    "events": {
+      "type": "array", "maxItems": 128,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["step_ref", "step_type", "step_status", "action_ref", "status", "frame_ref", "video_seconds", "offset_ms"],
+        "properties": {
+          "step_ref": {"$ref": "video_replay_grant.schema.json#/$defs/id"},
+          "step_type": {"$ref": "research_run.schema.json#/properties/step_type"},
+          "step_status": {"$ref": "research_run.schema.json#/properties/status"},
+          "action_ref": {"$ref": "research_run.schema.json#/properties/action_ref"},
+          "status": {"enum": ["matched", "missing_frame"]},
+          "video_seconds": {"type": "number", "minimum": 0},
+          "frame_ref": {"oneOf": [{"type": "null"}, {"$ref": "video_replay_grant.schema.json#/properties/signals/items/properties/frame_ref"}]},
+          "offset_ms": {"type": ["number", "null"], "minimum": -1000, "maximum": 1000},
+          "observed_status": {"$ref": "research_run.schema.json#/properties/status"},
+          "state_hash": {"$ref": "video_replay_grant.schema.json#/$defs/hash"},
+          "conflict": {"type": "boolean"}
+        },
+        "dependentRequired": {
+          "observed_status": ["conflict"],
+          "state_hash": ["observed_status"],
+          "conflict": ["observed_status"]
+        },
+        "if": {"properties": {"status": {"const": "matched"}}},
+        "then": {"properties": {"frame_ref": {"type": "object"}, "offset_ms": {"type": "number"}}},
+        "else": {"properties": {"frame_ref": {"type": "null"}, "offset_ms": {"type": "null"}, "observed_status": false}}
+      }
+    },
+    "omitted_count": {"$ref": "#/$defs/count"},
+    "matched_count": {"$ref": "#/$defs/count"},
+    "missing_count": {"$ref": "#/$defs/count"},
+    "conflict_count": {"$ref": "#/$defs/count"},
+    "needs_review": {"type": "boolean"},
+    "scientific_promotion_allowed": {"const": false},
+    "raw_content_included": {"const": false},
+    "limitations": {"type": "string", "minLength": 1, "maxLength": 500},
+    "report_hash": {"$ref": "video_replay_grant.schema.json#/$defs/hash"}
+  },
+  "$defs": {"count": {"type": "integer", "minimum": 0, "maximum": 128}}
+}

@@ -4,11 +4,12 @@
   "title": "Local permission and clock mapping for read-only video replay",
   "type": "object",
   "additionalProperties": false,
-  "required": ["protocol_kind", "run_id", "clock_id", "asset_id", "source_content_hash", "revoked", "expires_at_unix", "windows"],
+  "required": ["protocol_kind", "run_id", "clock_id", "run_snapshot_hash", "asset_id", "source_content_hash", "revoked", "expires_at_unix", "windows"],
   "properties": {
     "protocol_kind": {"const": "xscientist.video-replay-grant.v1"},
     "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"},
     "clock_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "run_snapshot_hash": {"$ref": "#/$defs/hash", "description": "Canonical hash of the ordered list of run step object IDs at authorization time."},
     "asset_id": {"$ref": "#/$defs/id"},
     "source_content_hash": {"$ref": "#/$defs/hash"},
     "revoked": {"type": "boolean"},

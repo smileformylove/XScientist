@@ -265,6 +265,8 @@ class ResearchRunLedger:
             if actual_sequence < expected_sequence:
                 # Idempotent retries must keep the original receipt timestamp.
                 clock = rows[actual_sequence]["payload"].get("clock")
+            elif self.clock_id is None and rows and "clock" in rows[-1]["payload"]:
+                raise ResearchGitError("cannot append an untimed step to a clocked run")
             elif self.clock_id is not None:
                 stamp = monotonic_ns()
                 previous = rows[-1]["payload"].get("clock") if rows else None

@@ -53,6 +53,9 @@ def replay(study, video_file, tmp_path, monkeypatch, capsys):
         "source_content_hash": repo.get(asset)["payload"]["content_hash"],
         "run_id": workflow["run_id"],
         "clock_id": workflow["clock"]["clock_id"],
+        "run_snapshot_hash": canonical_content_hash(
+            [event["step_ref"] for event in workflow["clock"]["events"]]
+        ),
         "revoked": False,
         "expires_at_unix": int(time.time()) + 3600,
         "windows": [
@@ -172,6 +175,7 @@ def test_replay_cli_rejects_mismatched_or_inactive_grants(replay):
         {"asset_id": other},
         {"source_content_hash": "sha256:" + "0" * 64},
         {"clock_id": "0" * 32},
+        {"run_snapshot_hash": "sha256:" + "0" * 64},
         {"expires_at_unix": int(time.time()) - 1},
         {"revoked": True},
     ):

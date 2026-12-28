@@ -30,6 +30,15 @@ def test_steps_capture_only_the_host_receipt_clock_and_keep_retries_idempotent(
     one = ledger.append("clocked", "plan", "plan", "completed", {})
     repeated = ledger.append("clocked", "plan", "plan", "completed", {}, sequence=0)
     assert repeated["object_id"] == one["object_id"]
+    plain_ledger = ResearchRunLedger(repo)
+    assert (
+        plain_ledger.append("clocked", "plan", "plan", "completed", {}, sequence=0)[
+            "object_id"
+        ]
+        == one["object_id"]
+    )
+    with pytest.raises(ResearchGitError, match="untimed"):
+        plain_ledger.append("clocked", "unclocked", "inspect", "completed", {})
     two = ledger.append("clocked", "read", "inspect", "completed", {})
     assert one["payload"]["clock"] == {
         "clock_id": ledger.clock_id,

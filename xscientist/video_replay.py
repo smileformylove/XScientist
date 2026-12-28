@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Sequence
+from math import isclose
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,9 @@ def _read_grant(path: str | Path) -> dict[str, Any]:
     return payload
 
 
-def _clocked_run(repository, run_id):
+def _clocked_run(
+    repository: ResearchRepository, run_id: str
+) -> tuple[list[dict[str, Any]], str, str]:
     steps = ResearchRunLedger(repository).history(run_id)
     if not 1 <= len(steps) <= 128:
         raise ResearchGitError("replay requires a run with 1 to 128 recorded steps")
@@ -57,7 +60,17 @@ def _clocked_run(repository, run_id):
         step["payload"].get("clock", {}).get("clock_id") != clock_id for step in steps
     ):
         raise ResearchGitError("replay requires one recorded run clock")
-    return steps, clock_id
+    ids = []
+    previous_ns = -1
+    for step in steps:
+        parents = [edge for edge in step["relations"] if edge["type"] == "supersedes"]
+        expected = [{"type": "supersedes", "target": ids[-1]}] if ids else []
+        stamp = int(step["payload"]["clock"]["monotonic_ns"])
+        if parents != expected or not previous_ns <= stamp < 2**63:
+            raise ResearchGitError("invalid recorded run clock or predecessor chain")
+        previous_ns = stamp
+        ids.append(step["object_id"])
+    return steps, clock_id, canonical_content_hash(ids)
 
 
 def video_replay_template(
@@ -66,11 +79,12 @@ def video_replay_template(
     """Prepare a disabled grant. Never infer recording boundaries from run duration."""
     repository = ResearchRepository(repo)
     asset = _asset(repository, asset_id)
-    steps, clock_id = _clocked_run(repository, run_id)
+    steps, clock_id, snapshot = _clocked_run(repository, run_id)
     return {
         "protocol_kind": GRANT_PROTOCOL,
         "run_id": steps[0]["payload"]["run_id"],
         "clock_id": clock_id,
+        "run_snapshot_hash": snapshot,
         "asset_id": asset["object_id"],
         "source_content_hash": asset["payload"]["content_hash"],
         "revoked": True,
@@ -79,7 +93,7 @@ def video_replay_template(
     }
 
 
-def _check_action(repository, step):
+def _check_action(repository: ResearchRepository, step: dict[str, Any]) -> None:
     payload = step["payload"]
     ref = payload["action_ref"]
     if ref is None:
@@ -99,7 +113,12 @@ def _check_action(repository, step):
         raise ResearchGitError("video replay action does not match its step receipt")
 
 
-def _frame_refs(repository, source_id, evidence_ids, artifacts):
+def _frame_refs(
+    repository: ResearchRepository,
+    source_id: str,
+    evidence_ids: Sequence[str],
+    artifacts: _VideoArtifacts,
+) -> list[dict[str, Any]]:
     if (
         not isinstance(evidence_ids, Sequence)
         or isinstance(evidence_ids, (str, bytes))
@@ -110,8 +129,10 @@ def _frame_refs(repository, source_id, evidence_ids, artifacts):
     for evidence_id in evidence_ids:
         item = repository.get(repository.resolve(evidence_id, kind="evidence"))
         payload = item["payload"]
-        if payload.get("source_id") != source_id or "region" in payload.get(
-            "selector", {}
+        if (
+            payload.get("source_id") != source_id
+            or not isinstance(payload.get("selector"), dict)
+            or "region" in payload["selector"]
         ):
             raise ResearchGitError(
                 "replay requires full frames from the selected video"
@@ -150,7 +171,9 @@ def replay_video_run(
         raise ResearchGitError(
             "video replay grant does not match the selected run and asset"
         )
-    steps, clock_id = _clocked_run(repository, run_id)
+    steps, clock_id, snapshot = _clocked_run(repository, run_id)
+    if grant["run_snapshot_hash"] != snapshot:
+        raise ResearchGitError("video replay grant does not cover this run snapshot")
     if grant["clock_id"] != clock_id:
         raise ResearchGitError("video replay grant uses a different run clock")
     windows = [
@@ -210,9 +233,6 @@ def replay_video_run(
         events.append(event)
     if signals:
         raise ResearchGitError("video replay signal falls outside the authorized steps")
-    # Recheck immediately before release, including revocation during slow CAS reads.
-    if _read_grant(grant_path) != grant:
-        raise ResearchGitError("video replay grant changed during verification")
     missing = sum(item["status"] == "missing_frame" for item in events)
     conflicts = sum(item.get("conflict", False) for item in events)
     report = {
@@ -222,6 +242,7 @@ def replay_video_run(
         "source_content_hash": source["content_hash"],
         "run_id": run_id,
         "clock_id": clock_id,
+        "run_snapshot_hash": snapshot,
         "tolerance_ms": tolerance_ms,
         "events": events,
         "omitted_count": len(steps) - len(events),
@@ -238,4 +259,56 @@ def replay_video_run(
         ),
     }
     report["report_hash"] = canonical_content_hash(report)
+    validate_replay_report(report)
+    # Recheck immediately before release, including revocation during slow CAS reads.
+    if _read_grant(grant_path) != grant:
+        raise ResearchGitError("video replay grant changed during verification")
     return report
+
+
+def validate_replay_report(report: dict[str, Any]) -> None:
+    """Check exported report consistency. Only a fresh replay verifies local authority and CAS bytes."""
+    try:
+        valid = schema_validator("video_replay").is_valid(report) and (
+            report["report_hash"]
+            == canonical_content_hash(
+                {key: value for key, value in report.items() if key != "report_hash"}
+            )
+        )
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        valid = False
+    if not valid:
+        raise ResearchGitError("invalid video replay report or commitment")
+    events = report["events"]
+    refs = {row["step_ref"] for row in events}
+    times = [row["video_seconds"] for row in events]
+    missing = sum(row["status"] == "missing_frame" for row in events)
+    conflicts = sum(row.get("conflict", False) for row in events)
+    if (
+        not 1 <= len(events) + report["omitted_count"] <= 128
+        or len(refs) != len(events)
+        or times != sorted(times)
+        or report["matched_count"] != len(events) - missing
+        or report["missing_count"] != missing
+        or report["conflict_count"] != conflicts
+        or report["needs_review"] != (not events or bool(missing or conflicts))
+    ):
+        raise ResearchGitError("inconsistent video replay accounting")
+    for row in events:
+        if row["status"] == "missing_frame":
+            continue
+        offset = row["offset_ms"]
+        if (
+            abs(offset) > report["tolerance_ms"]
+            or not isclose(
+                row["frame_ref"]["timestamp_seconds"],
+                row["video_seconds"] + offset / 1000,
+                rel_tol=5e-16,
+                abs_tol=1e-9,
+            )
+            or (
+                "observed_status" in row
+                and row["conflict"] != (row["observed_status"] != row["step_status"])
+            )
+        ):
+            raise ResearchGitError("inconsistent video replay event")

@@ -1,12 +1,15 @@
 """A grant only permits the explicitly mapped slices of a single run and video."""
 
 import json
+from copy import deepcopy
 import time
 from unittest.mock import patch
 
 import pytest
 
 from ai_scientist.protocol.schemas import schema_validator
+from ai_scientist.protocol.canonical_json import canonical_content_hash
+from xscientist.video_replay import validate_replay_report
 from tests.test_video_retrieval import study, video_file
 from xscientist import research_cli, research_run
 from xscientist.research_actions import ResearchActionLedger
@@ -161,6 +164,23 @@ def test_external_status_has_to_cite_the_matched_frame_and_cannot_override_recei
     )
     assert actual["conflict"] and report["conflict_count"] == 1
     assert report["needs_review"] and not report["scientific_promotion_allowed"]
+    validate_replay_report(report)
+    for mutation in (
+        {"offset_ms": 51},
+        {"offset_ms": 1},
+        {"conflict": False},
+        {"status": "missing_frame"},
+        {"step_ref": report["events"][-1]["step_ref"]},
+        {"raw_text": "private-canary"},
+    ):
+        changed = deepcopy(report)
+        changed["events"][0].update(mutation)
+        if mutation.get("conflict") is False:
+            changed["conflict_count"] = 0
+        changed.pop("report_hash")
+        changed["report_hash"] = canonical_content_hash(changed)
+        with pytest.raises(ResearchGitError):
+            validate_replay_report(changed)
     for signals in (
         [signal, signal],
         [dict(signal, step_ref=refs[1])],
@@ -229,3 +249,41 @@ def test_wrong_action_cannot_be_attached_to_a_step(study, monkeypatch, tmp_path)
             grant_path=path,
             allow_replay=True,
         )
+
+
+def test_replay_grant_does_not_cover_steps_appended_after_it_was_issued(
+    study, tmp_path, monkeypatch
+):
+    repo, asset = study
+    ledger = ResearchRunLedger(repo, record_clock=True)
+    monkeypatch.setattr(research_run, "monotonic_ns", lambda: 100)
+    ledger.append("session", "one", "plan", "completed", {})
+    grant = video_replay_template(repo.path, asset, "session")
+    grant.update(
+        revoked=False,
+        expires_at_unix=int(time.time()) + 3600,
+        windows=[
+            dict(start_ns="0", end_ns="1000000000", start_seconds=0, end_seconds=1)
+        ],
+    )
+    path = tmp_path / "grant.json"
+    path.write_text(json.dumps(grant))
+    ledger.append("session", "two", "execute", "completed", {})
+    new = video_replay_template(repo.path, asset, "session")
+    assert new["run_snapshot_hash"] != grant["run_snapshot_hash"]
+    with pytest.raises(ResearchGitError, match="snapshot"):
+        replay_video_run(
+            repo.path,
+            asset,
+            "session",
+            evidence_ids=[],
+            grant_path=path,
+            allow_replay=True,
+        )
+    records = ledger.history("session")
+    records[-1]["relations"] = []
+    with (
+        patch.object(ResearchRunLedger, "history", return_value=records),
+        pytest.raises(ResearchGitError, match="predecessor"),
+    ):
+        video_replay_template(repo.path, asset, "session")
