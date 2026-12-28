@@ -72,6 +72,12 @@ def add_skill_commands(subparsers: Any) -> None:
     improve.add_argument("--version", required=True)
     improve.add_argument("--run", required=True)
 
+    outcomes = command(
+        "outcomes",
+        "Audit research metrics, independent reruns and evidence for one skill version.",
+    )
+    outcomes.add_argument("--version", required=True)
+
     reflect = command(
         "reflect", "Review scientific outcomes for a verified skill activation."
     )
@@ -186,6 +192,8 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
         )
     if command == "improve":
         return library.improve(args.version, run_id=args.run, commit=not args.no_commit)
+    if command == "outcomes":
+        return library.outcomes(args.version)
     if command == "reflect":
         return library.reflect(args.version, run_id=args.run)
     if command == "dependencies":

@@ -630,6 +630,12 @@ class SkillLibrary:
                 markdown=text,
             )
 
+    def outcomes(self, version_ref: str) -> dict:
+        """Audit longitudinal research signals associated with this exact version."""
+        from .skill_outcomes import skill_outcomes
+
+        return skill_outcomes(self.repo, version_ref)
+
     def reflect(self, version_ref: str, *, run_id: str) -> dict:
         """Trace scientific findings to the activated version and verified targets."""
         from .skill_reflection import reflect_skill
