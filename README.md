@@ -652,6 +652,10 @@ for induction, evaluation, automatic or explicit reuse, recovery and rollback.
 You can also [declare prerequisites and compare a composition with one member removed](docs/RESEARCH_RUNS.md#declare-prerequisites-and-measure-a-members-contribution),
 [derive candidate revisions from failed work](docs/RESEARCH_RUNS.md#generate-a-candidate-from-a-failed-activation)
 and [find saved video findings for replay](docs/VIDEO_EVIDENCE.md#find-and-replay-saved-findings).
+For sampled videos, [index frames with local CLIP](docs/VIDEO_EVIDENCE.md#search-sampled-frames-with-local-clip)
+and [find ordered events across assets](docs/VIDEO_EVIDENCE.md#find-events-in-sampled-video)
+using `research video search-events`. Each match retains its source, region
+and sample timestamps.
 
 Use `research skill statistics` to [compare omissions across tasks](docs/RESEARCH_RUNS.md#compare-contributions-across-tasks).
 Preview [role-specific dependency suggestions](docs/RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)
@@ -662,7 +666,15 @@ missing evidence and workflow failures.
 [Evaluate longer-term scientific outcomes](docs/RESEARCH_RUNS.md#evaluate-long-term-scientific-outcomes)
 with `research skill outcomes --version "$VERSION"`. Add `--rank-by-outcomes`
 to adjust retrieval using comparable experiment results, independent
-replications and evidence quality.
+replications and evidence quality. Use `--auto-revise-outcomes` to
+[propose a targeted candidate](docs/RESEARCH_RUNS.md#generate-a-candidate-from-research-outcomes)
+when a new review contributes to a repeated concern. The selected version
+stays in service until a candidate passes evaluation and explicit selection.
+
+Use `research skill causal` to [randomize access to a Skill](docs/RESEARCH_RUNS.md#measure-the-effect-of-skill-access-on-prediction-choices)
+and measure the effect on a model's choices between frozen predictions.
+The experiment sends numeric predictions and advisory text to the chosen
+model. Replay the pinned receipt locally with `skill causal-replay`.
 
 ### Offline evolution harness audit
 

@@ -320,6 +320,42 @@ xscientist research skill retrieve --task "复核校准样本" --domain measurem
 查看 `evolution.next_checks` 定位需要复查的环节。科研结果可能早于 Skill 的审阅，
 因此不会单凭这些关联自动改写、晋升或淘汰版本。
 
+### 根据科研反馈生成候选版
+
+对同一项指标，最近五个有效案例中至少有两个案例出现问题且占严格多数时，
+可以运行 `skill revise-outcomes`。配对指标退步会补充对基线和样本顺序的复核，
+独立复现失败会补充对运行环境与输入的核对，证据不足会补充从主张追溯到实验的检查。
+单次失败、未执行复现或有效的阴性结果都不足以单独触发改版。
+
+```bash
+xscientist research skill revise-outcomes --version "$VERSION" --repo ./my-study --json
+```
+
+也可以在 `workflow run` 中开启 `--auto-revise-outcomes`。当本轮成功审阅只使用了一个版本，
+且本轮确实贡献了上述负向信号时，`skill_improvement` 会给出候选版。候选版保留父版本、
+研究检查点、触发观察及信号哈希。重复申请返回同一个版本。上线前仍需独立评估和显式选用。
+
+### 用配对实验测量 Skill 对预测选择的影响
+
+选择已启用的 Skill 和有配对预测的确认性实验。在每组留出样本上，同一模型分别在有、无 Skill
+时从候选预测与基线预测中逐行选择。两次调用的先后顺序随机。模型会收到**数值预测和指标方向**，
+实验组还会收到 Skill 正文。真实标签、样本 ID 和得分保留在本地。
+
+```bash
+RECEIPT="$(mktemp -d)/choices.jsonl"
+xscientist research skill causal --version "$VERSION" --attempt "$ATTEMPT" \
+  --model "$MODEL" --blocks 8 --out "$RECEIPT" --repo ./my-study --json
+# 从上一次输出中单独保存 receipt_hash，用作 RECEIPT_HASH
+xscientist research skill causal-replay --receipt "$RECEIPT" \
+  --receipt-hash "$RECEIPT_HASH" --repo ./my-study --json
+```
+
+`effect.mean_block_improvement` 为正表示准确率提高或误差降低。每组等权，每组调用两次，
+分组数为 2 至 16 且不能超过样本数。默认四组时，双侧检验最小可能 p 值为 0.125。
+任何一次缺失均不计算效应，退出码为 3。结果仅限于本次预测选择，不能解释原实验的训练收益。
+重复试验未做多重检验校正。请保留私有回执，使用相同研究检查点和选用版本离线复算。
+详见[实验假设与验证方法](RESEARCH_RUNS.md#measure-the-effect-of-skill-access-on-prediction-choices)。
+
 ### 检索视频中的已有证据
 
 对已经采样的单个资产，可以用[多模态索引](VIDEO_EVIDENCE.md#search-a-multimodal-video-index)
@@ -348,6 +384,27 @@ xscientist research video index-vectors --asset "$A" --asset "$B" \
 xscientist research video search-vectors --image ./reference.png \
   --index "$VECTORS" --repo ./my-study --json
 ```
+
+若想按物体或场景查询，安装 `python -m pip install '.[video-deep]'`，
+按照[本地 CLIP 指南](VIDEO_EVIDENCE.md#search-sampled-frames-with-local-clip)
+准备同一版本的配置、预处理、分词器与 Safetensors 权重文件。命令只读取已采样帧，
+不会下载权重。索引与模型和预处理版本绑定，请另存输出中的 `index_hash` 供后续核验。
+
+```bash
+DEEP="$(mktemp -d)/deep.json"
+xscientist research video index-deep --asset "$A" --asset "$B" \
+  --model-dir "$CLIP" --out "$DEEP" --repo ./my-study --json
+xscientist research video search-deep "a black triangle" --model-dir "$CLIP" \
+  --index "$DEEP" --index-hash "$INDEX_HASH" --repo ./my-study --json
+xscientist research video search-events --step "a red screen" --step "a blue screen" \
+  --model-dir "$CLIP" --index "$DEEP" --index-hash "$INDEX_HASH" \
+  --max-gap 2 --min-score 0.35 --repo ./my-study --json
+```
+
+[事件检索](VIDEO_EVIDENCE.md#find-events-in-sampled-video)支持单条查询或 2 至 6 个有序步骤。
+各视频分别匹配后统一排序。不同视频、不同裁剪区域的帧不会拼成一个事件。
+已采样的未命中帧、步骤歧义和超时都会中断匹配。`0.35` 是示例阈值，需按模型与场景校准。
+结果起止时间代表首尾命中帧，区间内仍可能有未观察的内容。
 
 ## 运行自主研究
 

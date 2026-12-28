@@ -567,8 +567,108 @@ always uses the complete history.
 `outcome_delta`, `outcome_action` and `signal_hash` stay in host match
 explanations. `skill_controls.outcome_hash` pins the ranking inputs across
 roles and omission arms. Outcome-ranked runs cannot train the dependency
-learner. Research associations alone never rewrite a template, promote or
-retire a version, or change a scientific conclusion.
+learner. Ranking leaves selection and scientific conclusions unchanged.
+
+### Generate a candidate from research outcomes
+
+An operating Skill can complete its review correctly while the underlying
+research shows repeated regressions, failed independent reruns or gaps in
+evidence. Use `revise-outcomes` to propose a focused check for the next
+review. You can also enable it for a workflow.
+
+```bash
+xscientist research skill revise-outcomes --version "$VERSION" --repo ./study --json
+xscientist research workflow run review-next --task "Audit the new measurement" \
+  --target "$TARGET" --model "$MODEL" --skill-version "$VERSION" \
+  --auto-revise-outcomes --repo ./study --json
+```
+
+The two commands are alternative entry points. The CLI uses a checkpoint by
+default and accepts `--no-commit`. The workflow records its candidate with the
+other local workflow objects. It needs one successfully activated version,
+a verified judge handoff and a contributing adverse case from this run.
+Automatic selection is supported when only one version was actually used.
+Omission runs are ineligible. An unrelated review cannot trigger an old trend.
+
+| Repeated observation | New procedure in the candidate |
+| --- | --- |
+| Paired metric regression | Verify the locked comparison and recompute both scores with the right direction and sample order. |
+| Failed independent rerun | Compare the checkpoint, environment, input hashes, seed policy and execution receipt. |
+| Deficient evidence | Trace each claim to active evidence and flag missing measurements, conflicts and review gaps. |
+
+Each flagged axis needs at least two distinct adverse cases and a strict
+majority in its latest five eligible cases. A missing rerun or a valid
+negative conclusion alone does not trigger a change. Multiple flagged axes
+can contribute checks to a single child. The generated text uses fixed
+instructions to keep raw observations and paths out of the procedure.
+
+The `scientific_outcomes.v1` improvement records `checkpoint_commit`,
+`signal_hash`, `observation_refs`, `review` and `next_checks`. Verification
+recomputes the signal at the pinned research checkpoint using the parent's
+observation history up to the revision. Retain that history and the frozen
+artifacts. Repeating the request returns the same child. Its parent stays
+selected. Use fresh historical and holdout evaluations followed by explicit
+selection before deployment. The workflow reports the candidate or a skip
+in `skill_improvement`. `--auto-improve` handles a separate failure path.
+The outcome report's `automatic_revision_allowed=false` means ranking
+alone has no authority to change a procedure. The opt-in workflow can only
+propose a child. The Python equivalents are `library.revise_from_outcomes(version_ref)`
+and `auto_revise_outcomes=True` on `run_research_workflow`.
+
+### Measure the effect of Skill access on prediction choices
+
+`skill causal` runs a new paired experiment. It asks whether giving a fixed
+model a selected Skill changes the accuracy or error of its choices between
+two existing prediction arrays. The original experiment happened earlier.
+This design cannot attribute its training gains, reproduction or evidence
+quality to the reviewing Skill.
+
+Use a completed, verified confirmatory `experiment_attempt` at the current
+research checkpoint with the paired artifacts described above. Use a model
+authorized to see **both numerical prediction arrays** and the verified
+Skill text. The provider sees the metric and direction. Ground truth,
+sample IDs, prior replies, experiment identifiers and scores stay local.
+Keep both the receipt and the aggregate report private.
+
+```bash
+RECEIPT="$(mktemp -d)/choices.jsonl"
+xscientist research skill causal --version "$VERSION" --attempt "$ATTEMPT" \
+  --model "$MODEL" --blocks 8 --out "$RECEIPT" --repo ./study --json
+# Save receipt_hash from the original output separately as RECEIPT_HASH.
+xscientist research skill causal-replay --receipt "$RECEIPT" \
+  --receipt-hash "$RECEIPT_HASH" --repo ./study --json
+```
+
+1. Choose 2–16 blocks, at most the number of held-out rows. The default
+   is four. Sample without replacement up to 64 rows per block, distributing
+   them as evenly as possible. Persist the source pins, input hashes, row
+   allocation and independent random arm orders before the first call.
+2. Make two fresh calls per block with the same model, prompt and rows. Only
+   the treatment request includes `skill`. Each reply must contain exactly
+   one choice per row, for example `{"choices":["candidate","baseline"]}`.
+   Missing or rejected arms remain in the private receipt. Any missing arm
+   yields `status=incomplete`, `effect=null` and CLI exit code 3. There is no best-of retry.
+3. Verify the sources again and locally score choices against the frozen labels.
+   `effect.mean_block_improvement` weights each pair equally. Positive values
+   mean higher accuracy or lower MAE, MSE or RMSE. RMSE is evaluated per block.
+   Read the paired standard error, leave-one-block-out range, win/tie/loss
+   counts and exact two-sided sign-flip p-value together. Each block provides
+   one pair regardless of its row count.
+
+The randomization test assumes the sharp null of no effect on any call,
+independent requests and no carryover. With four blocks the smallest possible
+two-sided p-value is 0.125. Ties can further limit resolution. These are
+exploratory, single-run statistics. Report all attempts and account for
+repeated testing across versions, models and datasets separately.
+
+The JSONL receipt contains allocation, choices or fixed missing codes and
+a result commitment. Replay checks the original hash, source pins and scores
+offline. It requires the original checkpoint and selected Skill. A local hash
+cannot authenticate the provider, attest independent calls or detect omitted
+experiments. Neither command changes selection, health or scientific approval.
+The Python API exposes `library.causal` and `library.replay_causal`.
+Supply a trusted stateless `responder(role, prompt, request)` and its
+`responder_id` to `library.causal`.
 
 ### Generate a candidate from a failed activation
 

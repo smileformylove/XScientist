@@ -22,12 +22,16 @@ from tools.engineering_checks import _project_version  # noqa: E402
 ISOLATED_WHEEL_SMOKE_TIMEOUT_SECONDS = 120
 RESEARCH_SMOKE_FILES = (
     "ai_scientist/protocol/schemas/research_run.schema.json",
+    "xscientist/private_output.py",
+    "xscientist/skill_causal.py",
     "xscientist/skill_evidence.py",
     "xscientist/skill_learning.py",
     "xscientist/skill_metrics.py",
     "xscientist/skill_outcomes.py",
     "xscientist/skill_reflection.py",
     "xscientist/skill_statistics.py",
+    "xscientist/video_deep.py",
+    "xscientist/video_events.py",
     "xscientist/video_semantic.py",
     "xscientist/video_vectors.py",
 )
@@ -39,6 +43,7 @@ import contextlib
 import io
 from ai_scientist.protocol.schemas import schema_validator
 from xscientist.cli import main as cli_main
+from xscientist.skill_causal import evaluate_skill_causal, replay_skill_causal
 from xscientist.skill_cli import parse_studies
 from xscientist.skill_contribution import evaluate_skill_contribution
 from xscientist.skill_evidence import evaluate_skill_evidence
@@ -52,11 +57,16 @@ from xscientist.skill_reflection import reflect_skill
 from xscientist.skill_semantic import concept_similarity, terms
 from xscientist.skill_statistics import aggregate_skill_contributions
 from xscientist.video_catalog import search_video_observations
+from xscientist.video_deep import LocalCLIPEncoder, index_video_deep, search_video_deep
+from xscientist.video_events import search_video_events
 from xscientist.video_semantic import index_video_semantic, search_video_semantic
 from xscientist.video_vectors import index_video_vectors, search_video_vectors
 
 assert all(callable(item) for item in (
     SkillLibrary.improve, SkillLibrary.contribution, revise,
+    SkillLibrary.revise_from_outcomes, SkillLibrary.causal, SkillLibrary.replay_causal,
+    evaluate_skill_causal, replay_skill_causal,
+    LocalCLIPEncoder, index_video_deep, search_video_deep, search_video_events,
     evaluate_skill_contribution, search_video_observations,
     SkillLibrary.dependencies, SkillLibrary.reflect, SkillLibrary.statistics,
     SkillLibrary.outcomes, skill_outcomes, measure_skill_metrics, evaluate_skill_evidence,
@@ -101,9 +111,13 @@ for key, value in learned.items():
 for command, options in (
     (("workflow", "run"), (
         "--requires", "--omit-skill", "--auto-improve", "--learn-dependencies", "--rank-by-outcomes",
+        "--auto-revise-outcomes",
     )),
     (("skill", "retrieve"), ("--requires", "--learn-dependencies", "--rank-by-outcomes")),
     (("skill", "outcomes"), ("--version",)),
+    (("skill", "revise-outcomes"), ("--version", "--no-commit")),
+    (("skill", "causal"), ("--version", "--attempt", "--model", "--blocks", "--out")),
+    (("skill", "causal-replay"), ("--receipt", "--receipt-hash")),
     (("skill", "dependencies"), ("--domain", "--study")),
     (("skill", "statistics"), ("--study",)),
     (("skill", "reflect"), ("--version", "--run")),
@@ -112,6 +126,9 @@ for command, options in (
     (("video", "observations"), ("--query",)),
     (("video", "index-semantic"), ("--asset", "--out")),
     (("video", "search-semantic"), ("--asset", "--index", "--index-hash", "--budget-tokens")),
+    (("video", "index-deep"), ("--asset", "--model-dir", "--out")),
+    (("video", "search-deep"), ("--index", "--model-dir", "--image", "--evidence")),
+    (("video", "search-events"), ("--step", "--min-samples", "--max-gap", "--min-score")),
     (("video", "index-vectors"), ("--asset", "--out")),
     (("video", "search-vectors"), ("--index", "--asset", "--image", "--evidence", "--timestamp")),
 ):
