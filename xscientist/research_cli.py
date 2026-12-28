@@ -2467,6 +2467,24 @@ def main(
                         _print_json(result["observation"])
             elif args.as_json:
                 _print_json(result)
+            elif args.video_command == "index-semantic":
+                print(
+                    f"{result['asset_id']}  frames={result['frame_count']}  "
+                    f"text_segments={result['text_segment_count']}  "
+                    f"observations={result['observation_count']}  findings={result['finding_count']}"
+                )
+                print(f"Index hash  {result['index_hash']}")
+            elif args.video_command == "search-semantic":
+                for item in result["results"]:
+                    print(
+                        f"{item['timestamp_seconds']:.3f}s  {item['frame_ref']['evidence_id']}  "
+                        f"score={item['score']:.3f}  "
+                        + "  ".join(f"{key}={value:.3f}" for key, value in item["scores"].items())
+                    )
+                    for ref in item["observation_refs"]:
+                        print(f"  Observation  {ref}")
+                print(f"Matches {result['match_count']}  omitted {result['omitted_count']}")
+                print(_display_text(result["limitations"]))
             elif "operation" in result:
                 _print_json(result["operation"])
             elif "assets" in result:

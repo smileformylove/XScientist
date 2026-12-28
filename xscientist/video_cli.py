@@ -29,6 +29,33 @@ def add_video_commands(subparsers: Any) -> None:
         help="Index presentation timestamps and keyframes for verified seeks.",
     )
     timeline.add_argument("--asset", required=True)
+    semantic = commands.add_parser(
+        "index-semantic",
+        help="Index existing frame pixels, aligned text and cited findings locally.",
+    )
+    semantic.add_argument("--asset", required=True)
+    semantic.add_argument(
+        "--out",
+        required=True,
+        help="New private cache file, e.g. /tmp/video-index.json.",
+    )
+    lookup = commands.add_parser(
+        "search-semantic",
+        help="Search a verified offline index of sampled video frames.",
+    )
+    lookup.add_argument("query")
+    lookup.add_argument("--asset", required=True)
+    lookup.add_argument(
+        "--index", required=True, help="Local cache from index-semantic."
+    )
+    lookup.add_argument(
+        "--index-hash",
+        help="Trusted hash from index-semantic. Omit to recompute pixel features.",
+    )
+    lookup.add_argument("--start", type=float, default=0)
+    lookup.add_argument("--end", type=float)
+    lookup.add_argument("--limit", type=int, default=4)
+    lookup.add_argument("--budget-tokens", type=int, default=4096)
     template = commands.add_parser(
         "replay-template",
         help="Print a disabled local permission template for a clocked run.",
@@ -215,6 +242,8 @@ def add_video_commands(subparsers: Any) -> None:
     for command in (
         add,
         timeline,
+        semantic,
+        lookup,
         template,
         replay,
         listing,
@@ -290,6 +319,24 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
         from .video_timeline import index_video_timeline
 
         return index_video_timeline(args.repo, args.asset, commit=not args.no_commit)
+    if args.video_command == "index-semantic":
+        from .video_semantic import index_video_semantic
+
+        return index_video_semantic(args.repo, args.asset, out=args.out)
+    if args.video_command == "search-semantic":
+        from .video_semantic import search_video_semantic
+
+        return search_video_semantic(
+            args.repo,
+            args.asset,
+            args.query,
+            index=args.index,
+            index_hash=args.index_hash,
+            start_seconds=args.start,
+            end_seconds=args.end,
+            limit=args.limit,
+            budget_tokens=args.budget_tokens,
+        )
     if args.video_command == "observe":
         return record_video_evidence(
             args.repo,
