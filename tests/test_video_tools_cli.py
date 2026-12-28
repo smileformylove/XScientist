@@ -68,3 +68,36 @@ def test_video_eval_exit_status(completed, capsys):
                 assert json.loads(text) == report
             else:
                 assert ("test  pass" if completed else "test  fail") in text
+
+
+def test_empty_shot_index(capsys):
+    operation = {"status": "no_candidates", "segment_count": 0}
+    with patch(
+        "xscientist.video_shots.extract_video_shots",
+        return_value={"operation": operation},
+    ) as run:
+        assert (
+            main(
+                [
+                    "video",
+                    "extract-shots",
+                    "--asset",
+                    "asset",
+                    "--threshold",
+                    "0.5",
+                    "--max-candidates",
+                    "5",
+                ]
+            )
+            == 0
+        )
+    run.assert_called_once_with(
+        ".",
+        "asset",
+        start_seconds=0,
+        end_seconds=None,
+        threshold=0.5,
+        max_candidates=5,
+        commit=True,
+    )
+    assert json.loads(capsys.readouterr().out) == operation

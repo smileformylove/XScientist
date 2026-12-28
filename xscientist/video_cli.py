@@ -68,6 +68,14 @@ def add_video_commands(subparsers: Any) -> None:
     ocr.add_argument(
         "--psm", type=int, default=6, help="Tesseract page segmentation mode (3-13)."
     )
+    shots = commands.add_parser(
+        "extract-shots", help="Index sparse FFmpeg visual change candidates locally."
+    )
+    shots.add_argument("--asset", required=True)
+    shots.add_argument("--start", type=float, default=0)
+    shots.add_argument("--end", type=float)
+    shots.add_argument("--threshold", type=float, default=0.3)
+    shots.add_argument("--max-candidates", type=int, default=32)
     search = commands.add_parser(
         "search", help="Retrieve content-bound video intervals offline."
     )
@@ -142,6 +150,7 @@ def add_video_commands(subparsers: Any) -> None:
         context,
         text,
         ocr,
+        shots,
         search,
         plan,
         inspect,
@@ -151,7 +160,7 @@ def add_video_commands(subparsers: Any) -> None:
     ):
         command.add_argument("--repo", default=".")
         command.add_argument("--json", action="store_true", dest="as_json")
-    for command in (add, observe, text, ocr, inspect, run):
+    for command in (add, observe, text, ocr, shots, inspect, run):
         command.add_argument("--no-commit", action="store_true")
 
 
@@ -215,6 +224,18 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             max_frames=args.max_frames,
             language=args.language,
             psm=args.psm,
+            commit=not args.no_commit,
+        )
+    if args.video_command == "extract-shots":
+        from .video_shots import extract_video_shots
+
+        return extract_video_shots(
+            args.repo,
+            args.asset,
+            start_seconds=args.start,
+            end_seconds=args.end,
+            threshold=args.threshold,
+            max_candidates=args.max_candidates,
             commit=not args.no_commit,
         )
     if args.video_command == "search":
