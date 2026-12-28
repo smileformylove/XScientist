@@ -843,6 +843,19 @@ class SkillLibrary:
 
         return replay(self.repo, training_receipt, study, receipt, receipt_hash)
 
+    def audit_rounds(
+        self,
+        version_ref: str,
+        *,
+        training_receipt: str | Path,
+        rounds: Sequence[tuple[ResearchRepository, str | Path, str]],
+        min_rounds: int = 3,
+    ) -> dict:
+        """Replay pinned, disjoint holdouts. Each study receives one vote."""
+        from .skill_audit_rounds import review
+
+        return review(self.repo, version_ref, training_receipt, rounds, min_rounds)
+
     def causal(
         self,
         version_ref: str,

@@ -110,6 +110,27 @@ def add_skill_commands(subparsers: Any) -> None:
     holdout.add_argument("--out", required=True)
     holdout_replay.add_argument("--receipt", required=True)
     holdout_replay.add_argument("--receipt-hash", required=True)
+    rounds = command(
+        "audit-rounds",
+        "Replay independent parent/candidate comparisons offline, without selecting the candidate.",
+    )
+    rounds.add_argument("--version", required=True, help="Audit revision candidate.")
+    rounds.add_argument("--training-receipt", required=True)
+    rounds.add_argument(
+        "--round",
+        dest="rounds",
+        action="append",
+        nargs=3,
+        metavar=("STUDY", "RECEIPT", "RECEIPT_HASH"),
+        required=True,
+        help="Repeat once per independent holdout, up to 16.",
+    )
+    rounds.add_argument(
+        "--min-rounds",
+        type=int,
+        default=3,
+        help="Required independent rounds (2 to 16).",
+    )
     causal = command(
         "causal",
         "Randomize Skill access in paired calls. Sends numerical predictions or "
@@ -280,6 +301,22 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             study=ResearchRepository(args.study),
             receipt=args.receipt,
             receipt_hash=args.receipt_hash,
+        )
+    if command == "audit-rounds":
+        if len(args.rounds) > 16:
+            raise ResearchGitError("provide at most 16 independent audit rounds")
+        try:
+            rounds = [
+                (ResearchRepository(path), receipt, pin)
+                for path, receipt, pin in args.rounds
+            ]
+        except (ResearchGitError, OSError, ValueError):
+            raise ResearchGitError("invalid holdout research repository") from None
+        return library.audit_rounds(
+            args.version,
+            training_receipt=args.training_receipt,
+            rounds=rounds,
+            min_rounds=args.min_rounds,
         )
     if command == "causal":
         from .research_cli import _workflow_model_responder

@@ -89,52 +89,59 @@ def _inputs(repo, child, training_receipt, study, attempt_ref):
         repo.path.resolve() != study.path.resolve(), "use a separate holdout study"
     )
     try:
-        pins, candidate, parent, seen, train = _revision_inputs(
-            repo, child, training_receipt
-        )
-        with _repository_read_lock(study.path):
-            head = _head(study.path)
-            _require(
-                head
-                and study.show(head).get("checkpoint_hash_valid") is True
-                and head != pins["checkpoint_commit"],
-                "expected a separate verified holdout checkpoint",
-            )
-            graph = _Committed(study, head)
-            attempt = study.get(attempt_ref)
-            _require(
-                attempt["kind"] == "experiment_attempt", "expected a holdout experiment"
-            )
-            (pair, _, metric, _), labels, predictions = _verified_pair(
-                study, graph, attempt
-            )
-            _require(
-                pair["metric"] == train["metric"]
-                and pair["direction"] == train["direction"],
-                "holdout metric or direction changed",
-            )
-            ids, _ = _split(study, head, attempt["payload"], metric)
-            _require(
-                seen.isdisjoint(ids)
-                and pair["comparison_hash"] != train["comparison_hash"],
-                "holdout sample IDs must be disjoint from all audit sources",
-            )
-            pins.update(
-                holdout_checkpoint=head,
-                attempt_ref=attempt_ref,
-                disjoint_sample_ids=True,
-                **{
-                    k: pair[k]
-                    for k in ("metric", "direction", "comparison_hash", "sample_count")
-                },
-            )
-            return _Source(
-                pins, candidate, labels, predictions, control_markdown=parent
-            )
+        revision = _revision_inputs(repo, child, training_receipt)
+        source, _ = _holdout_source(revision, study, attempt_ref)
+        return source
     except ResearchGitError:
         raise
     except (KeyError, OSError, TypeError, ValueError, ArithmeticError, RecursionError):
         raise ResearchGitError("invalid audit or confirmatory holdout study") from None
+
+
+def _holdout_source(revision, study, attempt_ref):
+    """Rebuild one comparison and retain the whole verified split for deduplication."""
+    pins, candidate, parent, seen, train = revision
+    with _repository_read_lock(study.path):
+        head = _head(study.path)
+        _require(
+            head
+            and study.show(head).get("checkpoint_hash_valid") is True
+            and head != pins["checkpoint_commit"],
+            "expected a separate verified holdout checkpoint",
+        )
+        graph = _Committed(study, head)
+        attempt = study.get(attempt_ref)
+        _require(
+            attempt["kind"] == "experiment_attempt", "expected a holdout experiment"
+        )
+        (pair, _, metric, _), labels, predictions = _verified_pair(
+            study, graph, attempt
+        )
+        _require(
+            pair["metric"] == train["metric"]
+            and pair["direction"] == train["direction"],
+            "holdout metric or direction changed",
+        )
+        ids, _ = _split(study, head, attempt["payload"], metric)
+        _require(
+            seen.isdisjoint(ids)
+            and pair["comparison_hash"] != train["comparison_hash"],
+            "holdout sample IDs must be disjoint from all audit sources",
+        )
+        pins = dict(
+            pins,
+            holdout_checkpoint=head,
+            attempt_ref=attempt_ref,
+            disjoint_sample_ids=True,
+            **{
+                k: pair[k]
+                for k in ("metric", "direction", "comparison_hash", "sample_count")
+            },
+        )
+        return (
+            _Source(pins, candidate, labels, predictions, control_markdown=parent),
+            ids,
+        )
 
 
 def evaluate(
