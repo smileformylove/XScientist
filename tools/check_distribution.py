@@ -22,10 +22,14 @@ from tools.engineering_checks import _project_version  # noqa: E402
 ISOLATED_WHEEL_SMOKE_TIMEOUT_SECONDS = 120
 RESEARCH_SMOKE_FILES = (
     "ai_scientist/protocol/schemas/research_run.schema.json",
+    "xscientist/skill_evidence.py",
     "xscientist/skill_learning.py",
+    "xscientist/skill_metrics.py",
+    "xscientist/skill_outcomes.py",
     "xscientist/skill_reflection.py",
     "xscientist/skill_statistics.py",
     "xscientist/video_semantic.py",
+    "xscientist/video_vectors.py",
 )
 
 # Run the same offline checks against pip's install target and the wheel
@@ -37,22 +41,28 @@ from ai_scientist.protocol.schemas import schema_validator
 from xscientist.cli import main as cli_main
 from xscientist.skill_cli import parse_studies
 from xscientist.skill_contribution import evaluate_skill_contribution
+from xscientist.skill_evidence import evaluate_skill_evidence
 from xscientist.skill_graph import parse_requirements
 from xscientist.skill_improvement import revise
 from xscientist.skill_learning import learn_skill_dependencies
 from xscientist.skill_library import SkillLibrary
+from xscientist.skill_metrics import measure_skill_metrics
+from xscientist.skill_outcomes import skill_outcomes
 from xscientist.skill_reflection import reflect_skill
 from xscientist.skill_semantic import concept_similarity, terms
 from xscientist.skill_statistics import aggregate_skill_contributions
 from xscientist.video_catalog import search_video_observations
 from xscientist.video_semantic import index_video_semantic, search_video_semantic
+from xscientist.video_vectors import index_video_vectors, search_video_vectors
 
 assert all(callable(item) for item in (
     SkillLibrary.improve, SkillLibrary.contribution, revise,
     evaluate_skill_contribution, search_video_observations,
     SkillLibrary.dependencies, SkillLibrary.reflect, SkillLibrary.statistics,
+    SkillLibrary.outcomes, skill_outcomes, measure_skill_metrics, evaluate_skill_evidence,
     learn_skill_dependencies, reflect_skill, aggregate_skill_contributions,
     index_video_semantic, search_video_semantic,
+    index_video_vectors, search_video_vectors,
 ))
 assert parse_studies(["full=left", "full=right"]) == {"full": ["left", "right"]}
 first, second, third = ("rso-" + char * 16 for char in "abc")
@@ -80,12 +90,20 @@ learned = {
 }
 run_validator.validate(dict(plan, skill_controls=controls))
 run_validator.validate(dict(plan, skill_controls={**controls, **learned}))
+ranked_controls = dict(controls, outcome_hash=hash_value)
+run_validator.validate(dict(plan, skill_controls=ranked_controls))
+run_validator.validate(dict(plan, skill_controls={**ranked_controls, **learned}))
+for invalid_hash in (None, hash_value[:-1], "sha256:" + "z" * 64):
+    assert not run_validator.is_valid(dict(plan, skill_controls=dict(controls, outcome_hash=invalid_hash)))
 for key, value in learned.items():
     assert not run_validator.is_valid(dict(plan, skill_controls={**controls, key: value}))
 
 for command, options in (
-    (("workflow", "run"), ("--requires", "--omit-skill", "--auto-improve", "--learn-dependencies")),
-    (("skill", "retrieve"), ("--requires", "--learn-dependencies")),
+    (("workflow", "run"), (
+        "--requires", "--omit-skill", "--auto-improve", "--learn-dependencies", "--rank-by-outcomes",
+    )),
+    (("skill", "retrieve"), ("--requires", "--learn-dependencies", "--rank-by-outcomes")),
+    (("skill", "outcomes"), ("--version",)),
     (("skill", "dependencies"), ("--domain", "--study")),
     (("skill", "statistics"), ("--study",)),
     (("skill", "reflect"), ("--version", "--run")),
@@ -94,6 +112,8 @@ for command, options in (
     (("video", "observations"), ("--query",)),
     (("video", "index-semantic"), ("--asset", "--out")),
     (("video", "search-semantic"), ("--asset", "--index", "--index-hash", "--budget-tokens")),
+    (("video", "index-vectors"), ("--asset", "--out")),
+    (("video", "search-vectors"), ("--index", "--asset", "--image", "--evidence", "--timestamp")),
 ):
     help_output = io.StringIO()
     with contextlib.redirect_stdout(help_output):
@@ -428,6 +448,9 @@ assert dependencies["role_requires"] == {"inspector": {}, "repair_planner": {}}
 assert not dependencies["causal_claim"] and not dependencies["automatic_promotion_allowed"]
 preview = demo_skill(*retrieve, "--learn-dependencies")
 assert preview["skills"] == [] and preview["dependency_hash"] == dependencies["report_hash"]
+ranked = demo_skill(*retrieve, "--rank-by-outcomes")
+assert ranked["skills"] == []
+run_validator.validate(dict(plan, skill_controls=dict(controls, outcome_hash=ranked["outcome_hash"])))
 status_output = io.StringIO()
 with contextlib.redirect_stdout(status_output):
     status_exit = cli_main(["status", str(demo_root), "--json"])
