@@ -119,7 +119,11 @@ from the trusted run and add `--calibration profile.json --calibration-hash
 Only the highest score per source counts. With N sources and target p the
 cutoff is the ascending score at one-based rank `ceil((N+1)*(1-p))`.
 A higher rank than N requires more sources. A score must **strictly
-exceed** the cutoff. Ties are rejected. The search rejects reused source
+exceed** the cutoff. Ties are rejected. If `exclusive_threshold` is 1,
+every candidate will be rejected. The CLI warns on stderr while preserving
+the JSON receipt on stdout. Count abstentions and check the negative labels,
+prompt ambiguity and score saturation on development data. Keep held-out
+outcomes separate from future calibration. The search rejects reused source
 bytes and incompatible policies. Check for related edits, re-encodes,
 sampling shifts and mislabeled negatives separately. This empirical
 cutoff has no guaranteed deployment error rate. Report localization,

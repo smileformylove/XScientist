@@ -96,17 +96,21 @@ def test_joint_clips_faithful_timestamps_direction_and_cli(window, capsys):
     assert json.loads(capsys.readouterr().out) == report
 
 
-def test_order_blind_review_and_fusion(window, tmp_path, capsys):
-    repo, asset, steps = window
-    req = action_request(repo, asset, steps=steps)
-    assert req == action_request(repo, asset, steps=steps[::-1])
+def _perfect_review(req, steps):
     states = "AAABBB" if digest(steps[0]) == req["label_hashes"][0] else "BBBAAA"
-    review = dict(
+    return dict(
         protocol_kind=REVIEW,
         request_hash=req["request_hash"],
         reviewer="test",
         states=states,
     )
+
+
+def test_order_blind_review_and_fusion(window, tmp_path, capsys):
+    repo, asset, steps = window
+    req = action_request(repo, asset, steps=steps)
+    assert req == action_request(repo, asset, steps=steps[::-1])
+    review = _perfect_review(req, steps)
     opts = dict(steps=steps, review=review, review_hash=digest(review))
     rep = search_video_actions(repo, asset, **opts)
     assert rep["results"][0]["split"] == 3
@@ -185,9 +189,16 @@ def test_target_loss_cannot_certify_identity():
     assert _agreement([1, 0, 0, -1, -1], 3) == 0
 
 
-def test_fit_cli_replay_rejects_equal_cutoff(window, tmp_path, capsys):
+@pytest.mark.parametrize("saturated", [False, True])
+def test_fit_cli_replay_rejects_equal_cutoff(window, tmp_path, capsys, saturated):
     repo, asset, steps = window
-    report = search_video_actions(repo, asset, steps=steps, encoder=Encoder())
+    if saturated:
+        req = action_request(repo, asset, steps=steps)
+        review = _perfect_review(req, steps)
+        options = dict(review=review, review_hash=digest(review))
+    else:
+        options = dict(encoder=Encoder())
+    report = search_video_actions(repo, asset, steps=steps, **options)
     examples = []
     argv = ["video", "calibrate-actions", "--json"]
     for i in range(4):
@@ -205,18 +216,53 @@ def test_fit_cli_replay_rejects_equal_cutoff(window, tmp_path, capsys):
             argv.extend(["--negative", kind, str(path), pin])
     capsys.readouterr()
     assert main(argv) == 0
-    profile = json.loads(capsys.readouterr().out)
+    output = capsys.readouterr()
+    assert ("No action score" in output.err) == saturated
+    profile = json.loads(output.out)
     assert profile == calibrate_action_negatives(examples)
     result = search_video_actions(
         repo,
         asset,
         steps=steps,
-        encoder=Encoder(),
         calibration=profile,
         calibration_hash=profile["calibration_hash"],
+        **options,
     )
     assert result["decision"] == "below_threshold" and not result["results"]
     assert result["candidate_score"] == profile["exclusive_threshold"]
+    if saturated:
+        path = tmp_path / "profile.json"
+        path.write_text(json.dumps(profile))
+        review_path = tmp_path / "review.json"
+        review_path.write_text(json.dumps(review))
+        assert (
+            main(
+                [
+                    "video",
+                    "search-actions",
+                    "--repo",
+                    str(repo),
+                    "--asset",
+                    asset,
+                    "--step",
+                    steps[0],
+                    "--step",
+                    steps[1],
+                    "--review",
+                    str(review_path),
+                    "--review-hash",
+                    digest(review),
+                    "--calibration",
+                    str(path),
+                    "--calibration-hash",
+                    profile["calibration_hash"],
+                ]
+            )
+            == 0
+        )
+        output = capsys.readouterr()
+        assert json.loads(output.out) == result
+        assert "No action score" in output.err
 
 
 def test_reject_invalid_inputs_and_corrupt_features(window):
