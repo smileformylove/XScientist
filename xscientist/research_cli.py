@@ -106,7 +106,7 @@ def _display_text(value: Any) -> str:
     return redact_sensitive_text(str(value))
 
 
-def _workflow_model_responder(model: str) -> Responder:
+def _workflow_model_responder(model: str, *, structured_output: bool = False) -> Responder:
     try:
         from ai_scientist.llm import create_client, get_response_from_llm
     except ImportError as exc:
@@ -114,6 +114,12 @@ def _workflow_model_responder(model: str) -> Responder:
             "workflow requires the configured model provider dependencies"
         ) from exc
 
+    if structured_output:
+        from ai_scientist.utils.provider_registry import resolve_model_provider
+        from .workflow_decoding import workflow_response_format
+
+        if resolve_model_provider(model).provider != "ollama":
+            raise ResearchGitError("--structured-output requires an Ollama model")
     try:
         with contextlib.redirect_stdout(sys.stderr):
             client, model = create_client(model)
@@ -123,6 +129,9 @@ def _workflow_model_responder(model: str) -> Responder:
         ) from exc
 
     def respond(_role: str, prompt: str, request: Mapping[str, Any]) -> str:
+        options = {}
+        if structured_output:
+            options["response_format"] = workflow_response_format(_role, request)
         with contextlib.redirect_stdout(sys.stderr):
             result, _ = get_response_from_llm(
                 json.dumps(request, ensure_ascii=False),
@@ -130,6 +139,7 @@ def _workflow_model_responder(model: str) -> Responder:
                 model,
                 prompt,
                 temperature=0.2,
+                **options,
             )
         return result
 
@@ -1953,6 +1963,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     workflow_run.add_argument("--task", required=True)
     workflow_run.add_argument("--target", action="append", required=True)
     workflow_run.add_argument("--model", required=True)
+    workflow_run.add_argument(
+        "--structured-output", action="store_true",
+        help="Use a per-role JSON Schema for Ollama generation. Host checks still apply.",
+    )
     workflow_run.add_argument("--max-dispatches", type=int, default=4)
     workflow_run.add_argument(
         "--compare-accuracy", nargs=3, metavar=("EVIDENCE_ID", "CANDIDATE_KEY", "BASELINE_KEY"),
@@ -4629,10 +4643,13 @@ def main(
                 run_id=args.run_id,
                 task=args.task,
                 target_ids=args.target,
-                responder=_workflow_model_responder(args.model),
+                responder=(
+                    _workflow_model_responder(args.model, structured_output=True)
+                    if args.structured_output else _workflow_model_responder(args.model)
+                ),
                 max_dispatches=args.max_dispatches,
                 record_clock=args.record_clock,
-                responder_id=args.model,
+                responder_id=(args.model + ":workflow-schema-v1" if args.structured_output else args.model),
                 trial_skill=args.trial_skill,
                 skill_version=args.skill_version,
                 auto_skills=args.auto_skills,

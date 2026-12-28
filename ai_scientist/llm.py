@@ -470,11 +470,15 @@ def get_response_from_llm(
     print_debug=False,
     msg_history=None,
     temperature=0.7,
+    *,
+    response_format: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     msg = prompt
     if msg_history is None:
         msg_history = []
     spec = resolve_model_provider(model)
+    if response_format is not None and spec.provider != "ollama":
+        raise ValueError("structured workflow output requires an Ollama provider")
     response = None
     trace_model = model
     trace_provider = getattr(spec, "provider", "unknown")
@@ -545,6 +549,7 @@ def get_response_from_llm(
                 max_tokens=OLLAMA_MAX_NUM_TOKENS,
                 n=1,
                 stop=None,
+                **({"response_format": response_format} if response_format is not None else {}),
                 **({"timeout": timeout} if timeout is not None else {}),
             ),
         )
