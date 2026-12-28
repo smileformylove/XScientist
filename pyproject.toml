@@ -46,6 +46,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+video-tracking = [
+  "pillow>=10",
+  "numpy>=1.26",
+  "opencv-python-headless>=4.9,<5",
+]
 video-deep = [
   "pillow>=10",
   "torch>=2.1",
