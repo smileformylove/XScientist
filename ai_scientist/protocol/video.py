@@ -11,6 +11,11 @@ from .schemas import load_schema
 
 VIDEO_PROTOCOLS = {
     "xscientist.video-asset.v1": ("source_snapshot", "video_asset", "source_hash"),
+    "xscientist.video-timeline.v1": (
+        "source_snapshot",
+        "video_timeline",
+        "source_hash",
+    ),
     "xscientist.video-evidence.v1": ("evidence", "video_evidence", "evidence_hash"),
     "xscientist.video-text-index.v1": (
         "source_snapshot",
@@ -60,12 +65,17 @@ def video_payload_issues(kind: str, payload: Mapping[str, Any]) -> list[str]:
         if payload["artifact_hashes"] != [payload["content_hash"]]:
             issues.append("video asset artifact binding mismatch")
         return issues
-    if schema == "video_text_index":
+    if schema in {"video_text_index", "video_timeline"}:
         if set(payload["artifact_hashes"]) != {
             payload["content_hash"],
             payload["source_content_hash"],
         }:
-            issues.append("video text index artifact binding mismatch")
+            issues.append(f"{schema.replace('_', ' ')} artifact binding mismatch")
+        if (
+            schema == "video_timeline"
+            and payload["keyframe_count"] > payload["frame_count"]
+        ):
+            issues.append("video timeline has more keyframes than frames")
         return issues
     if schema == "video_observation":
         from ai_scientist.utils.privacy import redact_sensitive_payload
@@ -117,8 +127,12 @@ def video_payload_issues(kind: str, payload: Mapping[str, Any]) -> list[str]:
         ):
             issues.append("video inspection evidence references must be unique")
         preparation = payload.get("preparation")
-        if preparation is not None and (
-            preparation["decode_operations"] > preparation["decoded_frames"]
+        if preparation is None:
+            return issues
+        retries = preparation.get("seek_retries", 0)
+        successful = preparation["decode_operations"] - retries
+        if (
+            not retries <= successful <= preparation["decoded_frames"]
             or (preparation["decode_operations"] == 0)
             != (preparation["decoded_frames"] == 0)
             or sum(

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xscientist.io/protocol/research-vcs.v1/video_timeline.schema.json",
+  "title": "XScientist decoded video frame timeline",
+  "type": "object",
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+  },
+  "required": [
+    "protocol_kind", "title", "source_id", "source_content_hash", "content_hash",
+    "time_origin", "time_base", "stream_index", "first_pts", "frame_count",
+    "keyframe_count", "probe_version", "artifact_hashes", "source_hash"
+  ],
+  "properties": {
+    "protocol_kind": {"const": "xscientist.video-timeline.v1"},
+    "title": {"type": "string", "minLength": 1, "maxLength": 512},
+    "source_id": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
+    "source_content_hash": {"$ref": "#/$defs/digest"},
+    "content_hash": {"$ref": "#/$defs/digest"},
+    "source_hash": {"$ref": "#/$defs/digest"},
+    "time_origin": {"const": "first_decoded_video_frame"},
+    "time_base": {"type": "string", "pattern": "^[1-9][0-9]{0,9}/[1-9][0-9]{0,9}$"},
+    "stream_index": {"type": "integer", "minimum": 0},
+    "first_pts": {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991},
+    "frame_count": {"type": "integer", "minimum": 1, "maximum": 1000000},
+    "keyframe_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+    "probe_version": {"type": "string", "minLength": 1, "maxLength": 128},
+    "artifact_hashes": {
+      "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/digest"}
+    }
+  },
+  "additionalProperties": false
+}

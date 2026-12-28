@@ -374,6 +374,14 @@ def video_execution_feedback(
         "preparation_receipts": sum(
             "preparation" in record["payload"] for record in records
         ),
+        "decode_operations": sum(
+            record["payload"].get("preparation", {}).get("decode_operations", 0)
+            for record in records
+        ),
+        "seek_retries": sum(
+            record["payload"].get("preparation", {}).get("seek_retries", 0)
+            for record in records
+        ),
         "decoded_frames": sum(
             record["payload"].get("preparation", {}).get("decoded_frames", 0)
             for record in records

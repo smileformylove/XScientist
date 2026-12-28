@@ -101,3 +101,19 @@ def test_empty_shot_index(capsys):
         commit=True,
     )
     assert json.loads(capsys.readouterr().out) == operation
+
+
+def test_timeline(capsys):
+    operation = {"frame_count": 8, "keyframe_count": 2}
+    with patch(
+        "xscientist.video_timeline.index_video_timeline",
+        return_value={"operation": operation},
+    ) as run:
+        assert (
+            main(
+                ["video", "index-timeline", "--asset", "asset", "--json", "--no-commit"]
+            )
+            == 0
+        )
+    run.assert_called_once_with(".", "asset", commit=False)
+    assert json.loads(capsys.readouterr().out)["operation"] == operation

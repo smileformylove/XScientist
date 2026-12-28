@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from fractions import Fraction
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash
 from ai_scientist.protocol.video import video_payload_issues
@@ -36,6 +36,9 @@ from .research_git import (
     list_research_objects,
 )
 from .research_vcs import ResearchRepository
+
+if TYPE_CHECKING:
+    from .video_timeline import FrameSeek
 
 VIDEO_ASSET_PROTOCOL = "xscientist.video-asset.v1"
 VIDEO_EVIDENCE_PROTOCOL = "xscientist.video-evidence.v1"
@@ -401,13 +404,29 @@ def _extract_frames(
     end: float,
     count: int,
     stream_index: int,
+    seek: FrameSeek | None = None,
 ) -> tuple[list[tuple[Path, float]], list[float]]:
     targets = [start + (end - start) * index / count for index in range(count)]
     selection = "+".join(
         f"gte(t,{point:.9f})*(isnan(prev_selected_t)+lt(prev_selected_t,{point:.9f}))"
         for point in targets
     )
-    filters = f"setpts=PTS-STARTPTS,trim=start={start:.9f}:end={end:.9f},select='{selection}',scale=768:768:force_original_aspect_ratio=decrease,showinfo"
+    origin = "STARTPTS"
+    input_options = []
+    if seek is not None:
+        # Preserve absolute stream PTS. STARTPTS here would move time zero
+        # to the first frame returned by the demuxer after seeking.
+        origin = f"({seek.first_pts})"
+        input_options = [
+            "-xerror",
+            "-copyts",
+            "-seek_timestamp",
+            "1",
+            "-ss",
+            seek.absolute_time,
+            "-noaccurate_seek",
+        ]
+    filters = f"setpts=PTS-{origin},trim=start={start:.9f}:end={end:.9f},select='{selection}',scale=768:768:force_original_aspect_ratio=decrease,showinfo"
     output = _run_media_tool(
         "ffmpeg",
         [
@@ -417,6 +436,7 @@ def _extract_frames(
             "info",
             "-protocol_whitelist",
             "file,pipe",
+            *input_options,
             "-i",
             str(source),
             "-map",
@@ -442,7 +462,14 @@ def _extract_frames(
     )
     if len(time_bases) != 1:
         raise ResearchGitError("video decoder did not report an unambiguous time base")
-    timestamps = [float(int(value) * Fraction(time_bases[0])) for value in pts]
+    try:
+        base = Fraction(time_bases[0])
+        ticks = tuple(int(value) for value in pts)
+        timestamps = [float(value * base) for value in ticks]
+    except (ValueError, ZeroDivisionError, OverflowError) as exc:
+        raise ResearchGitError("video decoder reported invalid timestamps") from exc
+    if seek is not None and (base != seek.time_base or ticks != seek.expected_pts):
+        raise ResearchGitError("decoded frames do not match the indexed timeline")
     frames = sorted(destination.glob("*.png"))
     if not frames or len(frames) != len(timestamps) or len(frames) > count:
         raise ResearchGitError("video decoder did not return attributable frames")
@@ -462,6 +489,7 @@ def record_video_evidence(
     supports: Sequence[str] = (),
     refutes: Sequence[str] = (),
     reuse_frames: bool = True,
+    allow_seek_fallback: bool = True,
     commit: bool = True,
 ) -> dict[str, Any]:
     """Bind an unverified observation to a source interval and actual decoded frames."""
@@ -486,6 +514,8 @@ def record_video_evidence(
         )
     if type(reuse_frames) is not bool:
         raise ResearchGitError("reuse_frames must be a boolean")
+    if type(allow_seek_fallback) is not bool:
+        raise ResearchGitError("allow_seek_fallback must be a boolean")
     source_hash = asset["payload"]["content_hash"]
     artifacts = _VideoArtifacts(repository)
     source = artifacts.path(source_hash)
@@ -501,20 +531,40 @@ def record_video_evidence(
         if reuse_frames
         else None
     )
+    timeline = None
+    seek_used = False
+    decode_attempts = 0
     with tempfile.TemporaryDirectory(prefix="xsci-video-frames-") as temporary:
         rows, files = [], []
         if cached is not None:
             rows = cached["payload"]["frames"]
             sampling = cached["payload"]["sampling"]
         else:
-            frames, targets = _extract_frames(
-                source,
-                Path(temporary),
-                start=start,
-                end=end,
-                count=count,
-                stream_index=selector["stream_index"],
+            from .video_timeline import _find_timeline
+
+            timeline = _find_timeline(repository, asset, artifacts)
+            seek = timeline.seek(targets, end) if timeline else None
+            options = dict(
+                start=start, end=end, count=count, stream_index=selector["stream_index"]
             )
+            if seek is not None:
+                # Isolate any partial outputs. A failed seek must neither pollute
+                # the sequential retry nor replace an existing file.
+                fast = Path(temporary) / "seek"
+                fast.mkdir()
+                decode_attempts += 1
+                try:
+                    frames, targets = _extract_frames(
+                        source, fast, seek=seek, **options
+                    )
+                except ResearchGitError:
+                    if not allow_seek_fallback:
+                        raise
+                else:
+                    seek_used = True
+            if not seek_used:
+                decode_attempts += 1
+                frames, targets = _extract_frames(source, Path(temporary), **options)
             for path, timestamp in frames:
                 raw = path.read_bytes()
                 if len(raw) > MAX_FRAME_BYTES or not raw.startswith(
@@ -562,6 +612,12 @@ def record_video_evidence(
             "decoded_frames": 0 if cached else len(rows),
             "reused_frames": len(rows) if cached else 0,
         }
+        if timeline is not None:
+            saved["operation"].update(
+                timeline_ref=timeline.record["object_id"],
+                seek_used=seek_used,
+                decode_attempts=decode_attempts,
+            )
         return saved
 
 

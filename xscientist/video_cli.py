@@ -19,6 +19,11 @@ def add_video_commands(subparsers: Any) -> None:
     add = commands.add_parser("add", help="Register an immutable local video asset.")
     add.add_argument("source")
     add.add_argument("--title", default="")
+    timeline = commands.add_parser(
+        "index-timeline",
+        help="Index presentation timestamps and keyframes for verified seeks.",
+    )
+    timeline.add_argument("--asset", required=True)
     listing = commands.add_parser("list", help="List video asset indexes.")
     observe = commands.add_parser(
         "observe", help="Bind an observation to sampled frames in a video interval."
@@ -145,6 +150,7 @@ def add_video_commands(subparsers: Any) -> None:
         )
     for command in (
         add,
+        timeline,
         listing,
         observe,
         context,
@@ -160,7 +166,7 @@ def add_video_commands(subparsers: Any) -> None:
     ):
         command.add_argument("--repo", default=".")
         command.add_argument("--json", action="store_true", dest="as_json")
-    for command in (add, observe, text, ocr, shots, inspect, run):
+    for command in (add, timeline, observe, text, ocr, shots, inspect, run):
         command.add_argument("--no-commit", action="store_true")
 
 
@@ -180,6 +186,10 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
         return register_video_asset(
             args.repo, args.source, title=args.title, commit=not args.no_commit
         )
+    if args.video_command == "index-timeline":
+        from .video_timeline import index_video_timeline
+
+        return index_video_timeline(args.repo, args.asset, commit=not args.no_commit)
     if args.video_command == "observe":
         return record_video_evidence(
             args.repo,

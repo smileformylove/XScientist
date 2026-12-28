@@ -53,6 +53,7 @@
       "properties": {
         "plan_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "decode_operations": {"type": "integer", "minimum": 0, "maximum": 8},
+        "seek_retries": {"type": "integer", "minimum": 1, "maximum": 4},
         "decoded_frames": {"type": "integer", "minimum": 0, "maximum": 16},
         "cached_frames": {"type": "integer", "minimum": 0, "maximum": 16},
         "existing_frame_refs": {"type": "integer", "minimum": 0, "maximum": 16}

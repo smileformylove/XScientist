@@ -287,22 +287,32 @@ def run_video_inspection(
         "cached_frames": 0,
         "existing_frame_refs": 0,
     }
+    remaining_decodes = plan["planned_decodes"]
     for action in plan["actions"]:
         if action["tool"] == "inspect_existing_evidence":
             refs.extend(action["frame_refs"])
             preparation["existing_frame_refs"] += len(action["frame_refs"])
         else:
+            # Reserve a first attempt for every remaining window before retrying.
+            remaining_decodes -= 1
             saved = record_video_evidence(
                 repo,
                 plan["asset_id"],
                 start_seconds=action["start_seconds"],
                 end_seconds=action["end_seconds"],
                 max_frames=action["max_frames"],
+                allow_seek_fallback=(
+                    preparation["decode_operations"] + remaining_decodes + 2
+                    <= max_decodes
+                ),
                 result="Visual inputs collected for inspection; no scientific conclusion recorded.",
                 commit=commit,
             )
             operation = saved["operation"]
-            preparation["decode_operations"] += int(not operation["cache_hit"])
+            attempts = operation.get("decode_attempts", int(not operation["cache_hit"]))
+            preparation["decode_operations"] += attempts
+            if attempts == 2:
+                preparation["seek_retries"] = preparation.get("seek_retries", 0) + 1
             preparation["decoded_frames"] += operation["decoded_frames"]
             preparation["cached_frames"] += operation["reused_frames"]
             item = repository.get(saved["object"].object_id)
