@@ -523,6 +523,7 @@ def run_research_workflow(
     video_client: Any = None,
     video_model: str | None = None,
     video_observation_refs: Sequence[str] = (),
+    video_index_refs: Sequence[str] = (),
     max_video_calls: int = 2,
     max_video_frames: int = 16,
     max_video_decodes: int = 4,
@@ -549,6 +550,10 @@ def run_research_workflow(
     video = None
     start = {"task": task, "targets": targets, "max_dispatches": max_dispatches}
     start_refs = list(targets)
+    if video_index_refs and video_model is None and not video_observation_refs:
+        raise ResearchGitError(
+            "video indexes require a video model or a saved observation"
+        )
     if video_client is not None or video_model is not None or video_observation_refs:
         video = VideoReview(
             repository,
@@ -556,6 +561,8 @@ def run_research_workflow(
             client=video_client,
             model=video_model,
             observation_refs=video_observation_refs,
+            index_refs=video_index_refs,
+            task=task,
             max_calls=max_video_calls,
             max_frames=max_video_frames,
             max_decodes=max_video_decodes,

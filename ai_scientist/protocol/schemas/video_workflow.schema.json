@@ -83,6 +83,21 @@
         "properties": {"reused": {"const": false}, "observation_ref": false, "findings": false, "gaps": false}
       }
     },
+    "video_cue": {
+      "type": "object", "additionalProperties": false,
+      "required": ["index_ref", "asset_id", "text_kind", "segment_index", "start_seconds", "end_seconds", "excerpt", "score", "verification_status"],
+      "properties": {
+        "index_ref": {"$ref": "#/$defs/id"},
+        "asset_id": {"$ref": "#/$defs/id"},
+        "text_kind": {"enum": ["ocr", "transcript", "caption", "shot"]},
+        "segment_index": {"type": "integer", "minimum": 0, "maximum": 4095},
+        "start_seconds": {"type": "number", "minimum": 0},
+        "end_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "excerpt": {"type": "string", "maxLength": 256},
+        "score": {"type": "number", "minimum": 0, "maximum": 1},
+        "verification_status": {"const": "unverified_source_text"}
+      }
+    },
     "video_context": {
       "type": "object", "additionalProperties": false,
       "required": ["assets", "remaining_calls", "remaining_frames", "remaining_decodes", "omitted_results", "results"],
@@ -98,6 +113,8 @@
             }
           }
         },
+        "cues": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/video_cue"}},
+        "omitted_cues": {"type": "integer", "minimum": 0, "maximum": 32768},
         "remaining_calls": {"type": "integer", "minimum": 0, "maximum": 4},
         "remaining_frames": {"type": "integer", "minimum": 0, "maximum": 64},
         "remaining_decodes": {"type": "integer", "minimum": 0, "maximum": 32},

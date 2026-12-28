@@ -1955,6 +1955,13 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
         help="Reuse a recorded observation of a targeted asset without sending its frames again.",
     )
     video.add_argument(
+        "--video-index",
+        dest="video_index_refs",
+        action="append",
+        default=[],
+        help="Share bounded timed cues from a registered index with the assigned roles.",
+    )
+    video.add_argument(
         "--max-video-calls",
         type=int,
         default=2,
@@ -4433,6 +4440,7 @@ def main(
                 video_client=video_client,
                 video_model=video_model,
                 video_observation_refs=args.video_observation_refs,
+                video_index_refs=args.video_index_refs,
                 max_video_calls=args.max_video_calls,
                 max_video_frames=args.max_video_frames,
                 max_video_decodes=args.max_video_decodes,
