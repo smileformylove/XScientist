@@ -23,10 +23,12 @@ from .research_git import (
     _add_research_objects_atomically,
     _git_paths,
     _head,
+    _load_exact_research_object,
     _pointer_records,
     _pointer_store_path,
     _repository_lock,
     _repository_read_lock,
+    _repository_root,
     _rollback_new_research_object_pointers_locked,
 )
 from .research_vcs import ResearchRepository
@@ -100,6 +102,7 @@ class _Snapshot(ResearchRepository):
         super().__init__(repo.path)
         self._by_id = {}
         self._runs = None
+        self._pointers = None
         self.groups: dict[str, list[dict]] = {}
         self.templates: dict[str, str] = {}
         self.versions: dict[str, dict] = {}
@@ -138,7 +141,7 @@ class _Snapshot(ResearchRepository):
 
     def get(self, object_id: str) -> dict:
         if object_id not in self._by_id:
-            value = super().get(object_id)
+            value = _load_exact_research_object(self.path, object_id)
             if value["object_id"] != object_id:
                 raise ResearchGitError("skill provenance requires exact object IDs")
             self._by_id[object_id] = value
@@ -228,7 +231,45 @@ class _Snapshot(ResearchRepository):
                         "skill evaluation does not match its run receipts"
                     )
         self.check_action_owners(state)
+        self.check_coverage(state)
         return state
+
+    def check_coverage(self, state: dict) -> None:
+        """Prevent a missing tail receipt from silently restoring a selection.
+
+        A process can stop after writing workflow-stop but before recording
+        its observation. Look for such runs also when no observation survives.
+        Only this selection epoch is eligible for recovery.
+        """
+        state["pending_runs"] = []
+        ref = state["current_ref"]
+        if not ref:
+            return
+        excluded, recorded = set(), set()
+        for version in state["versions"]:
+            excluded.update(version["input_hashes"])
+            excluded.update(item["case_hash"] for item in version["evaluations"])
+            recorded.update(item["run_id"] for item in version["observations"])
+        plans, mounted, closed = set(), set(), set()
+        for record in self.objects(kind="research_run"):
+            step = record["payload"]
+            run = step["run_id"]
+            if run in recorded:
+                continue
+            if (
+                step["sequence"] == 0
+                and step.get("skill_mode") in {"selected", "automatic"}
+                and state["selection_ref"] in step["context_refs"]
+                and step["input_hash"] not in excluded
+            ):
+                plans.add(run)
+            if step["action_ref"] and ref in step["context_refs"]:
+                mounted.add(run)
+            if step["step_type"] == "stop" and step["step_id"] == "workflow-stop":
+                closed.add(run)
+        state["pending_runs"] = sorted(plans & mounted & closed)
+        if state["pending_runs"]:
+            state["operating_available"] = False
 
     def measure(self, ref: str, selection: str, run_id: str) -> dict:
         observed = measure_skill_use(self, self.version(ref), run_id=run_id)
@@ -244,9 +285,11 @@ class _Snapshot(ResearchRepository):
             raise ResearchGitError("expected versions of the same skill")
         digest = row["skill_artifact_hash"]
         expected = self.templates[ref].encode("utf-8")
+        if self._pointers is None:
+            self._pointers = _pointer_records(self.path, strict=True)
         pointers = [
             p
-            for p in _pointer_records(self.path, strict=True).get(digest, [])
+            for p in self._pointers.get(digest, [])
             if p["logical_path"] == _path(digest) and p["size"] == len(expected)
         ]
         if len(pointers) != 1:
@@ -280,6 +323,10 @@ def _summary(state: dict, ref: str) -> dict:
             state["selection_ref"] if state["current_ref"] == ref else None
         ),
         "health": version["health"],
+        "remaining_events": state["remaining_events"],
+        "pending_runs": state["pending_runs"],
+        "operating_available": state["operating_available"]
+        and state["current_ref"] == ref,
         "version_ref": ref,
         "version": version["version"],
         "skill_type": version["skill_type"],
@@ -295,7 +342,8 @@ class SkillLibrary:
     """Append versioned procedures and backtests. Never execute or install a skill."""
 
     def __init__(self, repository: ResearchRepository):
-        self.repo = repository
+        root = _repository_root(repository.path)
+        self.repo = repository if repository.path == root else ResearchRepository(root)
 
     def _append(
         self,
@@ -336,6 +384,7 @@ class SkillLibrary:
         except ResearchObjectError as exc:
             raise ResearchGitError(str(exc)) from exc
         state = reduce_skill_history([*events, proposed])
+        snapshot.check_coverage(state)
         if event in {"version", "evaluation", "observation"}:
             snapshot.check_action_owners(state)
         _ensure_direct_save_is_safe(self.repo, commit=commit)
@@ -408,6 +457,10 @@ class SkillLibrary:
             version = 1
             if skill_id in snapshot.groups:
                 state = snapshot.verify(skill_id)
+                if state["pending_runs"]:
+                    raise ResearchGitError(
+                        "replay pending skill observations before adding a version"
+                    )
                 version += len(state["versions"])
                 if parent_ref != state["versions"][-1]["version_ref"]:
                     raise ResearchGitError(
@@ -453,6 +506,10 @@ class SkillLibrary:
             item = snapshot.version(version_ref)
             row = item["payload"]
             state = snapshot.verify(row["skill_id"])
+            if state["pending_runs"]:
+                raise ResearchGitError(
+                    "replay pending skill observations before evaluation"
+                )
             snapshot.read(version_ref, state)
             evaluation = evaluate_skill_pair(
                 snapshot,
@@ -528,6 +585,10 @@ class SkillLibrary:
             row = snapshot.version(version_ref)["payload"]
             state = snapshot.verify(row["skill_id"])
             if event != "retire":
+                if state["pending_runs"] or state["remaining_events"] <= 2:
+                    raise ResearchGitError(
+                        "skill selection requires observation capacity and no pending runs"
+                    )
                 snapshot.read(version_ref, state)
             return self._append(
                 snapshot,
@@ -591,7 +652,7 @@ class SkillLibrary:
                     continue
                 state = snapshot.verify(name)
                 ref = state["current_ref"]
-                if ref is not None:
+                if state["operating_available"]:
                     candidates.append(snapshot.read(ref, state))
                     pins[ref] = state["selection_ref"]
             results = {}
@@ -616,7 +677,8 @@ class SkillLibrary:
             for match in matches:
                 state = snapshot.verify(match["skill_id"])
                 if (
-                    state["current_ref"] != match["version_ref"]
+                    not state["operating_available"]
+                    or state["current_ref"] != match["version_ref"]
                     or state["selection_ref"] != match["selection_ref"]
                 ):
                     raise ResearchGitError("skill selection changed during review")
@@ -636,6 +698,9 @@ class SkillLibrary:
                         "skill_id": name,
                         "domain": state["domain"],
                         "current_ref": state["current_ref"],
+                        "operating_available": state["operating_available"],
+                        "pending_runs": state["pending_runs"],
+                        "remaining_events": state["remaining_events"],
                         "latest_ref": latest["version_ref"],
                         "latest_status": latest["status"],
                         "version_count": len(state["versions"]),
@@ -675,6 +740,8 @@ class SkillLibrary:
             snapshot = _Snapshot(self.repo)
             state = snapshot.verify(skill_id)
             current = state["current_ref"]
-            if current is None or (version_ref is not None and current != version_ref):
+            if not state["operating_available"] or (
+                version_ref is not None and current != version_ref
+            ):
                 raise ResearchGitError("no matching selected skill version")
             return snapshot.read(current, state)

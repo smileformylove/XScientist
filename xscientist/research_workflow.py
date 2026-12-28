@@ -265,8 +265,10 @@ def _skill_context(repository: ResearchRepository, ref: str, mode: str) -> dict:
     from .skill_library import SkillLibrary
 
     version = SkillLibrary(repository).show(ref)
-    if version["status"] not in {"candidate", "reusable"} or (
-        mode == "selected" and not version["selected"]
+    if (
+        version["status"] not in {"candidate", "reusable"}
+        or version["pending_runs"]
+        or (mode == "selected" and not version["operating_available"])
     ):
         raise ResearchGitError("skill version is unavailable for this workflow mode")
     context = {

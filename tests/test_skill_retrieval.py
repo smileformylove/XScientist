@@ -108,6 +108,8 @@ def test_wrong_topic_does_not_disclose_candidates_or_query(task):
         {"status": "candidate"},
         {"status": "quarantined"},
         {"status": "retired"},
+        {"operating_available": False},
+        {"pending_runs": ["review-5"]},
         {"selected": False},
         {"selected": 1},
         {"current_ref": None},

@@ -327,6 +327,7 @@ def reduce_skill_history(events: list[dict]) -> dict:
         "domain": domain,
         "event_count": len(events),
         "remaining_events": remaining,
+        "operating_available": current is not None and remaining > 1,
         "head_ref": head,
         "current_ref": current,
         "selection_ref": selection if current else None,

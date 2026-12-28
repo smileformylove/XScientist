@@ -424,7 +424,9 @@ def test_event_limit_cannot_lock_in_an_active_selection():
     current = _validated(events)
     while len(events) < 255:
         _version(events)
-    assert reduce_skill_history(events)["remaining_events"] == 1
+    state = reduce_skill_history(events)
+    assert state["remaining_events"] == 1
+    assert state["operating_available"] is False
     _version(events)
     with pytest.raises(ResearchGitError, match="withdraw"):
         reduce_skill_history(events)

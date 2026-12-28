@@ -69,6 +69,8 @@ def _eligible(candidate: dict, domain: str) -> bool:
     if (
         candidate.get("domain") != domain
         or candidate.get("status") != "reusable"
+        or candidate.get("operating_available", True) is not True
+        or candidate.get("pending_runs")
         or candidate.get("selected") is not True
         or candidate.get("current_ref") != ref
         or candidate.get("automatic_application_allowed", False) is not False

@@ -8,7 +8,7 @@ import pytest
 
 from tests.test_research_workflow import _repo
 from tests.test_skill_distill import reviewed_run
-from xscientist import SkillLibrary, research_cli, skill_library
+from xscientist import ResearchRepository, SkillLibrary, research_cli, skill_library
 from xscientist.research_git import ResearchGitError
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="Git is required")
@@ -39,6 +39,10 @@ def test_checkpoint_and_deleted_retirement_are_visible(library, capsys):
     repo.commit(stage="review", subject="review source")
     version = _distill(library)
     ref = version["version_ref"]
+    subdir = repo.path / "notebooks"
+    subdir.mkdir()
+    nested = SkillLibrary(ResearchRepository(subdir))
+    assert nested.show(ref)["version_ref"] == ref
     assert version["commit"] == repo.status()["head"]
     assert not repo.status()["eligible_changes"]
     capsys.readouterr()

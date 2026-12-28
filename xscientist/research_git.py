@@ -3320,6 +3320,19 @@ def load_research_object(repo: str | Path, object_id: str) -> dict[str, Any]:
 
     root = _repository_root(repo)
     normalized = resolve_research_object_id(root, object_id)
+    return _load_exact_research_object(root, normalized)
+
+
+def _load_exact_research_object(root: Path, normalized: str) -> dict[str, Any]:
+    """Read one full ID at a root already verified by _repository_root.
+
+    Internal callers may reuse the checked root for a locked batch. Paths and
+    selectors from callers must go through load_research_object instead.
+    """
+    if not isinstance(normalized, str) or not re.fullmatch(
+        r"rso-[0-9a-f]{16}", normalized
+    ):
+        raise ResearchGitError("invalid research object identifier")
     matches = sorted((root / ".xscientist" / "objects").glob(f"*/{normalized}.json"))
     if not matches:
         raise ResearchGitError(f"research object not found: {normalized}")

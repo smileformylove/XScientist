@@ -91,6 +91,8 @@ def test_retirement_after_five_distinct_selected_workflows(tmp_path):
     library = SkillLibrary(repo)
     ref = _select(library)
     initial = library.export("calibrate")["markdown"]
+    query = {"task": "calibrate", "domain": "measurement"}
+    assert [row["version_ref"] for row in library.retrieve(**query)["skills"]] == [ref]
     cases, receipts = [], []
     # All three failures come first, so a premature retirement stops the test.
     for number in range(1, 6):
@@ -137,34 +139,54 @@ def test_retirement_after_five_distinct_selected_workflows(tmp_path):
         assert item["outcome"] == usage["outcome"]
         assert item["reason_code"] == usage["reason_code"]
 
-    assert library.show(ref)["markdown"] == initial
-    with pytest.raises(ResearchGitError):
-        library.export("calibrate")
-    responder = Mock()
-    with pytest.raises(ResearchGitError):
-        run_research_workflow(
-            repo.path,
-            run_id="after-retirement",
-            task=task,
-            target_ids=[target],
-            responder=responder,
-            skill_version=ref,
-        )
-    responder.assert_not_called()
-    assert not ResearchRunLedger(repo).history("after-retirement")
+    def assert_unavailable(attempt):
+        with pytest.raises(ResearchGitError):
+            library.export("calibrate")
+        responder = Mock()
+        with pytest.raises(ResearchGitError):
+            run_research_workflow(
+                repo.path,
+                run_id=attempt,
+                task=task,
+                target_ids=[target],
+                responder=responder,
+                skill_version=ref,
+            )
+        responder.assert_not_called()
+        assert not ResearchRunLedger(repo).history(attempt)
 
-    # In this disposable repo, replace only the uncommitted final observation.
-    # The schema and both content commitments still agree with the new claim.
+    assert library.show(ref)["markdown"] == initial
+    assert_unavailable("after-retirement")
+
+    # Simulate the loss of an uncommitted tail in this disposable repository.
+    # The finished workflow still requires an observation before further use.
     assert receipts[-1]["commit"] is None
     event = repo.get(version["retired_by"])
+    snapshots = repo.path / ".xscientist" / "objects" / "source_snapshot"
+    tail = snapshots / f"{event['object_id']}.json"
+    tail.unlink()
+    pending = library.history("calibrate")
+    assert pending["pending_runs"] == ["review-5"]
+    assert pending["operating_available"] is False
+    assert_unavailable("while-pending")
+    assert library.retrieve(**query)["skills"] == []
+
+    replay = library.observe(ref, run_id="review-5", commit=False)
+    assert replay["event_ref"] == event["object_id"]
+    assert replay["status"] == "retired"
+    restored = library.history("calibrate")
+    assert restored["pending_runs"] == []
+    assert restored["current_ref"] is None
+    assert restored["versions"][0]["retired_by"] == event["object_id"]
+
+    # A rehashed but false observation must still fail workflow replay.
     row = event["payload"]
     row["observation"].update(outcome="failure", reason_code="invalid_worker_response")
     row.pop("source_hash")
     row.pop("content_hash")
     row["content_hash"] = canonical_content_hash(row)
     row["source_hash"] = canonical_content_hash(row)
-    snapshots = repo.path / ".xscientist" / "objects" / "source_snapshot"
-    (snapshots / f"{event['object_id']}.json").unlink()
+    tail.unlink()
     forged = repo.record(
         "source_snapshot",
         row,
