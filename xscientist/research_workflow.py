@@ -43,6 +43,7 @@ from .workflow_comparison import (
     scoped_assignment,
     validate_comparison,
 )
+from .workflow_autonomy import COORDINATOR_POLICY, choose_next_action
 from .workflow_scope import (
     CLAIM_INSTRUCTION,
     CLAIM_ROLES,
@@ -515,6 +516,7 @@ class _Workflow:
         omit_skill: str | None,
         auto_repair: bool,
         measurement: dict | None,
+        autonomous: bool = False,
     ) -> None:
         self.repository = repository
         self.run_id = run_id
@@ -522,6 +524,7 @@ class _Workflow:
         self.targets = targets
         self.responder = responder
         self.remaining = limit
+        self.autonomous = autonomous
         self.measurement = measurement
         self.task_scope = (
             comparison_scope(repository, task, targets, measurement)
@@ -791,7 +794,14 @@ class _Workflow:
                 if item["mode"] != "trial" and self.omit_skill is None
             )
             try:
-                raw = self.responder(role, contract["prompt"], deepcopy(request))
+                if self.autonomous and role == "coordinator":
+                    raw = choose_next_action(
+                        request,
+                        self.repository.get(request["context_ref"])["payload"],
+                        use_skills=self.skill is not None or self.automatic is not None,
+                    )
+                else:
+                    raw = self.responder(role, contract["prompt"], deepcopy(request))
             except KeyboardInterrupt as exc:
                 interruption = exc
                 status = "interrupted"
@@ -1021,6 +1031,7 @@ class _Workflow:
             }
         return {
             **clock,
+            **({"coordinator_policy": COORDINATOR_POLICY} if self.autonomous else {}),
             **({"skill_omission": self.omit_skill} if self.omit_skill else {}),
             **(
                 {"skill_usage": usage}
@@ -1260,6 +1271,7 @@ def run_research_workflow(
     target_ids: Sequence[str],
     responder: Responder,
     max_dispatches: int = 4,
+    autonomous: bool = False,
     auto_repair: bool = False,
     compare_accuracy: Sequence[str] | None = None,
     require_paired_test: bool = False,
@@ -1292,6 +1304,9 @@ def run_research_workflow(
     keys. require_paired_test also checks a recorded exact two-sided McNemar test.
     auto_repair permits one additional call shared by the coordinator and the
     optional quantitative judge. Dispatch budgets do not change.
+    autonomous uses the host's evidence policy for coordinator turns.
+    The responder still performs all specialist reviews. Saved video
+    observations can be reused without authorizing new visual requests.
     """
 
     if type(require_paired_test) is not bool or (
@@ -1300,6 +1315,12 @@ def run_research_workflow(
         raise ResearchGitError("require_paired_test requires compare_accuracy")
     if type(auto_repair) is not bool:
         raise ResearchGitError("auto_repair must be a boolean")
+    if type(autonomous) is not bool:
+        raise ResearchGitError("autonomous must be a boolean")
+    if autonomous and (video_client is not None or video_model is not None):
+        raise ResearchGitError(
+            "autonomous routing supports saved video observations only"
+        )
     if type(max_dispatches) is not int or not 1 <= max_dispatches <= _MAX_DISPATCHES:
         raise ResearchGitError(
             f"max_dispatches must be between 1 and {_MAX_DISPATCHES}"
@@ -1378,6 +1399,7 @@ def run_research_workflow(
         "task_hash": canonical_content_hash(task),
         "max_dispatches": max_dispatches,
         "responder_id": responder_id,
+        **({"coordinator_policy": COORDINATOR_POLICY} if autonomous else {}),
         **({"auto_repair": True} if auto_repair else {}),
     }
     if measurement:
@@ -1438,6 +1460,7 @@ def run_research_workflow(
         omit_skill,
         auto_repair,
         measurement,
+        autonomous,
     )
     with _repository_lock(repository.path):
         if workflow.ledger.history(run_id):

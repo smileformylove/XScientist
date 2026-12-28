@@ -1980,6 +1980,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     )
     workflow_run.add_argument("--max-dispatches", type=int, default=4)
     workflow_run.add_argument(
+        "--autonomous", action="store_true",
+        help="Use the bounded evidence coordinator. The model handles specialist reviews.",
+    )
+    workflow_run.add_argument(
         "--compare-accuracy", nargs=3, metavar=("EVIDENCE_ID", "CANDIDATE_KEY", "BASELINE_KEY"),
         help="Require a checked comparison of two *_accuracy ratios from one targeted evidence record.",
     )
@@ -4668,6 +4672,7 @@ def main(
                 args.repo,
                 run_id=args.run_id,
                 task=args.task,
+                autonomous=args.autonomous,
                 target_ids=args.target,
                 responder=(
                     _workflow_model_responder(args.model, structured_output=True)
