@@ -121,6 +121,54 @@ def _delegate_judge(asset):
     }
 
 
+def test_new_inspection_invalidates_prior_judgment_in_the_stop_grammar(
+    study, pixel_reader
+):
+    from jsonschema import Draft202012Validator
+    from xscientist.workflow_decoding import workflow_response_format
+
+    repo, asset = study
+    choices = iter(
+        [
+            _inspect(asset, 1.3, 1.5, 4),
+            _delegate_judge(asset),
+            _inspect(asset, 0, 4, 8),
+            _delegate_judge(asset),
+            {"action": "stop", "reason": "Checked."},
+        ]
+    )
+    phases = []
+
+    def respond(role, prompt, req):
+        if role == "judge":
+            return _judge_flash(asset, req["video"]["results"][0])
+        gate = Draft202012Validator(
+            workflow_response_format(role, req)["json_schema"]["schema"]
+        )
+        phases.append(gate.is_valid({"action": "stop", "reason": "Done."}))
+        decision = next(choices)
+        if decision["action"] == "delegate":
+            decision["reason"] = "Review the current video evidence."
+        gate.validate(decision)
+        return decision
+
+    report = run_research_workflow(
+        repo.path,
+        run_id="reinspect",
+        task="Check for a flash.",
+        target_ids=[asset],
+        responder=respond,
+        max_dispatches=4,
+        video_client=pixel_reader,
+        video_model="openai_compat/glm-5.3",
+        max_video_calls=2,
+        max_video_frames=12,
+        max_video_decodes=2,
+    )
+    assert report["status"] == "completed"
+    assert phases == [False, False, True, False, True]
+
+
 def _judge_flash(asset, observation):
     assert observation["findings"][0]["statement"] == "A white frame is visible."
     return {

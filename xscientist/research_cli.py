@@ -118,7 +118,11 @@ def _workflow_model_responder(model: str, *, structured_output: bool = False) ->
         from ai_scientist.utils.provider_registry import resolve_model_provider
         from .workflow_decoding import workflow_response_format
 
-        if resolve_model_provider(model).provider != "ollama":
+        try:
+            provider = resolve_model_provider(model).provider
+        except ValueError as exc:
+            raise ResearchGitError("invalid workflow model configuration") from exc
+        if provider != "ollama":
             raise ResearchGitError("--structured-output requires an Ollama model")
     try:
         with contextlib.redirect_stdout(sys.stderr):

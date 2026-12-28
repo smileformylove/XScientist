@@ -152,4 +152,64 @@ def test_provider_gets_schema_only_when_selected(monkeypatch):
     assert json.loads(seen[1]["messages"][-1]["content"]) == req
     with pytest.raises(ResearchGitError, match="Ollama"):
         _workflow_model_responder("gpt-4o", structured_output=True)
+    with pytest.raises(ResearchGitError):
+        _workflow_model_responder("ollama/", structured_output=True)
     assert len(seen) == 2
+
+
+def test_inspections_are_scoped_to_visible_assets_and_cues():
+    req = _request("coordinator")
+    video = req["video"] = {
+        "assets": [{"asset_id": SOURCE, "duration_seconds": 4}],
+        "cues": [{"asset_id": SOURCE, "index_ref": STEP}],
+        "remaining_calls": 1,
+        "remaining_frames": 3,
+        "remaining_decodes": 0,
+    }
+    data = {
+        "asset_id": SOURCE,
+        "query": "motion",
+        "start_seconds": 0,
+        "end_seconds": 2,
+        "max_frames": 2,
+        "max_decodes": 0,
+        "target_id": SOURCE,
+        "event_index_id": STEP,
+    }
+    choice = {"action": "inspect_video", "reason": "Check.", "arguments": data}
+    gate = _validator(req)
+    gate.validate(choice)
+    for changes in (
+        {"asset_id": STEP},
+        {"target_id": STEP},
+        {"event_index_id": SOURCE},
+        {"max_frames": 4},
+        {"max_decodes": 1},
+        {"end_seconds": 5},
+    ):
+        assert not gate.is_valid({**choice, "arguments": {**data, **changes}})
+    video["remaining_calls"] = 0
+    assert not _validator(req).is_valid(choice)
+    req["role"] = "repair_planner"
+    repair = {"summary": "More data", "repairs": ["Inspect."], "source_ids": [SOURCE]}
+    _validator(req).validate(repair)
+    assert not _validator(req).is_valid({**repair, "source_ids": [STEP]})
+    assert not _validator(req).is_valid({**repair, "video_request": data})
+
+
+def test_cannot_generate_a_sufficient_verdict_without_visible_findings():
+    req = _request("judge")
+    observation = {"asset_id": SOURCE, "observation_ref": STEP, "findings": []}
+    req["video"] = {"results": [observation], "omitted_results": 0}
+    result = {
+        "summary": "Seen.",
+        "source_ids": [SOURCE],
+        "observation_refs": [STEP],
+        "verdict": "sufficient",
+    }
+    assert not _validator(req).is_valid(result)
+    observation["findings"].append({"statement": "Visible."})
+    _validator(req).validate(result)
+    assert not _validator(req).is_valid({**result, "observation_refs": [SOURCE]})
+    req["video"]["omitted_results"] = 1
+    assert not _validator(req).is_valid(result)

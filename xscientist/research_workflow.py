@@ -516,6 +516,7 @@ class _Workflow:
         self.contracts = contracts["roles"]
         self.protocol = contracts["protocol_kind"]
         self.calls: list[dict[str, Any]] = []
+        self.judgment_start = 0
 
     def _prepare(
         self,
@@ -555,7 +556,9 @@ class _Workflow:
             and "repair_of" in call
         }
         prior = []
-        for entry in self.calls:
+        for index, entry in enumerate(self.calls):
+            if entry["role"] == "judge" and index < self.judgment_start:
+                continue
             if entry["step_ref"] in resolved:
                 continue
             if entry["role"] not in contract["history_roles"]:
@@ -1091,6 +1094,7 @@ class _Workflow:
             if choice["action"] == "inspect_video" and self.video is not None:
                 # A new observation always invalidates a previous stop decision.
                 last_worker = None
+                self.judgment_start = len(self.calls)
                 self.video.inspect(self.run_id, decision, self.actions, self.ledger)
                 continue
             last_worker = self.call(
