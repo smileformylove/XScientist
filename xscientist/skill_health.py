@@ -127,7 +127,11 @@ def _mounted(repository, step, allowed, finished):
 
 
 def measure_skill_use(
-    repository: ResearchRepository, version: dict, *, run_id: str
+    repository: ResearchRepository,
+    version: dict,
+    *,
+    run_id: str,
+    allow_ablation: bool = False,
 ) -> dict:
     """Replay one completed native workflow. Trial runs never supply health data."""
     if (
@@ -170,6 +174,8 @@ def measure_skill_use(
         or any("skill_mode" in s["payload"] for s in steps[1:])
     ):
         raise ResearchGitError("skill health requires a closed native workflow")
+    if "skill_omission" in plan and not allow_ablation:
+        raise ResearchGitError("an ablation cannot affect operating skill health")
     allowed = _selection(repository, version, plan)
     try:
         producer = canonical_principal(version["payload"]["producer_id"])
@@ -237,6 +243,19 @@ def measure_skill_use(
         mounted = _mounted(
             repository, step, allowed if role in _WORKERS else set(), finished
         )
+        if role in _WORKERS and "skill_controls" in plan:
+            expected = [
+                ref
+                for ref in plan["skill_controls"]["versions"][role]
+                if ref != plan.get("skill_omission")
+            ]
+            labels = step.get(
+                "skill_trials", [step["skill_trial"]] if "skill_trial" in step else []
+            )
+            if set(expected) != mounted or [
+                _identity(repository.get(ref)["payload"]) for ref in expected
+            ] != [_identity(label) for label in labels]:
+                raise ResearchGitError("skill activation order differs from its plan")
         if role in _WORKERS and plan["skill_mode"] == "selected" and not mounted:
             raise ResearchGitError("worker is missing the selected skill")
         if step["status"] != "completed" and not (

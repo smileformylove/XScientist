@@ -282,6 +282,7 @@ class _Snapshot(ResearchRepository):
             if (
                 step["sequence"] == 0
                 and step.get("skill_mode") in {"selected", "automatic"}
+                and "skill_omission" not in step
                 and state["selection_ref"] in step["context_refs"]
                 and step["input_hash"] not in excluded
             ):

@@ -149,6 +149,8 @@ def _step_payload(
     skill_trial: Mapping[str, Any] | None,
     skill_trials: Sequence[Mapping[str, Any]] | None,
     skill_mode: str | None,
+    skill_controls: Mapping[str, Any] | None,
+    skill_omission: str | None,
     agent_call: Mapping[str, Any] | None,
     clock: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
@@ -178,6 +180,10 @@ def _step_payload(
         payload["skill_trials"] = [dict(item) for item in skill_trials]
     if skill_mode is not None:
         payload["skill_mode"] = skill_mode
+    if skill_controls is not None:
+        payload["skill_controls"] = dict(skill_controls)
+    if skill_omission is not None:
+        payload["skill_omission"] = skill_omission
     if agent_call is not None:
         payload["agent_call"] = dict(agent_call)
     if clock is not None:
@@ -229,6 +235,8 @@ class ResearchRunLedger:
         skill_trial: Mapping[str, Any] | None = None,
         skill_trials: Sequence[Mapping[str, Any]] | None = None,
         skill_mode: str | None = None,
+        skill_controls: Mapping[str, Any] | None = None,
+        skill_omission: str | None = None,
         agent_call: Mapping[str, Any] | None = None,
         sequence: int | None = None,
         actor_id: str = "agent:xscientist",
@@ -247,7 +255,10 @@ class ResearchRunLedger:
             raise ResearchGitError("requires_human must be a boolean")
         if not isinstance(goal_path, Sequence) or isinstance(goal_path, (str, bytes)):
             raise ResearchGitError("goal_path must be a sequence of goal IDs")
-        for label, value in (("skill_trial", skill_trial), ("agent_call", agent_call)):
+        for label, value in (
+            ("skill_trial", skill_trial), ("agent_call", agent_call),
+            ("skill_controls", skill_controls),
+        ):
             if value is not None and not isinstance(value, Mapping):
                 raise ResearchGitError(f"{label} must be a mapping")
         if skill_trials is not None and (
@@ -309,6 +320,8 @@ class ResearchRunLedger:
                 skill_trial=skill_trial,
                 skill_trials=skill_trials,
                 skill_mode=skill_mode,
+                skill_controls=skill_controls,
+                skill_omission=skill_omission,
                 agent_call=agent_call,
             )
             if actual_sequence != expected_sequence:
@@ -493,7 +506,7 @@ def build_research_run_goal_view(
                 "action_ref": payload["action_ref"],
                 "context_refs": payload["context_refs"],
                 "skill_trial": payload.get("skill_trial"),
-                **{k: payload[k] for k in ("skill_trials", "skill_mode") if k in payload},
+                **{k: payload[k] for k in ("skill_trials", "skill_mode", "skill_controls", "skill_omission") if k in payload},
                 **({"agent_call": payload["agent_call"]} if "agent_call" in payload else {}),
             }
         )

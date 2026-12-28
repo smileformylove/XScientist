@@ -74,3 +74,56 @@ def test_composed_usage_is_visible_and_hash_bound(tmp_path, capsys):
     assert research_payload_issues(
         "research_run", dict(step["payload"], skill_trials=trials[::-1])
     )
+
+
+def test_omission_keeps_a_hash_bound_topological_plan(tmp_path):
+    from copy import deepcopy
+
+    ledger = ResearchRunLedger(_repo(tmp_path))
+    first, second = ["rso-" + char * 16 for char in "ab"]
+    controls = {
+        "versions": {"inspector": [first, second], "repair_planner": []},
+        "requires": {second: [first]},
+        "responder_bound": True,
+        "base_hash": canonical_content_hash("model and budget"),
+    }
+    output = {
+        "protocol_kind": "xscientist.research-agent-workflow.v1",
+        "controls": controls,
+    }
+    row = ledger.append(
+        "compare",
+        "workflow-start",
+        "plan",
+        "completed",
+        {},
+        output_value=output,
+        skill_controls=controls,
+        skill_mode="automatic",
+        skill_omission=second,
+    )["payload"]
+    assert row["output_hash"] == canonical_content_hash(output)
+    assert row["skill_omission"] == second
+    assert not research_payload_issues("research_run", row)
+
+    for change in (
+        {"skill_omission": first},
+        {"skill_omission": "rso-" + "f" * 16},
+        {"skill_mode": "trial"},
+        {"output_hash": canonical_content_hash({})},
+        {"skill_controls": None},
+        {"skill_controls": {**controls, "requires": {first: [second]}}},
+        {"skill_controls": {**controls, "requires": {second: [second]}}},
+        {"skill_controls": {**controls, "requires": {first: []}}},
+    ):
+        bad = deepcopy({**row, **change})
+        if "skill_controls" in change:
+            if bad["skill_controls"] is None:
+                del bad["skill_controls"]
+            else:
+                bad["output_hash"] = canonical_content_hash(
+                    {**output, "controls": bad["skill_controls"]}
+                )
+        bad.pop("step_hash")
+        bad["step_hash"] = canonical_content_hash(bad)
+        assert research_payload_issues("research_run", bad), change

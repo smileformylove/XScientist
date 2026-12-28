@@ -1735,6 +1735,27 @@ def research_payload_issues(
             trials = payload.get("skill_trials", [])
             if len({t["skill_id"] for t in trials}) != len(trials):
                 issues.append("multiple versions of one skill in a single action")
+            if "skill_controls" in payload:
+                controls = payload["skill_controls"]
+                roles = controls["versions"].values()
+                requires = controls["requires"]
+                omitted = payload.get("skill_omission")
+                if payload["output_hash"] not in {
+                    canonical_content_hash({"protocol_kind": kind, "controls": controls})
+                    for kind in ("xscientist.research-agent-workflow.v1",
+                                 "xscientist.research-agent-workflow.video.v1")
+                }:
+                    issues.append("skill composition controls hash mismatch")
+                if set(requires) - set().union(*roles) or any(
+                    not set(requires.get(ref, ())).issubset(order[:index])
+                    for order in roles for index, ref in enumerate(order)
+                ):
+                    issues.append("missing or unordered skill prerequisite")
+                if omitted is not None and (
+                    not any(omitted in order and len(order) > 1 for order in roles)
+                    or any(omitted in deps for deps in requires.values())
+                ):
+                    issues.append("skill omission must remove a leaf of a composition")
     protocol = payload.get("protocol_kind")
     if isinstance(protocol, str) and protocol.startswith("xscientist.skill-event."):
         if normalized_kind != "source_snapshot":

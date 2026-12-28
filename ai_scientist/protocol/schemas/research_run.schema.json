@@ -52,6 +52,27 @@
       }
     },
     "skill_mode": {"enum": ["trial", "selected", "automatic"]},
+    "skill_omission": {"$ref": "#/$defs/version_ref"},
+    "skill_controls": {
+      "type": "object", "additionalProperties": false,
+      "required": ["base_hash", "responder_bound", "versions", "requires"],
+      "properties": {
+        "base_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "responder_bound": {"type": "boolean"},
+        "versions": {
+          "type": "object", "additionalProperties": false, "required": ["inspector", "repair_planner"],
+          "properties": {
+            "inspector": {"$ref": "#/$defs/versions"},
+            "repair_planner": {"$ref": "#/$defs/versions"}
+          }
+        },
+        "requires": {
+          "type": "object", "maxProperties": 6,
+          "propertyNames": {"$ref": "#/$defs/version_ref"},
+          "additionalProperties": {"$ref": "#/$defs/versions", "minItems": 1, "maxItems": 2}
+        }
+      }
+    },
     "skill_trials": {
       "description": "Ordered activations when multiple skills share one action.",
       "type": "array", "minItems": 2, "maxItems": 3, "uniqueItems": true,
@@ -69,7 +90,20 @@
     },
     "step_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
   },
+  "$defs": {
+    "version_ref": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
+    "versions": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"$ref": "#/$defs/version_ref"}}
+  },
+  "dependentRequired": {"skill_omission": ["skill_controls"]},
   "dependentSchemas": {
+    "skill_controls": {
+      "required": ["skill_mode"],
+      "properties": {
+        "skill_mode": {"const": "automatic"}, "step_id": {"const": "workflow-start"},
+        "status": {"const": "completed"}, "action_ref": {"type": "null"}
+      },
+      "not": {"required": ["skill_trial"]}
+    },
     "skill_trials": {
       "not": {"required": ["skill_trial"]},
       "properties": {
