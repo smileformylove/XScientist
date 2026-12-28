@@ -198,6 +198,13 @@ class _Timeline:
         return raw
 
 
+def _sample_key(frame: dict, region: dict | None) -> tuple:
+    # Each snapshot covers one verified source and stream. The parent evidence
+    # ID and sampling window can differ across observations of the same region.
+    roi = tuple(sorted(region["roi"].items())) if region else None
+    return frame["timestamp_seconds"], roi
+
+
 def _snapshot(repo, asset, artifacts, cached: dict | None = None) -> _Timeline:
     from .video_workflow import _observation_view
 
@@ -214,6 +221,7 @@ def _snapshot(repo, asset, artifacts, cached: dict | None = None) -> _Timeline:
         }
     )
     commitments = {asset_id: source["source_hash"]}
+    sample_hashes: dict[tuple, str] = {}
     for record in _video_objects(repo, "evidence"):
         payload = record["payload"]
         if (
@@ -228,8 +236,13 @@ def _snapshot(repo, asset, artifacts, cached: dict | None = None) -> _Timeline:
         _video_evidence(repo, record, artifacts)
         ref = record["object_id"]
         commitments[ref] = payload["evidence_hash"]
+        region = payload["selector"].get("region")
         for frame in payload["frames"]:
             digest = frame["artifact_hash"]
+            if sample_hashes.setdefault(_sample_key(frame, region), digest) != digest:
+                raise ResearchGitError(
+                    "conflicting video frame hashes at the same timestamp and region"
+                )
             if digest not in state.rgb:
                 data = artifacts.frame_bytes(digest)
                 if cached is None:
@@ -246,7 +259,7 @@ def _snapshot(repo, asset, artifacts, cached: dict | None = None) -> _Timeline:
             state.frames.append(
                 {
                     "frame_ref": {"evidence_id": ref, **frame},
-                    "region": payload["selector"].get("region"),
+                    "region": region,
                 }
             )
     if not state.frames:
@@ -606,11 +619,7 @@ def _rank(state, query, start, end, embeddings):
     for row in sorted(
         ranked, key=lambda r: (-r["score"], -len(r["findings"]), r["timestamp_seconds"])
     ):
-        key = (
-            row["timestamp_seconds"],
-            row["frame_ref"]["artifact_hash"],
-            canonical_content_hash((row["region"] or {}).get("roi")),
-        )
+        key = _sample_key(row["frame_ref"], row["region"])
         distinct.setdefault(key, row)
     return list(distinct.values())
 

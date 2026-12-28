@@ -225,6 +225,75 @@ def test_region_and_full_frame_are_distinct_and_ocr_does_not_spill(
     assert not ocr["observation_refs"]
 
 
+def test_conflicting_frame_blocks_build_and_pinned_replay(study, tmp_path):
+    repo, asset = study
+    source = sample(repo, asset)
+    path = tmp_path / "clean"
+    pin = semantic.index_video_semantic(repo.path, asset, out=path)["index_hash"]
+    # A valid, registered black PNG and fresh evidence commitment alone cannot
+    # prove that it was the frame shown at the white flash's timestamp.
+    record = repo.get(source)
+    payload = record["payload"]
+    black, flash, _ = payload["frames"]
+    assert flash["timestamp_seconds"] == 1.35
+    assert flash["artifact_hash"] != black["artifact_hash"]
+    flash["artifact_hash"] = black["artifact_hash"]
+    payload["artifact_hashes"] = sorted(
+        {
+            payload["source_content_hash"],
+            *(f["artifact_hash"] for f in payload["frames"]),
+        }
+    )
+    payload.pop("evidence_hash")
+    payload["evidence_hash"] = canonical_content_hash(payload)
+    repo.record("evidence", payload, state="completed", relations=record["relations"])
+    invalid = tmp_path / "conflicted"
+    with pytest.raises(ResearchGitError, match="conflicting"):
+        semantic.index_video_semantic(repo.path, asset, out=invalid)
+    assert not invalid.exists()
+    for index_hash in (None, pin):
+        with pytest.raises(ResearchGitError, match="conflicting"):
+            semantic.search_video_semantic(
+                repo.path, asset, "black", index=path, index_hash=index_hash
+            )
+
+
+def test_aliased_frame_deduplication_respects_region(study, tmp_path):
+    repo, asset = study
+    source = sample(repo, asset)
+    second = record_video_evidence(
+        repo.path,
+        asset,
+        start_seconds=1,
+        end_seconds=2,
+        result="Another window on the same frame.",
+        max_frames=1,
+        requested_seconds=[1.35],
+    )["object"].object_id
+    left = {"x": 0, "y": 0, "width": 0.5, "height": 1}
+    right = {**left, "x": 0.5}
+    narrow = {**left, "width": 0.25}
+    for parent, roi in (
+        (source, left),
+        (second, left),
+        (source, right),
+        (source, narrow),
+    ):
+        crop_video_evidence(repo.path, parent, roi=roi)
+    path = tmp_path / "regions"
+    semantic.index_video_semantic(repo.path, asset, out=path)
+    report = semantic.search_video_semantic(repo.path, asset, "white", index=path)
+    hits = report["results"]
+    assert report["match_count"] == len(hits) == 4
+    assert all(row["timestamp_seconds"] == 1.35 for row in hits)
+    assert sum(row["region"] is None for row in hits) == 1
+    crops = [row for row in hits if row["region"]]
+    regions = [row["region"]["roi"] for row in crops]
+    assert all(roi in regions for roi in (left, right, narrow))
+    # Left and right are byte-identical; the quarter-frame PNG is different.
+    assert len({row["frame_ref"]["artifact_hash"] for row in crops}) == 2
+
+
 def test_private_output_does_not_replace_files_or_enter_control_directories(
     study, tmp_path
 ):
