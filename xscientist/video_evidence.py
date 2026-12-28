@@ -17,6 +17,7 @@ from typing import Any, Mapping, Sequence
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash
 from ai_scientist.protocol.video import video_payload_issues
+from ai_scientist.utils.privacy import redact_sensitive_text
 from ai_scientist.utils.safe_files import BoundedFileError, read_bounded_regular_file
 from ai_scientist.utils.semantic_memory import (
     estimate_text_tokens,
@@ -44,6 +45,11 @@ MAX_VIDEO_BYTES = 16 * 1024**3
 MAX_FRAME_BYTES = 4 * 1024**2
 _MAX_TOOL_OUTPUT = 2 * 1024**2
 _HASH = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _video_text_excerpt(text: str, max_tokens: int) -> str:
+    """Redact before truncation can turn a sensitive value into an unrecognized prefix."""
+    return truncate_text_to_tokens(redact_sensitive_text(text), max_tokens)
 
 
 def _number(value: Any, label: str, *, positive: bool = False) -> float:
@@ -682,7 +688,7 @@ def _build_video_evidence_pack(
             "source_id": asset["object_id"],
             "source_content_hash": payload["source_content_hash"],
             "selector": payload["selector"],
-            "observation": truncate_text_to_tokens(payload["result"], 128),
+            "observation": _video_text_excerpt(payload["result"], 128),
             "verification_status": "unverified_observation",
             "frames": [],
             "omitted_frames": len(payload["frames"]),

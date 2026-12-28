@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash
-from ai_scientist.utils.semantic_memory import truncate_text_to_tokens
 
 from .research_git import ResearchGitError
 from .research_vcs import ResearchRepository
@@ -20,6 +19,7 @@ from .video_evidence import (
     _number,
     _video_evidence,
     _video_objects,
+    _video_text_excerpt,
     record_video_evidence,
 )
 from .video_inspection import _inspection_records, inspect_video_evidence
@@ -324,7 +324,7 @@ def run_video_inspection(
                 "source_content_hash": row["source_content_hash"],
                 "selector": row["selector"],
                 "text_kind": row["text_kind"],
-                "text": truncate_text_to_tokens(row["text"], 128),
+                "text": _video_text_excerpt(row["text"], 128),
                 "relation_types": sorted({rel["type"] for rel in row["relations"]}),
                 "verification_status": row["verification_status"],
             }

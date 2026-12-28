@@ -14,7 +14,7 @@ from ai_scientist.protocol.canonical_json import (
 )
 from ai_scientist.protocol.video import video_payload_issues, video_text_segment_issues
 from ai_scientist.utils.safe_files import BoundedFileError, read_bounded_regular_file
-from ai_scientist.utils.semantic_memory import semantic_overlap, truncate_text_to_tokens
+from ai_scientist.utils.semantic_memory import semantic_overlap
 
 from .research_commands import _ensure_direct_save_is_safe
 from .research_git import ResearchGitError
@@ -28,6 +28,7 @@ from .video_evidence import (
     _save,
     _video_evidence,
     _video_objects,
+    _video_text_excerpt,
 )
 
 VIDEO_TEXT_PROTOCOL = "xscientist.video-text-index.v1"
@@ -220,7 +221,7 @@ def search_video_evidence(
                     "time_origin": TIME_ORIGIN,
                 },
                 "locator": _locator(payload["source_content_hash"], begin, finish),
-                "text": truncate_text_to_tokens(text, 192),
+                "text": text,
                 "text_hash": canonical_content_hash(text),
                 "score": score,
                 "relations": relations,
@@ -308,6 +309,9 @@ def search_video_evidence(
             if candidate is not None and candidate not in reserved:
                 reserved.append(candidate)
         chosen = (reserved + [row for row in matches if row not in reserved])[:limit]
+    # Rank and commit to original text. Only expose bounded, redacted excerpts.
+    for row in chosen:
+        row["text"] = _video_text_excerpt(row["text"], 192)
     report = {
         "protocol_kind": "xscientist.video-search.v1",
         "query": query,
