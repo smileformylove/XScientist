@@ -22,6 +22,7 @@ from .research_git import (
     research_object_introduction_order,
 )
 from .video_action_calibration import SEARCH, _hash
+from .research_task_profile import validate_task_profile
 from .workflow_comparison import _number, _project
 
 _OUTCOME = "xscientist.research-method-outcome.v1"
@@ -196,6 +197,13 @@ def _outcome(graph, evidence_id):
         "attempt_hash": attempt["content_hash"],
     }
     relations = [{"type": "derived_from", "target": evidence_id}]
+    if "task_profile" in metrics:
+        profile = validate_task_profile(metrics["task_profile"], source_hash=source)
+        _check(
+            profile["baseline"] != values["method"],
+            "a baseline cannot be its own challenger",
+        )
+        payload["profile_hash"] = profile["profile_hash"]
     if "visual_evidence_id" in metrics:
         visual = graph.active(metrics["visual_evidence_id"], "evidence")
         _visual_input(graph, visual, source)
@@ -270,7 +278,11 @@ def _check_repeat(graph, method, source_hash, *, recording=None):
         if _replay(graph, item) is None:
             continue
         _check(recording is not None, "method trial already reviewed on this source")
-        _agree(row, recording)
+        _agree(row, recording["metrics"])
+        _check(
+            item["payload"].get("profile_hash") == recording.get("profile_hash"),
+            "conflicting profiles for this source and method",
+        )
 
 
 def _require_fresh_trial(repo, method, source_hash):
@@ -297,14 +309,22 @@ def record_method_outcome(
             ),
             "outcome differs from committed measurements",
         )
-        _check_repeat(graph, method, source_hash, recording=values)
+        _check_repeat(graph, method, source_hash, recording=payload)
         return repo.record(
             "observation", payload, state="completed", relations=relations
         )
 
 
-def method_history(repo, *, domain, source_hash, methods, include_other_domains=False):
-    """Return eligible rows in commit order. Never choose between conflicting repeats."""
+def method_history(
+    repo,
+    *,
+    domain,
+    source_hash,
+    methods,
+    include_other_domains=False,
+    include_profiles=False,
+):
+    """Replay committed rows. Legacy measurements have no training profile."""
     _check(
         _valid(domain, _NAME)
         and _hash(source_hash)
@@ -312,12 +332,14 @@ def method_history(repo, *, domain, source_hash, methods, include_other_domains=
         and methods
         and all(_valid(m, _NAME) for m in methods)
         and len(methods) == len(set(methods))
-        and type(include_other_domains) is bool,
+        and type(include_other_domains) is bool
+        and type(include_profiles) is bool,
         "invalid method history selectors",
     )
     with _repository_read_lock(repo.path):
         graph = _Graph(repo)
         unique = {}
+        identities = {}
         for item in _observations(graph):
             row = item["payload"].get("metrics")
             _check(isinstance(row, dict), "invalid method observation")
@@ -332,6 +354,15 @@ def method_history(repo, *, domain, source_hash, methods, include_other_domains=
             if sources is None or source_hash in sources:
                 continue
             key = (row["method"], row["source_hash"])
+            pin = item["payload"].get("profile_hash")
+            _check(
+                identities.setdefault(key, pin) == pin,
+                "conflicting profiles for this source and method",
+            )
+            if include_profiles:
+                evidence = graph.active(row["evidence_id"], "evidence")
+                profile = evidence["payload"]["metrics"].get("task_profile")
+                row = {**row, "profile": profile}
             _agree(unique.setdefault(key, row), row)
         return list(unique.values())
 
