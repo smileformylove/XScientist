@@ -33,6 +33,18 @@ STRUCTURED_INSPECTION_PROTOCOL = "xscientist.video-inspection.v2"
 _INSPECTION_PROTOCOLS = (VIDEO_INSPECTION_PROTOCOL, STRUCTURED_INSPECTION_PROTOCOL)
 
 
+DEFAULT_VIDEO_PROMPT = (
+    "Inspect the supplied video frames. Cite evidence IDs and actual timestamps. "
+    "Separate direct observations from inference and flag missing temporal or audio evidence."
+)
+
+
+def structured_video_prompt(system_message: str = DEFAULT_VIDEO_PROMPT) -> str:
+    from .video_observation import VIDEO_OBSERVATION_PROMPT
+
+    return f"{system_message}\n{VIDEO_OBSERVATION_PROMPT}"
+
+
 class VideoObservationError(ResearchGitError):
     """The provider call was recorded but did not yield a usable observation."""
 
@@ -86,7 +98,7 @@ def inspect_video_evidence(
     message: str,
     client: Any,
     model: str,
-    system_message: str = "Inspect the supplied video frames. Cite evidence IDs and actual timestamps. Separate direct observations from inference and flag missing temporal or audio evidence.",
+    system_message: str = DEFAULT_VIDEO_PROMPT,
     max_frames: int = 8,
     frame_refs: Sequence[Mapping[str, Any]] | None = None,
     budget_tokens: int = 4000,
@@ -112,12 +124,11 @@ def inspect_video_evidence(
         )
     if structured:
         from .video_observation import (
-            VIDEO_OBSERVATION_PROMPT,
             parse_video_response,
             record_video_observation,
         )
 
-        system_message = f"{system_message}\n{VIDEO_OBSERVATION_PROMPT}"
+        system_message = structured_video_prompt(system_message)
         if len(system_message) > 10000:
             raise ResearchGitError(
                 "structured inspection prompt exceeds 10000 characters"

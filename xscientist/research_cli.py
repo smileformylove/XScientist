@@ -1931,6 +1931,9 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
         "contracts", help="Print the role schemas, prompts and context policies as JSON."
     )
     workflow_contracts.add_argument("--role", choices=WORKFLOW_ROLES)
+    workflow_contracts.add_argument(
+        "--video", action="store_true", help="Show the opt-in video review contracts."
+    )
     workflow_run = workflow_subparsers.add_parser(
         "run", help="Let the coordinator choose the next step after each role result."
     )
@@ -1939,6 +1942,36 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     workflow_run.add_argument("--target", action="append", required=True)
     workflow_run.add_argument("--model", required=True)
     workflow_run.add_argument("--max-dispatches", type=int, default=4)
+    video = workflow_run.add_argument_group("bounded video review")
+    video.add_argument(
+        "--video-model",
+        help="Allow the coordinator to send frames from targeted video assets to this VLM.",
+    )
+    video.add_argument(
+        "--video-observation",
+        dest="video_observation_refs",
+        action="append",
+        default=[],
+        help="Reuse a recorded observation of a targeted asset without sending its frames again.",
+    )
+    video.add_argument(
+        "--max-video-calls",
+        type=int,
+        default=2,
+        help="Logical VLM calls across the run (1-4, default 2). Each uses a dispatch.",
+    )
+    video.add_argument(
+        "--max-video-frames",
+        type=int,
+        default=16,
+        help="Frame submissions across the run (1-64, default 16).",
+    )
+    video.add_argument(
+        "--max-video-decodes",
+        type=int,
+        default=4,
+        help="Decode operations across the run (0-32, default 4).",
+    )
     workflow_run.add_argument("--repo", default=".")
     workflow_run.add_argument("--json", action="store_true", dest="as_json")
 
@@ -4362,10 +4395,21 @@ def main(
 
         if args.command == "workflow":
             if args.workflow_command == "contracts":
-                contracts = research_workflow_contracts()
+                contracts = research_workflow_contracts(video=args.video)
                 selected = contracts["roles"][args.role] if args.role else contracts
                 print(json.dumps(selected, indent=2, ensure_ascii=False))
                 return 0
+            video_client, video_model = None, None
+            if args.video_model is not None:
+                try:
+                    from ai_scientist.vlm import create_client
+
+                    with contextlib.redirect_stdout(sys.stderr):
+                        video_client, video_model = create_client(args.video_model)
+                except Exception as exc:
+                    raise ResearchGitError(
+                        "could not initialize the workflow video model"
+                    ) from exc
             report = run_research_workflow(
                 args.repo,
                 run_id=args.run_id,
@@ -4373,13 +4417,24 @@ def main(
                 target_ids=args.target,
                 responder=_workflow_model_responder(args.model),
                 max_dispatches=args.max_dispatches,
+                video_client=video_client,
+                video_model=video_model,
+                video_observation_refs=args.video_observation_refs,
+                max_video_calls=args.max_video_calls,
+                max_video_frames=args.max_video_frames,
+                max_video_decodes=args.max_video_decodes,
             )
             if args.as_json:
                 _print_json(report)
             else:
                 print(
-                    _display_text(f"{report['run_id']} {report['status']}  {report['reason']}")
+                    _display_text(
+                        f"{report['run_id']} {report['status']}  {report['reason']}"
+                    )
                 )
+                for item in report.get("video", {}).get("results", []):
+                    reference = item.get("observation_ref") or item.get("error_code")
+                    print(f"Video {item['asset_id']} {item['status']} {reference}")
                 print(report["terminal_step_ref"])
             return 0 if report["status"] == "completed" else 3
 

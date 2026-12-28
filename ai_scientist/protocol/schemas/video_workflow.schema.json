@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xscientist.io/protocol/research-agent-workflow.video.v1/schema.json",
+  "title": "Video inspection request and scoped workflow context",
+  "oneOf": [{"$ref": "#/$defs/inspect_video"}, {"$ref": "#/$defs/video_context"}],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"},
+    "video_arguments": {
+      "type": "object", "additionalProperties": false,
+      "required": ["asset_id", "query", "start_seconds", "end_seconds", "max_frames", "max_decodes"],
+      "properties": {
+        "asset_id": {"$ref": "#/$defs/id"},
+        "target_id": {"$ref": "#/$defs/id"},
+        "query": {"$ref": "#/$defs/text"},
+        "start_seconds": {"type": "number", "minimum": 0},
+        "end_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "max_frames": {"type": "integer", "minimum": 1, "maximum": 16},
+        "max_decodes": {"type": "integer", "minimum": 0, "maximum": 8}
+      }
+    },
+    "inspect_video": {
+      "type": "object", "additionalProperties": false,
+      "required": ["action", "arguments", "reason"],
+      "properties": {
+        "action": {"const": "inspect_video"},
+        "arguments": {"$ref": "#/$defs/video_arguments"},
+        "reason": {"$ref": "#/$defs/text"},
+        "basis_step_refs": {
+          "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}
+        }
+      }
+    },
+    "video_finding": {
+      "type": "object", "additionalProperties": false, "required": ["statement", "frame_refs"],
+      "properties": {
+        "statement": {"$ref": "#/$defs/text"},
+        "frame_refs": {
+          "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["evidence_id", "timestamp_seconds", "artifact_hash"],
+            "properties": {
+              "evidence_id": {"$ref": "#/$defs/id"},
+              "timestamp_seconds": {"type": "number", "minimum": 0},
+              "artifact_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+            }
+          }
+        }
+      }
+    },
+    "video_result": {
+      "type": "object", "additionalProperties": false,
+      "required": ["asset_id", "status", "reused"],
+      "properties": {
+        "asset_id": {"$ref": "#/$defs/id"},
+        "target_id": {"$ref": "#/$defs/id"},
+        "status": {"enum": ["completed", "failed", "interrupted"]},
+        "reused": {"type": "boolean"},
+        "step_ref": {"$ref": "#/$defs/id"},
+        "inspection_ref": {"$ref": "#/$defs/id"},
+        "observation_ref": {"$ref": "#/$defs/id"},
+        "findings": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/video_finding"}},
+        "gaps": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/text"}},
+        "sampled_seconds": {
+          "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+          "items": {"type": "number", "minimum": 0}
+        },
+        "coverage_kind": {"const": "sparse_frames"},
+        "audio_inspected": {"const": false},
+        "scientific_status": {"const": "unverified_model_response"},
+        "error_code": {"enum": ["video_observation_rejected", "video_inspection_failed", "video_interrupted"]}
+      },
+      "if": {"properties": {"status": {"const": "completed"}}},
+      "then": {
+        "required": ["inspection_ref", "observation_ref", "findings", "gaps", "sampled_seconds", "coverage_kind", "audio_inspected", "scientific_status"],
+        "properties": {"error_code": false},
+        "anyOf": [{"properties": {"findings": {"minItems": 1}}}, {"properties": {"gaps": {"minItems": 1}}}]
+      },
+      "else": {
+        "required": ["error_code", "step_ref"],
+        "properties": {"reused": {"const": false}, "observation_ref": false, "findings": false, "gaps": false}
+      }
+    },
+    "video_context": {
+      "type": "object", "additionalProperties": false,
+      "required": ["assets", "remaining_calls", "remaining_frames", "remaining_decodes", "omitted_results", "results"],
+      "properties": {
+        "assets": {
+          "type": "array", "maxItems": 8, "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["asset_id", "duration_seconds", "time_origin"],
+            "properties": {
+              "asset_id": {"$ref": "#/$defs/id"},
+              "duration_seconds": {"type": "number", "exclusiveMinimum": 0},
+              "time_origin": {"const": "first_decoded_video_frame"}
+            }
+          }
+        },
+        "remaining_calls": {"type": "integer", "minimum": 0, "maximum": 4},
+        "remaining_frames": {"type": "integer", "minimum": 0, "maximum": 64},
+        "remaining_decodes": {"type": "integer", "minimum": 0, "maximum": 32},
+        "omitted_results": {"type": "integer", "minimum": 0, "maximum": 8},
+        "results": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/video_result"}}
+      }
+    }
+  }
+}
