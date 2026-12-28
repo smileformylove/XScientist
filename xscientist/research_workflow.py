@@ -24,6 +24,7 @@ from .research_context import (
 from .research_git import ResearchGitError, _repository_lock
 from .research_run import ResearchRunLedger, _name
 from .research_vcs import ResearchRepository
+from .skill_improvement import ResponseIssue
 from .video_workflow import (
     VIDEO_WORKFLOW_PROTOCOL,
     VideoReview,
@@ -238,23 +239,37 @@ def _result(
             raise ValueError("response is too large")
         fenced = _JSON_FENCE.fullmatch(value.strip())
         value = json.loads(fenced.group(1) if fenced else value)
-    if not Draft202012Validator(schema).is_valid(value):
-        raise ValueError("response does not match the role contract")
+    violation = next(Draft202012Validator(schema).iter_errors(value), None)
+    if violation is not None:
+        code = {
+            "required": "missing_fields",
+            "additionalProperties": "unexpected_fields",
+        }.get(violation.validator, "invalid_contract")
+        raise ResponseIssue(code, "response does not match the role contract")
     if redact_sensitive_payload(value) != value:
-        raise ValueError("response contains private values")
+        raise ResponseIssue("private_value", "response contains private values")
     if role == "coordinator" and value["action"] == "delegate":
         if not set(value["target_ids"]) <= set(request["available_targets"]):
             raise ValueError("delegation targets are outside the run scope")
     visible_steps = {entry["step_ref"] for entry in request["recent"]}
     if "video" in request:
-        validate_video_output(value, request)
+        try:
+            validate_video_output(value, request)
+        except ValueError as exc:
+            raise ResponseIssue(
+                "video_scope", "invalid video evidence reference"
+            ) from exc
         visible_steps.update(
             row["step_ref"] for row in request["video"]["results"] if "step_ref" in row
         )
     if not set(value.get("basis_step_refs", [])) <= visible_steps:
-        raise ValueError("response cites a handoff outside the visible run history")
+        raise ResponseIssue(
+            "source_scope", "response cites a handoff outside the visible run history"
+        )
     if not _source_ids(value) <= _visible_source_ids(request["context"]):
-        raise ValueError("response cites a source outside the role's visible context")
+        raise ResponseIssue(
+            "source_scope", "response cites a source outside the visible context"
+        )
     canonical_content_hash(value)
     return deepcopy(value)
 
@@ -439,6 +454,7 @@ class _Workflow:
         context_refs = []
         agent_call = None
         activations = []
+        response_issue = None
         error = None
         interruption = None
         status = "failed"
@@ -503,12 +519,26 @@ class _Workflow:
             else:
                 try:
                     output = _result(role, raw, request, contract["output_schema"])
-                except (ValueError, RecursionError):
+                except (ValueError, RecursionError) as exc:
                     error = "workflow_invalid_response"
+                    if activations:
+                        response_issue = (
+                            exc.issue
+                            if isinstance(exc, ResponseIssue)
+                            else (
+                                "invalid_json"
+                                if isinstance(exc, json.JSONDecodeError)
+                                else "invalid_contract"
+                            )
+                        )
                 else:
                     status = "completed"
             action = self.actions.finish(
-                action_id, status, output, error_code=error, actor_id=actor
+                action_id,
+                status,
+                {"response_issue": response_issue} if response_issue else output,
+                error_code=error,
+                actor_id=actor,
             )
             action_ref = action["object_id"]
 
@@ -521,7 +551,10 @@ class _Workflow:
             step_type,
             status,
             call_input,
-            output_value=output,
+            output_value=(
+                {"response_issue": response_issue} if response_issue else output
+            ),
+            response_issue=response_issue,
             action_ref=action_ref,
             context_refs=context_refs,
             goal_path=("asset-review", role),
@@ -799,6 +832,7 @@ def run_research_workflow(
     skill_version: str | None = None,
     auto_skills: str | None = None,
     omit_skill: str | None = None,
+    auto_improve: bool = False,
     skill_requires: Mapping[str, Sequence[str]] | None = None,
     query_vector: Sequence[float] | None = None,
     skill_vectors: Mapping[str, Sequence[float]] | None = None,
@@ -834,6 +868,13 @@ def run_research_workflow(
         > 1
     ):
         raise ResearchGitError("choose one workflow skill mode")
+    if type(auto_improve) is not bool or (
+        auto_improve
+        and ((skill_version is None and auto_skills is None) or omit_skill is not None)
+    ):
+        raise ResearchGitError(
+            "automatic revision requires selected or automatic use without omission"
+        )
     automatic = None
     if auto_skills is None and any(
         value is not None
@@ -965,9 +1006,26 @@ def run_research_workflow(
             goal_path=("asset-review",),
         )
     try:
-        return workflow.run()
+        report = workflow.run()
     except KeyboardInterrupt:
         workflow.finish(
             "interrupted", "The workflow was interrupted.", code="workflow_interrupted"
         )
         raise
+    usage = report.get("skill_usage", [])
+    if auto_improve and len(usage) == 1 and usage[0]["outcome"] == "failure":
+        from .skill_library import SkillLibrary
+
+        try:
+            report["skill_improvement"] = SkillLibrary(repository).improve(
+                usage[0]["version_ref"], run_id=run_id, commit=False
+            )
+        except ResearchGitError as exc:
+            # The original failure and observation stay durable, even if a
+            # newer version already exists or no distinct edit is possible.
+            report["skill_improvement"] = {
+                "status": "skipped",
+                "reason_code": "revision_unavailable",
+                "detail": redact_sensitive_text(str(exc)),
+            }
+    return report

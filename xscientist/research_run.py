@@ -150,6 +150,7 @@ def _step_payload(
     skill_trials: Sequence[Mapping[str, Any]] | None,
     skill_mode: str | None,
     skill_controls: Mapping[str, Any] | None,
+    response_issue: str | None,
     skill_omission: str | None,
     agent_call: Mapping[str, Any] | None,
     clock: Mapping[str, Any] | None,
@@ -182,6 +183,8 @@ def _step_payload(
         payload["skill_mode"] = skill_mode
     if skill_controls is not None:
         payload["skill_controls"] = dict(skill_controls)
+    if response_issue is not None:
+        payload["response_issue"] = response_issue
     if skill_omission is not None:
         payload["skill_omission"] = skill_omission
     if agent_call is not None:
@@ -236,6 +239,7 @@ class ResearchRunLedger:
         skill_trials: Sequence[Mapping[str, Any]] | None = None,
         skill_mode: str | None = None,
         skill_controls: Mapping[str, Any] | None = None,
+        response_issue: str | None = None,
         skill_omission: str | None = None,
         agent_call: Mapping[str, Any] | None = None,
         sequence: int | None = None,
@@ -321,6 +325,7 @@ class ResearchRunLedger:
                 skill_trials=skill_trials,
                 skill_mode=skill_mode,
                 skill_controls=skill_controls,
+                response_issue=response_issue,
                 skill_omission=skill_omission,
                 agent_call=agent_call,
             )
@@ -506,7 +511,7 @@ def build_research_run_goal_view(
                 "action_ref": payload["action_ref"],
                 "context_refs": payload["context_refs"],
                 "skill_trial": payload.get("skill_trial"),
-                **{k: payload[k] for k in ("skill_trials", "skill_mode", "skill_controls", "skill_omission") if k in payload},
+                **{k: payload[k] for k in ("skill_trials", "skill_mode", "skill_controls", "skill_omission", "response_issue") if k in payload},
                 **({"agent_call": payload["agent_call"]} if "agent_call" in payload else {}),
             }
         )

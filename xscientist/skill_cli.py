@@ -49,6 +49,12 @@ def add_skill_commands(subparsers: Any) -> None:
     distill.add_argument("--producer", required=True)
     distill.add_argument("--parent", help="Previous Skill version object ID.")
 
+    improve = command(
+        "improve", "Propose a candidate from a verified failed activation.", writes=True
+    )
+    improve.add_argument("--version", required=True)
+    improve.add_argument("--run", required=True)
+
     contribution = command(
         "contribution",
         "Compare a full automatic composition with one or more omission runs.",
@@ -132,6 +138,8 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             parent_ref=args.parent,
             commit=not args.no_commit,
         )
+    if command == "improve":
+        return library.improve(args.version, run_id=args.run, commit=not args.no_commit)
     if command == "contribution":
         return library.contribution(
             full_run=args.full_run, ablated_runs=args.ablated_run

@@ -1732,6 +1732,10 @@ def research_payload_issues(
             core = {key: value for key, value in payload.items() if key != "step_hash"}
             if payload["step_hash"] != canonical_content_hash(core):
                 issues.append("research run step_hash mismatch")
+            if "response_issue" in payload and payload["output_hash"] != canonical_content_hash(
+                {"response_issue": payload["response_issue"]}
+            ):
+                issues.append("worker failure diagnosis hash mismatch")
             trials = payload.get("skill_trials", [])
             if len({t["skill_id"] for t in trials}) != len(trials):
                 issues.append("multiple versions of one skill in a single action")

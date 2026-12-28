@@ -30,10 +30,29 @@
         "source_run_id": {"$ref": "#/$defs/identifier"},
         "source_run_ids": {"type": "array", "minItems": 2, "maxItems": 8, "uniqueItems": true, "items": {"$ref": "#/$defs/identifier"}},
         "induction": {"$ref": "#/$defs/induction"},
+        "improvement": {
+          "type": "object", "additionalProperties": false,
+          "required": ["method", "observation_ref", "failed_step_ref", "run_id", "role", "issue"],
+          "properties": {
+            "method": {"const": "worker_contract.v1"},
+            "observation_ref": {"$ref": "#/$defs/ref"},
+            "failed_step_ref": {"$ref": "#/$defs/ref"},
+            "run_id": {"$ref": "#/$defs/identifier"},
+            "role": {"enum": ["inspector", "repair_planner"]},
+            "issue": {"enum": ["missing_fields", "unexpected_fields", "invalid_json", "private_value", "source_scope", "video_scope", "invalid_contract"]}
+          }
+        },
         "run_snapshot_hash": {"$ref": "#/$defs/hash"},
         "input_hashes": {"type": "array", "minItems": 1, "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/hash"}},
         "step_refs": {"$ref": "#/$defs/refs"},
         "action_refs": {"$ref": "#/$defs/refs"}
+      },
+      "dependentSchemas": {
+        "improvement": {"properties": {
+          "version": {"minimum": 2},
+          "parent_ref": {"$ref": "#/$defs/ref"},
+          "producer_id": {"const": "agent:skill-reviser"}
+        }}
       },
       "dependentRequired": {"source_run_ids": ["induction"], "induction": ["source_run_ids"]}
     },

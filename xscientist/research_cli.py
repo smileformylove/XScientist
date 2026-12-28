@@ -1971,6 +1971,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
         "--omit-skill", metavar="VERSION",
         help="Remove one leaf from an automatic composition for an isolated comparison."
     )
+    workflow_run.add_argument(
+        "--auto-improve", action="store_true",
+        help="Propose a new candidate after a verified single-skill worker failure.",
+    )
     add_skill_requirements(workflow_run)
     video = workflow_run.add_argument_group("bounded video review")
     video.add_argument(
@@ -4550,6 +4554,7 @@ def main(
                 skill_version=args.skill_version,
                 auto_skills=args.auto_skills,
                 omit_skill=args.omit_skill,
+                auto_improve=args.auto_improve,
                 skill_requires=parse_requirements(args.requires) if args.requires else None,
                 video_client=video_client,
                 video_model=video_model,
@@ -4580,6 +4585,10 @@ def main(
                     if usage.get("status"):
                         summary += f" status={usage['status']}"
                     print(_display_text(summary))
+                if "skill_improvement" in report:
+                    change = report["skill_improvement"]
+                    ref = change.get("version_ref") or change.get("reason_code")
+                    print(_display_text(f"Skill revision {change['status']} {ref}"))
                 print(report["terminal_step_ref"])
             return 0 if report["status"] == "completed" else 3
 

@@ -35,6 +35,7 @@ from .research_vcs import ResearchRepository
 from .skill_distill import distill_skill, distill_skills
 from .skill_evaluation import evaluate_skill_pair
 from .skill_health import measure_skill_use
+from .skill_improvement import REVISER, revise
 from .skill_lifecycle import REASON_CODES, reduce_skill_history
 
 SKILL_EVENT = "xscientist.skill-event.v1"
@@ -71,6 +72,9 @@ def _relations(row: dict) -> list[dict]:
     edge("supersedes", row["previous_ref"], "skill_event")
     if row["event"] == "version":
         edge("depends_on", row["parent_ref"], "skill_parent")
+        if "improvement" in row:
+            edge("derived_from", row["improvement"]["observation_ref"], "failure")
+            edge("derived_from", row["improvement"]["failed_step_ref"], "failed_step")
         for key in ("step", "action"):
             for ref in row[f"{key}_refs"]:
                 edge("derived_from", ref, key)
@@ -212,12 +216,21 @@ class _Snapshot(ResearchRepository):
             ):
                 raise ResearchGitError("inconsistent skill provenance")
             if event == "version":
-                derived = _derive(
-                    self,
-                    row.get("source_run_ids", row["source_run_id"]),
-                    skill_id,
-                    row["domain"],
-                )
+                if "improvement" in row:
+                    derived = revise(
+                        self, row["parent_ref"], row["improvement"]["observation_ref"]
+                    )
+                    if ("induction" in row) != ("induction" in derived):
+                        raise ResearchGitError(
+                            "revision changed its original training set"
+                        )
+                else:
+                    derived = _derive(
+                        self,
+                        row.get("source_run_ids", row["source_run_id"]),
+                        skill_id,
+                        row["domain"],
+                    )
                 text = derived.pop("markdown")
                 if (
                     row["producer_id"] != actor_id
@@ -366,6 +379,7 @@ def _summary(state: dict, ref: str) -> dict:
         "version": version["version"],
         "skill_type": version["skill_type"],
         "source_run_ids": version["source_run_ids"],
+        **({"improvement": version["improvement"]} if "improvement" in version else {}),
         "skill_artifact_hash": version["skill_artifact_hash"],
         "status": version["status"],
         "automatic_application_allowed": False,
@@ -529,6 +543,72 @@ class SkillLibrary:
                     "parent_ref": parent_ref,
                 },
                 actor_id=producer_id,
+                commit=commit,
+                markdown=text,
+            )
+
+    def improve(self, version_ref: str, *, run_id: str, commit: bool = True) -> dict:
+        """Append one candidate from a verified failure, never replace a selection."""
+        with _repository_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            parent = snapshot.version(version_ref)["payload"]
+            state = snapshot.verify(parent["skill_id"])
+            versions = state["versions"]
+            for version in versions:
+                if (
+                    version["parent_ref"] == version_ref
+                    and "improvement" in version
+                    and version["improvement"]["run_id"] == run_id
+                ):
+                    ref = version["version_ref"]
+                    snapshot.read(ref, state)
+                    return {
+                        **_summary(state, ref),
+                        "event": "version",
+                        "event_ref": ref,
+                        "commit": None,
+                    }
+            latest = versions[-1]
+            if latest["version_ref"] != version_ref or state["pending_runs"]:
+                raise ResearchGitError(
+                    "revision requires the latest version with no pending observations"
+                )
+            failure = next(
+                (
+                    item
+                    for item in latest["observations"]
+                    if item["run_id"] == run_id and item["outcome"] == "failure"
+                ),
+                None,
+            )
+            if not failure or (
+                state["current_ref"] != version_ref and not latest["health"]["retire"]
+            ):
+                raise ResearchGitError(
+                    "revision requires a recorded failure on a selected or automatically retired version"
+                )
+            # Leave room for two tests, selection, observation and withdrawal.
+            if state["remaining_events"] - state["reserved_events"] < 6:
+                raise ResearchGitError(
+                    "insufficient skill history capacity for a revision"
+                )
+            snapshot.read(version_ref, state)
+            derived = revise(snapshot, version_ref, failure["observation_ref"])
+            text = derived.pop("markdown")
+            digest = _digest(text)
+            return self._append(
+                snapshot,
+                parent["skill_id"],
+                parent["domain"],
+                "version",
+                {
+                    **derived,
+                    "skill_artifact_hash": digest,
+                    "artifact_hashes": [digest],
+                    "version": len(versions) + 1,
+                    "parent_ref": version_ref,
+                },
+                actor_id=REVISER,
                 commit=commit,
                 markdown=text,
             )

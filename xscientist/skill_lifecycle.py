@@ -56,6 +56,7 @@ def _version(row: dict, ref: str, number: int, parent: str | None) -> dict:
         "version_ref": ref,
         "version": number,
         "parent_ref": parent,
+        **({"improvement": row["improvement"]} if "improvement" in row else {}),
         "skill_artifact_hash": _field(row.get("skill_artifact_hash"), _HASH),
         "skill_type": row["skill_type"],
         "producer_id": _field(row.get("producer_id"), _ID),
@@ -185,6 +186,24 @@ def reduce_skill_history(events: list[dict]) -> dict:
         kind = row.get("event")
         if kind == "version":
             version = _version(row, ref, len(versions) + 1, parent)
+            if "improvement" in row:
+                change = row["improvement"]
+                prior = versions.get(parent)
+                if (
+                    not isinstance(change, dict)
+                    or not prior
+                    or not any(
+                        failure["observation_ref"] == change["observation_ref"]
+                        and failure["run_id"] == change["run_id"]
+                        and failure["outcome"] == "failure"
+                        and failure.get("activation_refs")
+                        and failure["activation_refs"][-1] == change["failed_step_ref"]
+                        for failure in prior["observations"]
+                    )
+                ):
+                    raise ResearchGitError(
+                        "revision requires a prior failure on its parent"
+                    )
             training = set(version["source_run_ids"])
             artifact = version["skill_artifact_hash"]
             if artifact in artifacts:
