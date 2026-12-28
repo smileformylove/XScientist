@@ -73,10 +73,13 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "ai_scientist/protocol/schemas/video_evidence.schema.json",
             "ai_scientist/protocol/schemas/video_inspection.schema.json",
             "ai_scientist/protocol/schemas/video_observation.schema.json",
+            "ai_scientist/protocol/schemas/video_replay.schema.json",
+            "ai_scientist/protocol/schemas/video_replay_grant.schema.json",
             "ai_scientist/protocol/schemas/video_text_index.schema.json",
             "ai_scientist/protocol/schemas/video_text_segments.schema.json",
             "ai_scientist/protocol/schemas/video_timeline.schema.json",
             "ai_scientist/protocol/schemas/video_workflow.schema.json",
+            "xscientist/video_alignment.py",
             "xscientist/video_catalog.py",
             "xscientist/video_cli.py",
             "xscientist/video_crops.py",
@@ -89,7 +92,9 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "xscientist/video_planning.py",
             "xscientist/video_policy_eval.py",
             "xscientist/video_region.py",
+            "xscientist/video_replay.py",
             "xscientist/video_retrieval.py",
+            "xscientist/video_seek_eval.py",
             "xscientist/video_shots.py",
             "xscientist/video_timeline.py",
             "xscientist/video_workflow.py",
@@ -223,11 +228,14 @@ from xscientist import (
 from xscientist.cli import main as cli_main
 from xscientist.research_authority import require_independent_evaluator
 from xscientist.research_workflow import research_workflow_contracts
+from xscientist.video_alignment import align_video_events
 from xscientist.video_catalog import list_video_observations
 from xscientist.video_crops import crop_video_evidence
 from xscientist.video_extractors import extract_video_ocr
 from xscientist.video_focus import event_sampling
 from xscientist.video_policy_eval import evaluate_video_policies
+from xscientist.video_replay import replay_video_run, validate_replay_report
+from xscientist.video_seek_eval import evaluate_video_seeks
 from xscientist.video_shots import extract_video_shots
 from xscientist.video_timeline import index_video_timeline
 from ai_scientist.protocol.schemas import available_schemas, load_schema
@@ -244,8 +252,12 @@ assert callable(require_independent_evaluator)
 assert all(callable(item) for item in (
     list_video_observations, crop_video_evidence, extract_video_ocr, event_sampling,
     evaluate_video_policies, extract_video_shots, index_video_timeline,
+    align_video_events, replay_video_run, validate_replay_report, evaluate_video_seeks,
 ))
 assert load_schema("video_timeline")["type"] == "object"
+assert "clock" in load_schema("research_run")["properties"]
+assert "run_snapshot_hash" in load_schema("video_replay_grant")["required"]
+assert "events" in load_schema("video_replay")["required"]
 assert "video" in research_workflow_contracts(video=True)["roles"]["judge"]["input_schema"]["required"]
 assert load_schema("manifest")["type"] == "object"
 assert "context_pack" in available_schemas()
