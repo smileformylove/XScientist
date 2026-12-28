@@ -125,6 +125,120 @@ before retrying. A verified measurement can be attached via
 `research_method_assets.record_method_outcome`. Commit it before ranking again.
 Studies that require formal admission must use their approved execution path.
 
+## Choose an experiment from training features
+
+Keep the host's method catalog and baseline fixed across sources. Split the
+data first. Store only the training partition in `training.json`, with numeric
+rows in `features` and their integer class IDs in `labels`. Run these commands
+outside the study. The CLI accepts files up to 20 MiB each.
+
+```bash
+xscientist research methods profile --training training.json --source-hash "$SOURCE_HASH" \
+  --modality video --baseline lr-v1 > profile.json
+design=(--repo ./study --domain accuracy-lr-v1 --source-hash "$SOURCE_HASH" \
+  --profile profile.json --memory conditional --budget 1 --method trees --method rbf)
+xscientist research methods rank "${design[@]}" --phase learn > plan.json
+```
+
+Use `tabular` or `text` for numeric feature rows. For `image`, keep the same
+pixel order across samples. For `video`, one row can contain a single clip's
+motion measurements in time order. For `signal`, one row can represent a
+spectrum. Ordered variation is measured within a row. Extract features in the
+host and keep related subjects, scenes and clips together when splitting.
+An action observation alone cannot stand in for labeled measurements.
+
+The profile binds the declared source and baseline to sample, feature and
+class counts, imbalance, sparsity, correlation, separation and ordered
+variation. Its hash authenticates no data collection or split procedure.
+The study stores this summary with both copies of the measurement. The
+ARA reader verifies both and the active outcome before returning the profile.
+
+| Memory | Evidence for a profiled proposal | Deployment |
+| --- | --- | --- |
+| `none` | No previous gains | Fixed baseline |
+| `global` | Same domain and baseline, all modalities | Supported leader or baseline |
+| `conditional` | Also require matching modality and similarity at least 0.65 | Supported leader or baseline |
+
+Similarity uses the exponential of the negative weighted distance between
+training summaries. This heuristic needs validation on the target cohort.
+Eligible evidence follows the gain, quality and demotion rules above.
+Inspect `retrieved`, `skipped`, `rows` and `reason`. Older measurements
+without a profile cannot vote here. Omitting the profile keeps the earlier
+ranking behavior. The older cross-domain option `--transfer` is separate.
+
+Learning can `explore`, `replicate`, `exploit` or `wait`. On a paid action
+use the selected challenger with the specified baseline, then pass the
+same design and the saved decision hash to `methods trial`. A zero budget
+or a fully demoted learning catalog stops execution. Use `--phase deploy`
+for a recommendation only. Insufficient support returns `retain_baseline`.
+
+For multiple learning sources, supply a fixed order of training profiles.
+The host callback accepts a source hash and one challenger ID. It returns
+the same paired observations described above. Each completed comparison
+costs one budget unit and adds committed evidence before the next choice.
+
+```python
+from xscientist.research_campaign import run_research_campaign
+
+def run_series(study, training_profiles, evaluate):
+    return run_research_campaign(
+        study, methods=["trees", "rbf"], domain="accuracy-lr-v1",
+        profiles=training_profiles, budget=8, quality=1.0,
+        memory="conditional", evaluate=evaluate,
+    )
+```
+
+The campaign returns the ordered trace, remaining budget and any blocked
+decision. The budget applies to one call. On errors, earlier checkpoints
+remain in the study. Inspect them before resuming with the remaining sources.
+
+## Measure transfer on unseen sources
+
+Prepare `heldout.json` as an array of training profiles for distinct withheld
+sources. Keep every test outcome sealed until all snapshots are locked.
+Save checkpoint zero before learning. Save further snapshots after adding
+new sources, with step indices increasing by one.
+
+```bash
+cohort=(--repo ./study --domain accuracy-lr-v1 --profiles heldout.json \
+  --method trees --method rbf)
+xscientist research methods snapshot "${cohort[@]}" --step 0 > cold.json
+# Run learning trials on separate sources here.
+xscientist research methods snapshot "${cohort[@]}" --step 1 > learned.json
+xscientist research methods lock --snapshot cold.json --snapshot learned.json > frozen.json
+```
+
+The snapshot checks declared experiment datasets on the current branch.
+It cannot detect external use or a differently hashed copy. Each snapshot
+compares three policies on one shared ARA history. To compare different
+data acquisition strategies, run separate studies. Keep `protocol_hash`
+from the lock in an independent record before scoring and use that value
+as `PIN`. Save raw predictions and the snapshots for audit.
+
+```bash
+xscientist research methods evaluate --protocol frozen.json --protocol-hash "$PIN" \
+  --scores scores.json > comparison.json
+```
+
+Supply exactly one score for each distinct source and method selected at
+any step. Each row in the JSON array has `source_hash`, `method`,
+`accuracy` and `replication_accuracy`. Both accuracies are fractions.
+The lower-level `lock --checkpoints` accepts an array of checkpoint objects
+with `step`, cumulative `learning_sources` and `tasks`. Each task has
+`source_hash`, `modality` and `choices` mapping the three memory modes to
+equal-length lists of method IDs. This route relies on the caller for
+provenance. One scored model per arm is the default. Multiple choices
+are averaged within source. The budget does not measure wall time.
+
+Only the final checkpoint controls the recommendation. Check primary and
+replication separately. Negative mean changes against either control or
+a negative modality mean against the fixed baseline suggest `rollback`.
+Review requires gains in every modality across at least two modalities,
+no source loss against the baseline, positive leave-one-source-out means
+and two-sided sign test p-values at most 0.05 against both controls.
+Other results return `insufficient_evidence`. Even `candidate_for_review`
+is advisory. No command rewrites history or promotes a scientific claim.
+
 ## Bring a video observation into the same study
 
 Use a [pinned action search and second review](VIDEO_ACTIONS.md) over committed

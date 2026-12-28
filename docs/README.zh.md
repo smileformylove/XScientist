@@ -223,6 +223,17 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 校验两组配对预测并记录结果。可通过 `methods cite-action` 将带帧引用的视频观察
 纳入同一研究库。观察保留未验证标记，不能直接算作科研成功。
 
+使用 [`methods profile`](RESEARCH_TRIALS.md#choose-an-experiment-from-training-features)
+从训练集生成任务画像。表格、图像像素、视频逐帧运动量和其他时序信号可沿用
+同一组实验协议。用 `rank --profile profile.json --phase learn` 决定下一次探索、
+复测或采用已有方法，用 `--phase deploy` 在证据不足时保留基线。
+批量实验可用 `run_research_campaign` 限制累计预算。
+
+通过 [`methods snapshot`](RESEARCH_TRIALS.md#measure-transfer-on-unseen-sources)
+在相同保留任务上生成无记忆、全局记忆和条件化记忆三组决策。评分前用
+`methods lock` 锁定各轮选择，再用 `methods evaluate` 分别检验初测、复测和分模态
+退化。回滚建议由研究者审查，系统不会改写研究历史。
+
 ### 对照实验的结构化判断
 
 `--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。

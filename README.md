@@ -656,6 +656,11 @@ baseline on two disjoint tests. Keep the choice, failures and gains in ARA.
 Use `research workflow run --autonomous` for evidence-based routing, and
 keep sampled video observations separate from verified conclusions.
 
+With [training profiles and transfer controls](docs/RESEARCH_TRIALS.md#choose-an-experiment-from-training-features),
+the coordinator can explore a challenger, repeat a comparison or retain the
+baseline. Compare conditional retrieval with global memory and the fixed
+baseline on the same unseen tasks. Lock choices before scoring.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or
