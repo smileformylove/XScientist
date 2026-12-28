@@ -14,6 +14,7 @@ research campaign or certify an observation as a scientific result.
 - [x] Native checkpoint retention, integrity checks and regression tests.
 - [x] Verified frame reuse, temporal frame allocation and duplicate image removal.
 - [x] Content-bound timed text indexes and offline interval retrieval.
+- [x] Local CLIP search and ordered event retrieval across sampled videos.
 - [x] Read-only inspection plans, exact frame selection and bounded execution.
 - [x] Provider-input receipts and observed execution feedback.
 
@@ -310,6 +311,95 @@ The search returns at most 16 hits within a budget of 1–8192 tokens.
 and supply the returned `observation_refs` and `event_index_refs`.
 A timed cue alone requires a visual model for the workflow. Inspect
 `skipped_for_budget` and `skipped_for_replay_limit` for omitted hits.
+
+## Search sampled frames with local CLIP
+
+Use `index-deep` and `search-deep` to find frames by visual content even
+when no caption mentions the object. Install the `video-deep` extra from
+the project root.
+
+```bash
+python -m pip install '.[video-deep]'
+```
+
+Put four regular files from the same trusted CLIP revision in
+`./models/tinyclip`. The loader reads `config.json`,
+`preprocessor_config.json`, `tokenizer.json` and a single
+`model.safetensors`. Use a real directory and copy the files themselves
+if your model cache uses symlinks. The offline tests use this
+[pinned TinyCLIP revision](https://huggingface.co/wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M/tree/a2a8c6eaa2549ad66eb7c31b85022bf58273a26c).
+The commands run on CPU using the saved frame PNGs. They do not download
+weights, send queries to a provider or decode new video frames.
+
+```bash
+CLIP=./models/tinyclip
+DEEP="$(mktemp -d)/deep.json"
+xscientist research video index-deep --asset "$ASSET_A" --asset "$ASSET_B" \
+  --model-dir "$CLIP" --out "$DEEP" --repo ./study --json
+xscientist research video search-deep "a black triangle on a white background" \
+  --index "$DEEP" --model-dir "$CLIP" --limit 3 --repo ./study --json
+xscientist research video search-deep --image ./reference.png --asset "$ASSET_B" \
+  --index "$DEEP" --model-dir "$CLIP" --repo ./study --json
+xscientist research video search-deep --evidence "$EVIDENCE_A" --timestamp "$PTS" \
+  --index "$DEEP" --model-dir "$CLIP" --repo ./study --json
+```
+
+Choose one query form. Keep text within 512 characters and the model's
+token limit. Image and frame queries follow the same input limits and
+source exclusions as `search-vectors`. Check `scores.cosine` and inspect
+the cited `frame_ref`. Even weak matches can rank first. Deep search
+compares the query with image embeddings only. It returns frame locators
+without a saved workflow observation.
+
+Keep the index private. Embeddings can reveal visual information. Save
+the build's `index_hash` separately and pass that trusted value with
+`--index-hash` to reuse embeddings. Otherwise search recomputes them.
+Both paths check the live inventory, source bytes and model identity.
+Rebuild to a new path after changing samples, model files or preprocessing
+dependencies. The frame limits above also apply to deep indexes, with
+additional caps of 1,048,576 embedding components and 32 MiB per index.
+
+## Find events in sampled video
+
+Use `search-events` with the `VECTORS` index above for visual tags, timed
+text and single-frame findings. For image and text embeddings, supply
+the `DEEP` index and its `--model-dir`. Give one query for a run of matches
+or repeat `--step` two to six times in the required order.
+
+```bash
+xscientist research video search-events "red" --index "$VECTORS" \
+  --asset "$ASSET_A" --min-samples 3 --max-gap 0.5 --repo ./study --json
+xscientist research video search-events --step "red" --step "blue" \
+  --index "$VECTORS" --start 0 --limit 3 --budget-tokens 4096 --repo ./study --json
+xscientist research video search-events --step "a red screen" --step "a blue screen" \
+  --index "$DEEP" --model-dir "$CLIP" --min-score 0.35 --repo ./study --json
+```
+
+The search scans all samples in the selected half-open interval
+`[--start, --end)` before ranking events across videos. Each event stays
+within one asset, stream and crop. Repeated evidence at the same time and
+region counts once. A sampled miss, an unresolved tie between steps or
+a gap greater than `--max-gap` (default 2 seconds) ends the run.
+
+- `--min-samples` counts distinct timestamps across the entire event
+  (1–512, default 2). Each step needs at least one sample of its own.
+- `--min-score` accepts values above 0 through 1. The default of 1 for
+  `VECTORS` requires all query terms to match within a single source.
+  The deep default is 0.25 cosine similarity. Calibrate the cutoff with
+  known matches and counterexamples for your model. The example uses 0.35.
+- The event score averages samples within each step and gives each step
+  equal weight. `--limit` (1–16, default 4) and `--budget-tokens`
+  (1–8192, default 4096) apply to the ranked results. Compare
+  `event_count`, `omitted_count` and `skipped_for_budget` before concluding
+  that no candidate matched.
+
+Read `start_seconds` and `end_seconds` as the first and last matched frame
+timestamps. Check `samples[].frame_ref`, `sources` and `step_index` to
+inspect each step. For events over 16 samples the report shows each step's
+endpoints, counts hidden samples in `omitted_sample_count` and binds the
+complete sequence with `trace_hash`. These sparse points leave the gaps
+unobserved. Inspect additional frames before claiming an onset, duration
+or uninterrupted action. Neither search inspects audio.
 
 ## Find and replay saved findings
 

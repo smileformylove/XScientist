@@ -49,6 +49,11 @@ botocore>=1.34,<2
 boto3>=1.34,<2
 huggingface-hub>=0.23,<2
 
+# Offline visual encoder
+safetensors>=0.4,<1
+tokenizers>=0.19,<1
+torch>=2.1,<3
+
 # Engineering / service extras
 build>=1.2,<2
 coverage>=7.6,<8
