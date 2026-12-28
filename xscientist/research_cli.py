@@ -2505,6 +2505,14 @@ def main(
                         f"score={item['score']:.3f}  {item['event_hash']}"
                     )
                 print(f"Events {result['event_count']}  omitted {result['omitted_count']}")
+                if "temporal" in result:
+                    timing = result["temporal"]
+                    print(
+                        f"Samples below score {result['filtered_below_min_score']}  "
+                        f"below peak cutoff {timing['filtered_below_peak']}  "
+                        f"ties {timing['filtered_ties']}  "
+                        f"sequences rejected {timing['rejected_sequences']}"
+                    )
                 if "filtered_for_margin" in result:
                     print(
                         f"Samples below score {result['filtered_below_min_score']}  "

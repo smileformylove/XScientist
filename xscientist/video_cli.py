@@ -94,7 +94,17 @@ def add_video_commands(subparsers: Any) -> None:
     events.add_argument(
         "--min-margin",
         type=float,
-        help="Required cosine lead over the next step for ordered deep queries (default 0.05, 0 disables).",
+        help="Minimum cosine lead for each sample or, with --temporal, each adjacent pair of steps (default 0.05).",
+    )
+    events.add_argument(
+        "--temporal",
+        action="store_true",
+        help="Use local score peaks and transition margins for ordered deep queries.",
+    )
+    events.add_argument(
+        "--max-peak-drop",
+        type=float,
+        help="Maximum drop from the same step's local peak with --temporal (0 to 1, default 0.05).",
     )
     for neighbors in (*indexed[1::2], events):
         neighbors.add_argument(
@@ -463,6 +473,8 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             model_dir=args.model_dir,
             min_score=args.min_score,
             min_margin=args.min_margin,
+            temporal=args.temporal,
+            max_peak_drop=args.max_peak_drop,
         )
     if args.video_command == "index-semantic":
         from .video_semantic import index_video_semantic

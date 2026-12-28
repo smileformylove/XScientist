@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -156,7 +157,19 @@ def _margin_hit(winners, choices, embeddings, margin, rejected):
     return None
 
 
-def _timelines(state, labels, embeddings, start, end, gap, minimum, margin, rejected):
+def _timelines(
+    state,
+    labels,
+    embeddings,
+    start,
+    end,
+    gap,
+    minimum,
+    margin,
+    rejected,
+    *,
+    temporal=False,
+):
     """Resolve all steps at every PTS before applying any event limit."""
     frames = [
         row
@@ -197,16 +210,72 @@ def _timelines(state, labels, embeddings, start, end, gap, minimum, margin, reje
             (label, hit) for label, (rank, hit) in choices.items() if rank == best
         ]
         # A single ambiguous cue such as "red and blue" cannot establish order.
-        if margin:
+        if margin or temporal:
+            # Keep strict winners until both sides of a transition are known.
             timelines[roi][timestamp] = _margin_hit(
-                winners, choices, embeddings, margin, rejected
+                winners, choices, embeddings, 0 if temporal else margin, rejected
             )
         else:
             timelines[roi][timestamp] = winners[0] if len(winners) == 1 else None
     return timelines
 
 
-def _sequences(timeline, labels, gap, minimum):
+def _filter_peaks(timeline, gap, drop, rejected):
+    """Compare strict winners of the same step in one sampled time block.
+
+    The timeline already represents one scoped stream and ROI. Misses still
+    split events, but only a sampling gap starts a fresh comparison block.
+    """
+    blocks = []
+    previous = None
+    for stamp, hit in timeline.items():
+        if previous is None or _gap(previous, stamp) > gap:
+            blocks.append([])
+        if hit:
+            blocks[-1].append((stamp, *hit))
+        previous = stamp
+    for block in blocks:
+        peaks = {}
+        for _, label, sample in block:
+            if label not in peaks or sample["score"] > peaks[label]["score"]:
+                peaks[label] = sample
+        for stamp, label, sample in block:
+            peak = peaks[label]
+            distance = _gap(sample["score"], peak["score"])
+            if distance > drop:
+                timeline[stamp] = None
+                rejected["peak"] += 1
+            else:
+                sample["sources"]["embedding"].update(
+                    peak_score=peak["score"],
+                    peak_frame_ref=peak["frame_ref"],
+                    peak_drop=distance,
+                )
+
+
+def _transition_margins(groups):
+    # Give both phases the same weight even when one was sampled more often.
+    leads = [
+        sum(Decimal(str(s["sources"]["embedding"]["margin"])) for s in group)
+        / len(group)
+        for group in groups
+    ]
+    return {
+        "step_margins": list(map(float, leads)),
+        "transition_margins": [float((a + b) / 2) for a, b in zip(leads, leads[1:])],
+    }
+
+
+def _accept_transitions(groups, *, margin, rejected):
+    transitions = _transition_margins(groups)["transition_margins"]
+    failed = sum(value < margin for value in transitions)
+    if failed:
+        rejected["transitions"] += failed
+        rejected["sequences"] += 1
+    return not failed
+
+
+def _sequences(timeline, labels, gap, minimum, *, accept=None):
     """Match adjacent, maximal runs. Do not reuse an endpoint in another event."""
     runs = []
     previous = None
@@ -225,14 +294,14 @@ def _sequences(timeline, labels, gap, minimum):
         window = runs[i : i + n]
         if [key for key, _ in window] == labels:
             groups = [samples for _, samples in window]
-            if sum(map(len, groups)) >= minimum:
+            if sum(map(len, groups)) >= minimum and (accept is None or accept(groups)):
                 yield groups
                 i += n
                 continue
         i += 1
 
 
-def _event(state, roi, groups, commitment):
+def _event(state, roi, groups, commitment, *, temporal_margin=None):
     samples = [
         {"step_index": step, **row}
         for step, group in enumerate(groups)
@@ -268,6 +337,14 @@ def _event(state, roi, groups, commitment):
         "omitted_sample_count": len(samples) - len(shown),
         "trace_hash": digest(samples),
     }
+    if temporal_margin is not None:
+        result["temporal"] = {
+            **_transition_margins(groups),
+            "weak_sample_count": sum(
+                hit["sources"]["embedding"]["margin"] < temporal_margin
+                for hit in samples
+            ),
+        }
     return {**result, "event_hash": digest(result)}
 
 
@@ -285,6 +362,8 @@ def search_video_events(
     min_samples: int = 2,
     min_score: float | None = None,
     min_margin: float | None = None,
+    temporal: bool = False,
+    max_peak_drop: float | None = None,
     limit: int = 4,
     budget_tokens: int = 4096,
     model_dir: str | Path | None = None,
@@ -297,6 +376,8 @@ def search_video_events(
     A local deep index uses raw cosine scores in place of lexical features.
     Ordered deep queries default to a 0.05 gap over the strongest competing
     step. Set min_margin=0 to restore the earlier score-only selection.
+    With temporal=True, min_margin applies to each adjacent pair of steps.
+    Keep samples within max_peak_drop of their step's strongest local win.
     """
     selected = _ids(asset_ids, required=False)
     if model_dir is not None and encoder is not None:
@@ -304,6 +385,17 @@ def search_video_events(
     deep = model_dir is not None or encoder is not None
     labels, commitment = _queries(query, steps, deep)
     ordered_deep = deep and len(labels) > 1
+    if type(temporal) is not bool or (temporal and not ordered_deep):
+        raise ResearchGitError("temporal scoring requires ordered deep video steps")
+    if max_peak_drop is not None and (
+        not temporal
+        or type(max_peak_drop) not in (int, float)
+        or not 0 <= max_peak_drop <= 1
+    ):
+        raise ResearchGitError(
+            "peak drop requires temporal scoring and a value from 0 to 1"
+        )
+    drop = 0.05 if max_peak_drop is None else float(max_peak_drop)
     if min_margin is None:
         min_margin = 0.05 if ordered_deep else 0.0
     if type(min_margin) not in (float, int) or not 0 <= min_margin <= 2:
@@ -360,14 +452,40 @@ def search_video_events(
             }
         events = []
         rejected = Counter()
+        accept = (
+            partial(_accept_transitions, margin=margin, rejected=rejected)
+            if temporal
+            else None
+        )
         for asset in assets:
             state = states[asset]
             timelines = _timelines(
-                state, labels, embeddings, start, end, gap, minimum, margin, rejected
+                state,
+                labels,
+                embeddings,
+                start,
+                end,
+                gap,
+                minimum,
+                margin,
+                rejected,
+                temporal=temporal,
             )
             for roi, timeline in timelines.items():
-                for groups in _sequences(timeline, labels, gap, min_samples):
-                    events.append(_event(state, roi, groups, commitment))
+                if temporal:
+                    _filter_peaks(timeline, gap, drop, rejected)
+                for groups in _sequences(
+                    timeline, labels, gap, min_samples, accept=accept
+                ):
+                    events.append(
+                        _event(
+                            state,
+                            roi,
+                            groups,
+                            commitment,
+                            temporal_margin=margin if temporal else None,
+                        )
+                    )
 
     events.sort(
         key=lambda e: (
@@ -420,7 +538,25 @@ def search_video_events(
             "unverified. Cosine cutoffs require calibration for the selected model."
         ),
     }
-    if margin:
+    if temporal:
+        report.update(
+            min_margin=margin,
+            filtered_below_min_score=rejected["score"],
+            temporal={
+                "strategy": "local_peaks_and_transition_margins",
+                "max_peak_drop": drop,
+                "filtered_below_peak": rejected["peak"],
+                "filtered_ties": rejected["margin"],
+                "rejected_sequences": rejected["sequences"],
+                "rejected_transitions": rejected["transitions"],
+            },
+        )
+        report["limitations"] += (
+            " Peak references can lie outside the matched event, within the same "
+            "sampling block. Stronger occurrences can suppress weaker repeats. "
+            "Each adjacent pair must meet the minimum mean lead, with equal weight per step."
+        )
+    elif margin:
         report.update(
             min_margin=margin,
             filtered_for_margin=rejected["margin"],
