@@ -51,6 +51,14 @@ def add_video_commands(subparsers: Any) -> None:
             "--timestamp", type=float, help="Exact sample time in seconds."
         )
         if suffix == "deep":
+            vectors.add_argument(
+                "--previous-index",
+                help="Reuse embeddings from a trusted prior build. List every desired asset with --asset.",
+            )
+            vectors.add_argument(
+                "--previous-index-hash",
+                help="Trusted SHA-256 from the prior build, required with --previous-index.",
+            )
             neighbors.add_argument(
                 "--hybrid",
                 action="store_true",
@@ -400,7 +408,12 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             from .video_deep import index_video_deep
 
             return index_video_deep(
-                args.repo, args.asset, out=args.out, model_dir=args.model_dir
+                args.repo,
+                args.asset,
+                out=args.out,
+                model_dir=args.model_dir,
+                previous_index=args.previous_index,
+                previous_index_hash=args.previous_index_hash,
             )
         from .video_vectors import index_video_vectors
 

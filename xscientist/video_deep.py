@@ -373,8 +373,12 @@ def _hybrid_scores(cosine, reference, candidate):
     return combined, scores
 
 
-def _snapshot(repo, ids, artifacts, encoder, cached=None, *, thumbnails=None):
+def _snapshot(
+    repo, ids, artifacts, encoder, cached=None, *, thumbnails=None, previous=None
+):
     metadata = _metadata(encoder)
+    if previous is not None and any(previous[k] != v for k, v in metadata.items()):
+        raise ResearchGitError("video encoder space or preprocessing mismatch")
     vectors = {}
 
     def add(digest, image):
@@ -384,7 +388,10 @@ def _snapshot(repo, ids, artifacts, encoder, cached=None, *, thumbnails=None):
             )
         if thumbnails is not None:
             thumbnails[digest] = _thumbnail(image)
-        if cached is None:
+        if previous is not None and digest in previous["vectors"]:
+            # A refresh may miss. Pinned searches below must still fail on a miss.
+            vectors[digest] = previous["vectors"][digest]
+        elif cached is None:
             vectors[digest] = _encode(encoder, image)
         else:
             try:
@@ -401,31 +408,7 @@ def _snapshot(repo, ids, artifacts, encoder, cached=None, *, thumbnails=None):
     return live, states
 
 
-def index_video_deep(
-    repo: str | Path,
-    asset_ids: Sequence[str],
-    *,
-    out: str | Path,
-    model_dir: str | Path | None = None,
-    encoder: VideoEncoder | None = None,
-) -> dict[str, Any]:
-    """Encode each distinct PNG once. Keep embeddings only in the private file."""
-    ids = _ids(asset_ids, required=True)
-    active = _encoder(model_dir, encoder)
-    repository = ResearchRepository(repo)
-    with _repository_read_lock(repository.path):
-        live, _ = _snapshot(repository, ids, _VideoArtifacts(repository), active)
-        data = canonical_json_bytes(live)
-        if len(data) > _MAX_INDEX:
-            raise ResearchGitError("video deep index exceeds 32 MiB")
-        _write_new(repository, out, data)
-    return {
-        **{k: v for k, v in live.items() if k != "vectors"},
-        "index_hash": _digest(data),
-    }
-
-
-def _load(repo, artifacts, path, pin, *, model_dir=None, encoder=None, thumbnails=None):
+def _read_index(path, pin):
     try:
         data = read_bounded_regular_file(path, maximum=_MAX_INDEX, label="deep_index")
         digest = _digest(data)
@@ -438,6 +421,154 @@ def _load(repo, artifacts, path, pin, *, model_dir=None, encoder=None, thumbnail
         )
     except (ValueError, KeyError, OSError, TypeError, RecursionError):
         raise ResearchGitError("invalid or unavailable video deep index") from None
+    return stored, ids, data, digest
+
+
+def _previous_index(path, pin, metadata):
+    """Check the entire pinned v1 cache, even entries about to be dropped.
+
+    Changes to the asset set or its evidence are expected. The trusted build
+    hash binds the old vectors to PNG digests. No old locator is carried over.
+    """
+    old, ids, data, _ = _read_index(path, pin)
+    if any(old.get(k) != v for k, v in metadata.items()):
+        raise ResearchGitError("video encoder space or preprocessing mismatch")
+    try:
+        counts = {
+            "asset_count": (len(ids), len(ids)),
+            "frame_count": (len(ids), min(512 * len(ids), 2048)),
+            "vector_count": (len(old["vectors"]), len(old["vectors"])),
+            "text_segment_count": (0, 8192),
+            "observation_count": (0, 128),
+        }
+        _check(
+            set(old)
+            == {
+                "protocol_kind",
+                "time_origin",
+                "asset_ids",
+                "assets",
+                "vectors",
+                *metadata,
+                *counts,
+            }
+            and old["asset_ids"] == ids
+            and old["time_origin"] == TIME_ORIGIN
+            and isinstance(old["assets"], dict)
+            and set(old["assets"]) == set(ids)
+        )
+        for key, (lower, upper) in counts.items():
+            _check(type(old[key]) is int and lower <= old[key] <= upper)
+        dims = metadata["dimensions"]
+        _check(1 <= old["vector_count"] <= old["frame_count"])
+        _check(old["vector_count"] * dims <= _MAX_COMPONENTS)
+        streams = set()
+        for item in old["assets"].values():
+            _check(
+                isinstance(item, dict)
+                and set(item)
+                == {
+                    "source_content_hash",
+                    "snapshot_hash",
+                    "stream_index",
+                    "duration_seconds",
+                }
+                and _HASH.fullmatch(item["source_content_hash"])
+                and _HASH.fullmatch(item["snapshot_hash"])
+                and type(item["stream_index"]) is int
+                and item["stream_index"] >= 0
+                and type(item["duration_seconds"]) in (int, float)
+                and item["duration_seconds"] > 0
+            )
+            streams.add((item["source_content_hash"], item["stream_index"]))
+        _check(len(streams) == len(ids))
+        for key, vector in old["vectors"].items():
+            _check(_HASH.fullmatch(key))
+            _normal(vector, dims, cached=True)
+        _check(canonical_json_bytes(old) == data)
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        raise ResearchGitError("invalid previous video deep index") from None
+    return old
+
+
+def _refresh_stats(previous, pin, live, states):
+    before, after = previous["assets"], live["assets"]
+    retained = before.keys() & after.keys()
+    unchanged = {key for key in retained if before[key] == after[key]}
+    for key in retained:
+        for field in ("source_content_hash", "duration_seconds", "stream_index"):
+            if before[key][field] != after[key][field]:
+                raise ResearchGitError("previous video deep index source mismatch")
+    old, new = previous["vectors"], live["vectors"]
+    if (before == after and previous != live) or any(
+        row["frame_ref"]["artifact_hash"] not in old
+        for asset_id in unchanged
+        for row in states[asset_id].frames
+    ):
+        raise ResearchGitError("inconsistent previous video deep index inventory")
+    return {
+        "previous_index_hash": pin,
+        "added_assets": len(after.keys() - before.keys()),
+        "removed_assets": len(before.keys() - after.keys()),
+        "changed_assets": len(retained - unchanged),
+        "unchanged_assets": len(unchanged),
+        "reused_vectors": len(old.keys() & new.keys()),
+        "encoded_vectors": len(new.keys() - old.keys()),
+        "dropped_vectors": len(old.keys() - new.keys()),
+    }
+
+
+def index_video_deep(
+    repo: str | Path,
+    asset_ids: Sequence[str],
+    *,
+    out: str | Path,
+    model_dir: str | Path | None = None,
+    encoder: VideoEncoder | None = None,
+    previous_index: str | Path | None = None,
+    previous_index_hash: str | None = None,
+) -> dict[str, Any]:
+    """Build the complete requested asset set in a new private file.
+
+    To refresh, provide a trusted previous build's hash and file together.
+    Only embeddings for identical, reverified PNGs in the same space are reused.
+    """
+    ids = _ids(asset_ids, required=True)
+    if (previous_index is None) != (previous_index_hash is None) or (
+        previous_index_hash is not None
+        and (
+            not isinstance(previous_index_hash, str)
+            or not _HASH.fullmatch(previous_index_hash)
+        )
+    ):
+        raise ResearchGitError(
+            "provide the previous index and its trusted SHA-256 hash together"
+        )
+    active = _encoder(model_dir, encoder)
+    previous = (
+        _previous_index(previous_index, previous_index_hash, _metadata(active))
+        if previous_index is not None
+        else None
+    )
+    repository = ResearchRepository(repo)
+    with _repository_read_lock(repository.path):
+        live, states = _snapshot(
+            repository, ids, _VideoArtifacts(repository), active, previous=previous
+        )
+        report = {k: v for k, v in live.items() if k != "vectors"}
+        if previous is not None:
+            report["incremental"] = _refresh_stats(
+                previous, previous_index_hash, live, states
+            )
+        data = canonical_json_bytes(live)
+        if len(data) > _MAX_INDEX:
+            raise ResearchGitError("video deep index exceeds 32 MiB")
+        _write_new(repository, out, data)
+    return {**report, "index_hash": _digest(data)}
+
+
+def _load(repo, artifacts, path, pin, *, model_dir=None, encoder=None, thumbnails=None):
+    stored, ids, data, digest = _read_index(path, pin)
     active = _encoder(model_dir, encoder)
     if any(stored.get(k) != v for k, v in _metadata(active).items()):
         raise ResearchGitError("video encoder space or preprocessing mismatch")

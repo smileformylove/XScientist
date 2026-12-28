@@ -2483,6 +2483,12 @@ def main(
                     f"assets={result['asset_count']}  frames={result['frame_count']}  "
                     f"vectors={result['vector_count']}"
                 )
+                if "incremental" in result:
+                    delta = result["incremental"]
+                    print(
+                        f"Vectors reused {delta['reused_vectors']}  "
+                        f"encoded {delta['encoded_vectors']}  dropped {delta['dropped_vectors']}"
+                    )
                 print(f"Index hash  {result['index_hash']}")
             elif args.video_command == "index-semantic":
                 print(
