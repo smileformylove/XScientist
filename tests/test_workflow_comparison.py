@@ -483,6 +483,11 @@ def test_judge_repair_keeps_the_failure_and_pins_skill_attribution(tmp_path):
                 "summary": "Inspected.",
                 "observations": [{"statement": "Matched.", "source_ids": [source]}],
                 "gaps": [],
+                "handoff": {
+                    "next_role": "judge",
+                    "reason": "Add a new significance requirement.",
+                    "missing_inputs": [],
+                },
             }
         if "measurement_repair" in req:
             return _judgment(req["measurement"])
@@ -506,6 +511,14 @@ def test_judge_repair_keeps_the_failure_and_pins_skill_attribution(tmp_path):
     assert usage["event_ref"] and usage["outcome"] == "inconclusive"
     assert library.history("calibrate")["pending_runs"] == []
     first, correction = seen[3:5]
+    assert "Add a new significance requirement" in json.dumps(seen[2]["recent"])
+    assert first["recent"] == correction["recent"] == []
+    assert "Add a new significance requirement" not in json.dumps(first)
+    contract = research_workflow_contracts(compare_accuracy=True)["roles"]["judge"]
+    assert not contract["history_roles"]
+    assert not Draft202012Validator(contract["input_schema"]).is_valid(
+        {**first, "recent": seen[2]["recent"]}
+    )
     assert correction["measurement_repair"]["issue"] == "missing_fields"
     hint = correction["measurement_repair"]["instruction"]
     assert "top-level source_ids" in hint and "omit comparison" in hint
@@ -625,7 +638,16 @@ def test_scoped_assignment_and_lossless_local_repair(study):
     }
     rows = ResearchRunLedger(repo).history("placed")
     stored = next(r["payload"] for r in rows if r["object_id"] == judge["step_ref"])
-    assert stored["agent_call"]["field_repair"] == judge["field_repair"]
+    assert stored["field_repair"] == judge["field_repair"]
+    assert stored["input_hash"] == digest(
+        {"agent_call": stored["agent_call"], "request": seen[1]}
+    )
+    assert stored["output_hash"] == digest(judge["result"])
+    run_schema = schema_validator("research_run")
+    assert not run_schema.is_valid({**stored, "status": "failed"})
+    assert not run_schema.is_valid(
+        {**stored, "agent_call": {**stored["agent_call"], "role": "coordinator"}}
+    )
     assert seen[-1]["recent"][0]["result"] == _judgment(seen[1]["measurement"])
     schema = research_workflow_contracts(compare_accuracy=True)["roles"]["judge"][
         "output_schema"

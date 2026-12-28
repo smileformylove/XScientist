@@ -217,6 +217,9 @@ def research_workflow_contracts(
         strict_judge = compare_accuracy and name == "judge"
         if strict_judge:
             request_schema["required"].append("measurement")
+            # An independent measured review uses the pinned sources directly.
+            # An inspector's prose must not introduce a second assignment.
+            properties["recent"]["maxItems"] = 0
         else:
             properties.pop("measurement")
             properties.pop("measurement_repair")
@@ -286,7 +289,7 @@ def research_workflow_contracts(
             "prompt_hash": canonical_content_hash(prompt),
             "context_intent": role.intent,
             "context_budget_tokens": role.budget,
-            "history_roles": list(role.history_roles),
+            "history_roles": [] if strict_judge else list(role.history_roles),
         }
         if use_skill or automatic:
             body["skill_context_budget_tokens"] = _SKILL_BUDGET
@@ -832,9 +835,6 @@ class _Workflow:
             action_ref = action["object_id"]
 
         step_type = _ROLES[role].step_type
-        if field_repair and output is not None:
-            # Do not mutate the input hashed before inference.
-            agent_call = {**agent_call, "field_repair": field_repair}
         if role == "coordinator" and output and output["action"] == "delegate":
             step_type = "delegate"
         receipt = self.ledger.append(
@@ -845,6 +845,7 @@ class _Workflow:
             call_input,
             output_value=recorded_output,
             workflow_decision=decision,
+            field_repair=field_repair if field_repair and output is not None else None,
             response_issue=response_issue,
             action_ref=action_ref,
             context_refs=context_refs,

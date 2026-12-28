@@ -43,27 +43,24 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["role", "contract_hash", "prompt_hash", "context_hash"],
-      "dependentSchemas": {
-        "repair_of": {"properties": {"role": {"enum": ["coordinator", "judge"]}}},
-        "field_repair": {"properties": {"role": {"const": "judge"}}}
-      },
+      "dependentSchemas": {"repair_of": {"properties": {"role": {"enum": ["coordinator", "judge"]}}}},
       "properties": {
         "role": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
         "contract_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "prompt_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "context_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "repair_of": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$", "description": "Prior rejected workflow step for one bounded correction."},
-        "field_repair": {
-          "type": "object", "additionalProperties": false, "required": ["original_hash", "moved_into_comparison"],
-          "properties": {
-            "original_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-            "moved_into_comparison": {
-              "type": "array", "minItems": 1, "uniqueItems": true,
-              "items": {"enum": ["source_id", "candidate", "baseline", "difference", "unit", "difference_unit", "direction", "inference", "p_value"]}
-            }
-          }
-        },
         "handoff_step_refs": {"type": "array", "maxItems": 3, "uniqueItems": true, "items": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"}}
+      }
+    },
+    "field_repair": {
+      "type": "object", "additionalProperties": false, "required": ["original_hash", "moved_into_comparison"],
+      "properties": {
+        "original_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "moved_into_comparison": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"enum": ["source_id", "candidate", "baseline", "difference", "unit", "difference_unit", "direction", "inference", "p_value"]}
+        }
       }
     },
     "skill_mode": {"enum": ["trial", "selected", "automatic"]},
@@ -129,6 +126,15 @@
   },
   "dependentRequired": {"skill_omission": ["skill_controls"]},
   "dependentSchemas": {
+    "field_repair": {
+      "required": ["agent_call"],
+      "properties": {
+        "step_type": {"const": "judge"}, "status": {"const": "completed"},
+        "action_ref": {"type": "string"}, "output_hash": {"type": "string"},
+        "agent_call": {"properties": {"role": {"const": "judge"}}},
+        "workflow_decision": {"properties": {"decision": {"const": "sufficient"}}}
+      }
+    },
     "workflow_decision": {
       "required": ["agent_call"],
       "properties": {"action_ref": {"type": "string"}, "status": {"const": "completed"}},
