@@ -742,8 +742,9 @@ class SkillLibrary:
         responder_id: str,
         out: str | Path,
         blocks: int = 4,
+        task: str = "prediction-choice",
     ) -> dict:
-        """Randomize Skill access in paired decisions on a frozen comparison."""
+        """Test Skill access during prediction choice or blinded metric review."""
         from .skill_causal import evaluate_skill_causal
 
         return evaluate_skill_causal(
@@ -754,10 +755,11 @@ class SkillLibrary:
             responder_id=responder_id,
             out=out,
             blocks=blocks,
+            task=task,
         )
 
     def replay_causal(self, *, receipt: str | Path, receipt_hash: str) -> dict:
-        """Verify a private prediction-choice receipt without invoking a model."""
+        """Verify a private causal receipt without invoking a model."""
         from .skill_causal import replay_skill_causal
 
         return replay_skill_causal(

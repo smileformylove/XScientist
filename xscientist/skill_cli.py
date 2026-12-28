@@ -84,12 +84,19 @@ def add_skill_commands(subparsers: Any) -> None:
     revise.add_argument("--version", required=True)
     causal = command(
         "causal",
-        "Randomize Skill access in prediction choices. Sends frozen numeric predictions "
-        "and advisory Skill text to the selected model in two calls per block.",
+        "Randomize Skill access in paired calls. Sends numerical predictions or "
+        "aggregate metrics and draft results to the selected model. Only treatment "
+        "calls include verified Skill text.",
     )
     causal.add_argument("--version", required=True)
     causal.add_argument("--attempt", required=True)
     causal.add_argument("--model", required=True)
+    causal.add_argument(
+        "--task",
+        choices=("prediction-choice", "metric-audit"),
+        default="prediction-choice",
+        help="Review controlled reporting errors with metric-audit (at least 8 rows per block).",
+    )
     causal.add_argument("--blocks", type=int, default=4)
     causal.add_argument("--out", required=True, help="New private JSONL receipt file.")
     replay = command("causal-replay", "Verify and rescore a pinned receipt offline.")
@@ -223,6 +230,7 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             responder=_workflow_model_responder(args.model),
             responder_id=args.model,
             blocks=args.blocks,
+            task=args.task,
             out=args.out,
         )
     if command == "causal-replay":

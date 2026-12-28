@@ -22,6 +22,7 @@ from ai_scientist.protocol.canonical_json import (
 )
 from ai_scientist.utils.safe_files import read_bounded_regular_file
 
+from . import skill_metric_audit as audit
 from .private_output import private_output
 from .research_dag import _strict_json_bytes
 from .research_git import ResearchGitError, _head, _repository_read_lock
@@ -122,10 +123,12 @@ def _size(source, blocks):
     return min(len(source.labels), blocks * _MAX_ROWS_PER_BLOCK)
 
 
-def _randomize(source, blocks):
+def _randomize(source, blocks, *, task="prediction-choice"):
     size = _size(source, blocks)
     rng = secrets.SystemRandom()
+    _require(task in ("prediction-choice", "metric-audit"), "unknown causal task")
     return {
+        **({"issues": audit.allocate(blocks, rng)} if task == "metric-audit" else {}),
         "rows": rng.sample(range(len(source.labels)), size),
         "skill_first": [bool(rng.getrandbits(1)) for _ in range(blocks)],
     }
@@ -145,16 +148,28 @@ def _design(source, model_hash, allocation):
     _require(
         isinstance(model_hash, str) and re.fullmatch("sha256:[a-f0-9]{64}", model_hash)
     )
+    reviewing = "issues" in allocation
+    if reviewing:
+        audit.validate_assignment(allocation["issues"], len(rows), blocks)
+    _require(
+        set(allocation)
+        == ({"rows", "skill_first", "issues"} if reviewing else {"rows", "skill_first"})
+    )
     manifest, calls = [], []
     for block, reverse in enumerate(first):
         indices = rows[block::blocks]
-        inputs = {
-            "metric": source.pins["metric"],
-            "direction": source.pins["direction"],
-            "rows": [
-                {key: source.predictions[key][i] for key in _OPTIONS} for i in indices
-            ],
-        }
+        inputs = (
+            audit.audit_input(source, indices, allocation["issues"][block])
+            if reviewing
+            else {
+                "metric": source.pins["metric"],
+                "direction": source.pins["direction"],
+                "rows": [
+                    {key: source.predictions[key][i] for key in _OPTIONS}
+                    for i in indices
+                ],
+            }
+        )
         for arm in reversed(_ARMS) if reverse else _ARMS:
             request = {
                 **inputs,
@@ -163,11 +178,11 @@ def _design(source, model_hash, allocation):
             manifest.append({"block": block, "arm": arm, "input_hash": digest(request)})
             calls.append(request)
     return {
-        "protocol_kind": _PROTOCOL,
+        "protocol_kind": audit.PROTOCOL if reviewing else _PROTOCOL,
         **source.pins,
         "model_hash": model_hash,
-        "prompt_hash": digest(_PROMPT),
-        "assignment": {"rows": rows, "skill_first": first},
+        "prompt_hash": digest(audit.PROMPT if reviewing else _PROMPT),
+        "assignment": allocation,
         "calls": manifest,
     }, calls
 
@@ -184,11 +199,12 @@ def _validate(value, size):
 
 
 def _run(responder, request):
-    size = len(request["rows"])
+    reviewing = "draft" in request
+    prompt = audit.PROMPT if reviewing else _PROMPT
     try:
         # Isolate even mutable SDK requests from all subsequent arms.
         value = responder(
-            "inspector", _PROMPT, _strict_json_bytes(canonical_json_bytes(request))
+            "inspector", prompt, _strict_json_bytes(canonical_json_bytes(request))
         )
     except Exception:
         return {"missing": "provider_error"}
@@ -196,7 +212,11 @@ def _run(responder, request):
         if isinstance(value, str):
             _require(len(value) <= 4096)
             value = _strict_json_bytes(value.encode("utf-8"))
-        return _validate(value, size)
+        return (
+            audit.verdict(value)
+            if reviewing
+            else _validate(value, len(request["rows"]))
+        )
     except (ResearchGitError, ValueError, RecursionError, TypeError):
         return {"missing": "invalid_response"}
 
@@ -232,6 +252,12 @@ def _report(source, plan, responses):
     blocks = len(allocation["skill_first"])
     direction = 1 if source.pins["direction"] == "higher_is_better" else -1
     scores = [{} for _ in range(blocks)]
+    issues = allocation.get("issues")
+    decisions = {arm: [None] * blocks for arm in _ARMS}
+    if issues is not None:
+        direction = (
+            1  # More correctly audited reports is better for every source metric.
+        )
     missing = []
     for call, response in zip(plan["calls"], responses):
         block, arm = call["block"], call["arm"]
@@ -240,6 +266,11 @@ def _report(source, plan, responses):
             missing.append(
                 {"block": block, "arm": arm, "reason_code": response["missing"]}
             )
+            continue
+        if issues is not None:
+            observed = audit.verdict(response)["issue"]
+            decisions[arm][block] = observed
+            scores[block][arm] = int(observed == issues[block])
             continue
         choices = _validate(response, len(indices))["choices"]
         scores[block][arm] = _score(
@@ -250,8 +281,8 @@ def _report(source, plan, responses):
     deltas = [
         direction * (row["skill"] - row["control"]) for row in scores if len(row) == 2
     ]
-    return {
-        "protocol_kind": _PROTOCOL,
+    report = {
+        "protocol_kind": plan["protocol_kind"],
         **source.pins,
         "model_hash": plan["model_hash"],
         "plan_hash": digest(plan),
@@ -272,6 +303,25 @@ def _report(source, plan, responses):
             "These results cannot explain the original training result or authorize a skill change."
         ),
     }
+    if issues is not None:
+        report.update(
+            estimand="skill_effect_on_metric_audit_accuracy",
+            effect_unit="fraction_of_drafts_correctly_audited",
+            clean_drafts=issues.count("none"),
+            planted_errors=blocks - issues.count("none"),
+            audit=(
+                None
+                if missing
+                else {arm: audit.diagnostics(issues, decisions[arm]) for arm in _ARMS}
+            ),
+            limitations=(
+                "Paired review of aggregate measurements with controlled reporting errors. "
+                "This tests error localization and acceptance of clean drafts, not training gains. "
+                "The exploratory p-value assumes fresh calls, no carryover and no selective reporting. "
+                "It is unadjusted for repeated testing. No automatic promotion or retirement."
+            ),
+        )
+    return report
 
 
 def _append(output, record):
@@ -289,6 +339,7 @@ def evaluate_skill_causal(
     responder_id: str,
     out: str | Path,
     blocks: int = 4,
+    task: str = "prediction-choice",
 ) -> dict:
     """Write the randomized plan before either exposure. Use fresh stateless calls."""
     _require(
@@ -298,7 +349,9 @@ def evaluate_skill_causal(
         "a named stateless responder is required",
     )
     source = _source(repository, version_ref, attempt_ref)
-    plan, calls = _design(source, digest(responder_id), _randomize(source, blocks))
+    plan, calls = _design(
+        source, digest(responder_id), _randomize(source, blocks, task=task)
+    )
     responses = []
     with private_output(repository, out) as output:
         _append(output, plan)
