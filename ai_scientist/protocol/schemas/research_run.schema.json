@@ -64,6 +64,7 @@
     "skill_controls": {
       "type": "object", "additionalProperties": false,
       "required": ["base_hash", "responder_bound", "versions", "requires"],
+      "dependentRequired": {"dependency_hash": ["role_requires"], "role_requires": ["dependency_hash"]},
       "properties": {
         "base_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "responder_bound": {"type": "boolean"},
@@ -72,6 +73,14 @@
           "properties": {
             "inspector": {"$ref": "#/$defs/versions"},
             "repair_planner": {"$ref": "#/$defs/versions"}
+          }
+        },
+        "dependency_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "role_requires": {
+          "type": "object", "additionalProperties": false, "required": ["inspector", "repair_planner"],
+          "properties": {
+            "inspector": {"$ref": "#/properties/skill_controls/properties/requires"},
+            "repair_planner": {"$ref": "#/properties/skill_controls/properties/requires"}
           }
         },
         "requires": {

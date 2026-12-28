@@ -106,6 +106,41 @@ def test_omission_keeps_a_hash_bound_topological_plan(tmp_path):
     assert row["skill_omission"] == second
     assert not research_payload_issues("research_run", row)
 
+    learned = {
+        **controls,
+        "requires": {},
+        "dependency_hash": canonical_content_hash("observed studies"),
+        "role_requires": {"inspector": {second: [first]}, "repair_planner": {}},
+    }
+    for graph, omission, valid in (
+        (learned, second, True),
+        (learned, first, False),
+        (dict(learned, requires=controls["requires"]), second, False),
+        (
+            dict(
+                learned,
+                role_requires={"inspector": {first: [second]}, "repair_planner": {}},
+            ),
+            second,
+            False,
+        ),
+        (
+            dict(
+                learned,
+                role_requires={"inspector": {}, "repair_planner": {second: [first]}},
+            ),
+            second,
+            False,
+        ),
+        ({k: v for k, v in learned.items() if k != "dependency_hash"}, second, False),
+        ({k: v for k, v in learned.items() if k != "role_requires"}, second, False),
+    ):
+        candidate = dict(row, skill_controls=graph, skill_omission=omission)
+        candidate["output_hash"] = canonical_content_hash({**output, "controls": graph})
+        candidate.pop("step_hash")
+        candidate["step_hash"] = canonical_content_hash(candidate)
+        assert (not research_payload_issues("research_run", candidate)) == valid
+
     for change in (
         {"skill_omission": first},
         {"skill_omission": "rso-" + "f" * 16},

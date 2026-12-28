@@ -1754,14 +1754,22 @@ def research_payload_issues(
                                  "xscientist.research-agent-workflow.video.v1")
                 }:
                     issues.append("skill composition controls hash mismatch")
-                if set(requires) - set().union(*roles) or any(
-                    not set(requires.get(ref, ())).issubset(order[:index])
-                    for order in roles for index, ref in enumerate(order)
-                ):
+                per_role = controls.get("role_requires", {})
+                if per_role and requires:
+                    issues.append("role-specific prerequisites cannot include a global graph")
+                if set(requires) - set().union(*roles):
                     issues.append("missing or unordered skill prerequisite")
+                for role, order in controls["versions"].items():
+                    graph = per_role.get(role, requires)
+                    if (per_role and set(graph) - set(order)) or any(
+                        not set(graph.get(ref, ())).issubset(order[:index])
+                        for index, ref in enumerate(order)
+                    ):
+                        issues.append("missing or unordered skill prerequisite")
                 if omitted is not None and (
                     not any(omitted in order and len(order) > 1 for order in roles)
-                    or any(omitted in deps for deps in requires.values())
+                    or any(omitted in deps for graph in [requires, *per_role.values()]
+                           for deps in graph.values())
                 ):
                     issues.append("skill omission must remove a leaf of a composition")
     protocol = payload.get("protocol_kind")
