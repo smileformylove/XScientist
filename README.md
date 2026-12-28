@@ -719,6 +719,8 @@ Use [`skill audit-competition`](docs/SKILL_AUDIT_ROUNDS.md) to rank sibling
 revisions on matched trials across domains. After repeated attributable
 worker failures, `skill auto-rollback --version "$CHILD"` previews recovery
 of a previously selected, verified parent. Add `--apply` to record it.
+To enable automatic recovery on a particular observation, use
+`skill observe --version "$CHILD" --run "$RUN" --auto-rollback`.
 
 ### Offline evolution harness audit
 

@@ -1015,53 +1015,66 @@ class SkillLibrary:
                 commit=commit,
             )
 
-    def observe(self, version_ref: str, *, run_id: str, commit: bool = True) -> dict:
-        """Record one verified operating run. Retrying the same run is idempotent."""
+    def observe(
+        self,
+        version_ref: str,
+        *,
+        run_id: str,
+        commit: bool = True,
+        auto_rollback: bool = False,
+    ) -> dict:
+        """Record one operating run, optionally recovering from this exact retirement."""
+        if type(auto_rollback) is not bool or (auto_rollback and commit is not True):
+            raise ResearchGitError("automatic rollback requires committed observations")
         with _repository_lock(self.repo.path):
-            snapshot = _Snapshot(self.repo)
-            row = snapshot.version(version_ref)["payload"]
-            state = snapshot.verify(row["skill_id"])
-            version = next(
-                v for v in state["versions"] if v["version_ref"] == version_ref
+            observed = self._observe_locked(version_ref, run_id, commit)
+            if not auto_rollback:
+                return observed
+            from .skill_rollback import after_observation
+
+            return after_observation(self, observed)
+
+    def _observe_locked(self, version_ref: str, run_id: str, commit: bool) -> dict:
+        snapshot = _Snapshot(self.repo)
+        row = snapshot.version(version_ref)["payload"]
+        state = snapshot.verify(row["skill_id"])
+        version = next(v for v in state["versions"] if v["version_ref"] == version_ref)
+        for previous in version["observations"]:
+            if previous["run_id"] == run_id:
+                return {
+                    **_summary(state, version_ref),
+                    "event": "observation",
+                    "event_ref": previous["observation_ref"],
+                    "commit": None,
+                    "outcome": previous["outcome"],
+                    "reason_code": previous["reason_code"],
+                }
+        if state["current_ref"] != version_ref:
+            raise ResearchGitError("skill observation requires the current selection")
+        if not state["pending_order_known"]:
+            raise ResearchGitError(
+                "ambiguous observation order, restore the original receipts"
             )
-            for previous in version["observations"]:
-                if previous["run_id"] == run_id:
-                    return {
-                        **_summary(state, version_ref),
-                        "event": "observation",
-                        "event_ref": previous["observation_ref"],
-                        "commit": None,
-                        "outcome": previous["outcome"],
-                        "reason_code": previous["reason_code"],
-                    }
-            if state["current_ref"] != version_ref:
-                raise ResearchGitError(
-                    "skill observation requires the current selection"
-                )
-            if not state["pending_order_known"]:
-                raise ResearchGitError(
-                    "ambiguous observation order, restore the original receipts"
-                )
-            if state["pending_runs"] and state["pending_runs"][0] != run_id:
-                raise ResearchGitError(
-                    "replay the earliest pending skill observation first"
-                )
-            selection = state["selection_ref"]
-            observed = snapshot.measure(version_ref, selection, run_id)
-            return self._append(
-                snapshot,
-                row["skill_id"],
-                row["domain"],
-                "observation",
-                {
-                    "version_ref": version_ref,
-                    "selection_ref": selection,
-                    "policy": "xscientist.skill-health.v1",
-                    "observation": observed,
-                },
-                actor_id=_MONITOR,
-                commit=commit,
+        if state["pending_runs"] and state["pending_runs"][0] != run_id:
+            raise ResearchGitError(
+                "replay the earliest pending skill observation first"
             )
+        selection = state["selection_ref"]
+        observed = snapshot.measure(version_ref, selection, run_id)
+        return self._append(
+            snapshot,
+            row["skill_id"],
+            row["domain"],
+            "observation",
+            {
+                "version_ref": version_ref,
+                "selection_ref": selection,
+                "policy": "xscientist.skill-health.v1",
+                "observation": observed,
+            },
+            actor_id=_MONITOR,
+            commit=commit,
+        )
 
     def auto_rollback(self, version_ref: str, *, apply: bool = False) -> dict:
         """Preview or commit recovery after verified sustained worker failures."""

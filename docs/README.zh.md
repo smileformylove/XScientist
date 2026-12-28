@@ -441,6 +441,8 @@ xscientist research skill audit-holdout-replay --training-receipt "$AUDIT" \
 按领域等权计分。子版本因多次可归因的执行失败被停用时，
 `skill auto-rollback --version "$CHILD"` 可预演恢复此前选用且仍合格的直接父版。
 加 `--apply` 执行并记录回滚，生产使用仍需单独审核。
+要在记录指定工作流结果时自动检查并执行回滚，可用
+`skill observe --version "$CHILD" --run "$RUN" --auto-rollback`。
 
 独立仓库需要已提交的确认性实验，使用相同指标和方向。系统拒绝与改版来源重叠的样本 ID，
 仍需自行核实数据来源，避免给相同样本改名。`audit.control` 对应父版，`audit.skill` 对应子版。

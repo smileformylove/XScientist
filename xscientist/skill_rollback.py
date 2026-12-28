@@ -111,7 +111,32 @@ def _verify_committed(repo, snapshot, events):
     )
 
 
-def recover(library, child_ref, apply):
+def after_observation(library, observed):
+    """Keep the verified observation even if optional recovery cannot complete."""
+    if observed["status"] != "retired" or not observed["health"]["retire"]:
+        result = {"status": "skipped", "reason_code": "no_health_retirement"}
+    else:
+        try:
+            result = recover(
+                library,
+                observed["version_ref"],
+                True,
+                trigger_ref=observed["event_ref"],
+            )
+        except Exception:
+            # The observation already exists. A retry can verify the last
+            # event even if the previous checkpoint response was interrupted.
+            result = {"status": "blocked", "reason_code": "rollback_unavailable"}
+    if result["status"] == "applied":
+        observed = {
+            **observed,
+            "current_ref": result["current_ref"],
+            "remaining_events": observed["remaining_events"] - 1,
+        }
+    return {**observed, "auto_rollback": result}
+
+
+def recover(library, child_ref, apply, *, trigger_ref=None):
     from .skill_library import _Snapshot
 
     _require(
@@ -126,6 +151,10 @@ def recover(library, child_ref, apply):
         events = snapshot.groups[row["skill_id"]]
         last = events[-1]
         existing = last["payload"].get("health_guard")
+        if trigger_ref is not None:
+            latest = existing["observation_refs"][-1] if existing else last["object_id"]
+            if latest != trigger_ref:
+                return {"status": "skipped", "reason_code": "not_retirement_trigger"}
         if existing is not None:
             _require(
                 existing["child_ref"] == child_ref and state["operating_available"],

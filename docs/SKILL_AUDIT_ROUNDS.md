@@ -108,3 +108,18 @@ This is an explicit recovery command. Ordinary workflows still retire an unrelia
 The parent must remain reusable under its historical, holdout and independent evaluation gates and have fewer than three operational failures in its current window. The guard verifies both templates in content-addressed storage, checks the committed event and workflow history, and rejects unfinished or unrecorded use in either period. Changes to the study, manual retirement, unrelated later decisions and insufficient room for future monitoring can all prevent recovery.
 
 An applied decision reports `status=applied`, the new event and commit, the preceding retirement trigger, both selection references and the exact five observation IDs. The event uses `reason_code=sustained_failures` and a versioned `health_guard`. History replay reconstructs that proof from the preceding events. Repeating the same command while the rollback remains the latest event returns `already_applied` and creates no commit. The child stays retired and the parent still requires a separate production gate.
+
+### Recover while recording or replaying an observation
+
+Use the opt-in observer when a completed workflow's run and action receipts have already been committed.
+
+```sh
+xscientist research skill observe --repo "$TRAIN" --version "$CHILD" \
+  --run "$RUN" --auto-rollback --json
+```
+
+The corresponding SDK call is `library.observe(child_ref, run_id=run_id, auto_rollback=True)`. With this option the observer must commit its observations. Combining it with `--no-commit` or `commit=False` fails before recording. The default remains ordinary health monitoring.
+
+The observer first records or reuses the exact observation. If this is the receipt that triggered the latest health retirement, it verifies the committed sources and attempts recovery under the same repository lock. A new triggering observation and its guarded rollback each receive one checkpoint. A previously recorded observation is never written twice. Replaying an earlier run cannot trigger recovery, even when the child is already retired.
+
+The top-level `event_ref`, `commit`, `outcome` and `status` describe the child observation. The `current_ref` reflects the resulting selection. The nested `auto_rollback` object reports `applied`, `already_applied`, `skipped` or `blocked`. Inspect it even if the observation succeeded. A blocked attempt preserves the original receipt. Resolve the validation or storage problem, then repeat the same observe command with the exact run ID. The retry writes only the missing rollback if the guard still passes.

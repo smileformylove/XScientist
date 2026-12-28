@@ -256,6 +256,11 @@ def add_skill_commands(subparsers: Any) -> None:
     )
     observe.add_argument("--version", required=True)
     observe.add_argument("--run", required=True)
+    observe.add_argument(
+        "--auto-rollback",
+        action="store_true",
+        help="Restore a verified direct parent only if this committed observation caused retirement.",
+    )
 
     guard = command(
         "auto-rollback",
@@ -434,7 +439,12 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             budget_tokens=args.budget_tokens,
         )
     if command == "observe":
-        return library.observe(args.version, run_id=args.run, commit=not args.no_commit)
+        return library.observe(
+            args.version,
+            run_id=args.run,
+            commit=not args.no_commit,
+            auto_rollback=args.auto_rollback,
+        )
     if command == "auto-rollback":
         return library.auto_rollback(args.version, apply=args.apply)
     if command in REASON_CODES:

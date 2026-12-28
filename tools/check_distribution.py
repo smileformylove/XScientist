@@ -134,6 +134,7 @@ for command, options in (
     (("skill", "audit-holdout"), ("--training-receipt", "--study", "--version", "--attempt", "--model", "--out", "--match-receipt", "--match-receipt-hash")),
     (("skill", "audit-competition"), ("--training-receipt", "--entry", "--model", "--min-rounds")),
     (("skill", "auto-rollback"), ("--version", "--apply")),
+    (("skill", "observe"), ("--version", "--run", "--auto-rollback")),
     (("skill", "audit-holdout-replay"), ("--training-receipt", "--study", "--receipt", "--receipt-hash")),
     (("skill", "audit-rounds"), ("--version", "--training-receipt", "--round", "--min-rounds")),
     (("skill", "causal-replay"), ("--receipt", "--receipt-hash")),
