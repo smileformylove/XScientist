@@ -10,7 +10,6 @@ from __future__ import annotations
 import colorsys
 import hashlib
 import json
-import os
 import re
 import unicodedata
 from collections import defaultdict
@@ -27,12 +26,8 @@ from ai_scientist.utils.privacy import redact_sensitive_text
 from ai_scientist.utils.safe_files import read_bounded_regular_file
 from ai_scientist.utils.semantic_memory import estimate_text_tokens
 
-from .research_git import (
-    ResearchGitError,
-    _repository_common_git_dir,
-    _repository_read_lock,
-    load_repository_config,
-)
+from .private_output import private_output
+from .research_git import ResearchGitError, _repository_read_lock
 from .research_vcs import ResearchRepository
 from .video_catalog import _candidates
 from .video_cues import video_cues
@@ -359,42 +354,8 @@ def _snapshot(
 
 
 def _write_new(repo: ResearchRepository, path: str | Path, data: bytes) -> None:
-    """Create a private file without replacing files or writing into CAS or Git."""
-    try:
-        target = Path(path)
-        parent = target.parent.resolve(strict=True)
-        storage = load_repository_config(repo.path)["storage"]
-        forbidden = (
-            _repository_common_git_dir(repo.path),
-            *(
-                (repo.path / storage[key]).resolve()
-                for key in ("root", "pointer_directory")
-            ),
-        )
-        if any(parent.is_relative_to(root) for root in forbidden):
-            raise ValueError
-        if any(
-            part.casefold() in {".git", ".ara-store", ".xscientist", "research-objects"}
-            for part in parent.parts
-        ):
-            raise ValueError
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        if os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY"):
-            directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                if not os.path.samestat(os.fstat(directory), parent.stat()):
-                    raise ValueError
-                fd = os.open(target.name, flags, 0o600, dir_fd=directory)
-            finally:
-                os.close(directory)
-        else:
-            fd = os.open(parent / target.name, flags, 0o600)
-        with os.fdopen(fd, "wb") as output:
-            output.write(data)
-    except (OSError, TypeError, ValueError, RuntimeError):
-        raise ResearchGitError(
-            "choose a new writable file outside Git, the ledger and CAS"
-        ) from None
+    with private_output(repo, path) as output:
+        output.write(data)
 
 
 def _digest(data: bytes) -> str:

@@ -8,7 +8,7 @@ import re
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash
 from ai_scientist.protocol.research_vcs import (
@@ -43,6 +43,9 @@ from .skill_improvement import (
     revise_outcomes,
 )
 from .skill_lifecycle import REASON_CODES, reduce_skill_history
+
+if TYPE_CHECKING:
+    from .research_workflow import Responder
 
 SKILL_EVENT = "xscientist.skill-event.v1"
 _KIND = "source_snapshot"
@@ -729,6 +732,37 @@ class SkillLibrary:
             if derived != replayed:
                 raise ResearchGitError("scientific revision cannot be reproduced")
             return self._append_revision(snapshot, state, version_ref, derived, commit)
+
+    def causal(
+        self,
+        version_ref: str,
+        *,
+        attempt_ref: str,
+        responder: Responder,
+        responder_id: str,
+        out: str | Path,
+        blocks: int = 4,
+    ) -> dict:
+        """Randomize Skill access in paired decisions on a frozen comparison."""
+        from .skill_causal import evaluate_skill_causal
+
+        return evaluate_skill_causal(
+            self.repo,
+            version_ref,
+            attempt_ref=attempt_ref,
+            responder=responder,
+            responder_id=responder_id,
+            out=out,
+            blocks=blocks,
+        )
+
+    def replay_causal(self, *, receipt: str | Path, receipt_hash: str) -> dict:
+        """Verify a private prediction-choice receipt without invoking a model."""
+        from .skill_causal import replay_skill_causal
+
+        return replay_skill_causal(
+            self.repo, receipt=receipt, receipt_hash=receipt_hash
+        )
 
     def outcomes(self, version_ref: str) -> dict:
         """Audit longitudinal research signals associated with this exact version."""

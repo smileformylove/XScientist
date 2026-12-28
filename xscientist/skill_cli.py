@@ -82,6 +82,19 @@ def add_skill_commands(subparsers: Any) -> None:
         writes=True,
     )
     revise.add_argument("--version", required=True)
+    causal = command(
+        "causal",
+        "Randomize Skill access in prediction choices. Sends frozen numeric predictions "
+        "and advisory Skill text to the selected model in two calls per block.",
+    )
+    causal.add_argument("--version", required=True)
+    causal.add_argument("--attempt", required=True)
+    causal.add_argument("--model", required=True)
+    causal.add_argument("--blocks", type=int, default=4)
+    causal.add_argument("--out", required=True, help="New private JSONL receipt file.")
+    replay = command("causal-replay", "Verify and rescore a pinned receipt offline.")
+    replay.add_argument("--receipt", required=True)
+    replay.add_argument("--receipt-hash", required=True)
 
     outcomes = command(
         "outcomes",
@@ -200,6 +213,21 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             producer_id=args.producer,
             parent_ref=args.parent,
             commit=not args.no_commit,
+        )
+    if command == "causal":
+        from .research_cli import _workflow_model_responder
+
+        return library.causal(
+            args.version,
+            attempt_ref=args.attempt,
+            responder=_workflow_model_responder(args.model),
+            responder_id=args.model,
+            blocks=args.blocks,
+            out=args.out,
+        )
+    if command == "causal-replay":
+        return library.replay_causal(
+            receipt=args.receipt, receipt_hash=args.receipt_hash
         )
     if command == "revise-outcomes":
         return library.revise_from_outcomes(args.version, commit=not args.no_commit)

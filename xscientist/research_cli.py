@@ -2389,6 +2389,8 @@ def main(
                 print(result[key], end="")
             else:
                 _print_json(result)
+            if args.skill_command in {"causal", "causal-replay"} and result["status"] == "incomplete":
+                return 3
             return 0
 
         if args.command == "video":
