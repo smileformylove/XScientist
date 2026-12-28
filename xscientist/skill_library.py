@@ -749,6 +749,7 @@ class SkillLibrary:
         *,
         receipt: str | Path,
         receipt_hash: str,
+        fixes: Sequence[str] | None = None,
         commit: bool = True,
     ) -> dict:
         """Append a candidate from the selected arm of a pinned private metric audit."""
@@ -759,15 +760,12 @@ class SkillLibrary:
             parent = snapshot.version(version_ref)["payload"]
             state = snapshot.verify(parent["skill_id"])
             versions = state["versions"]
-            existing = next(
-                (
-                    v
-                    for v in versions
-                    if v["parent_ref"] == version_ref
-                    and v.get("improvement", {}).get("method") == AUDIT_REVISION
-                ),
-                None,
-            )
+            siblings = [
+                v
+                for v in versions
+                if v["parent_ref"] == version_ref
+                and v.get("improvement", {}).get("method") == AUDIT_REVISION
+            ]
             if not state["operating_available"] or state["current_ref"] != version_ref:
                 raise ResearchGitError(
                     "audit revision requires the selected available parent"
@@ -777,14 +775,17 @@ class SkillLibrary:
                 version_ref,
                 receipt,
                 receipt_hash,
-                existing and existing["improvement"]["checkpoint_commit"],
+                siblings[0]["improvement"]["checkpoint_commit"] if siblings else None,
             )
-            change = audit_change(report)
-            if existing:
-                if change != existing["improvement"]:
+            change = audit_change(report, fixes=fixes)
+            for existing in siblings:
+                previous = existing["improvement"]
+                if change != {**previous, "fixes": change["fixes"]}:
                     raise ResearchGitError(
                         "a different audit already produced this child"
                     )
+                if change != previous:
+                    continue
                 ref = existing["version_ref"]
                 snapshot.read(ref, state)
                 return {
@@ -795,8 +796,8 @@ class SkillLibrary:
                 }
             if (
                 versions[-1]["version_ref"] != version_ref
-                or state["remaining_events"] - state["reserved_events"] < 6
-            ):
+                and versions[-1] not in siblings
+            ) or state["remaining_events"] - state["reserved_events"] < 6:
                 raise ResearchGitError(
                     "expected the latest selected parent and capacity for a revision"
                 )
@@ -814,6 +815,8 @@ class SkillLibrary:
         responder_id: str,
         out: str | Path,
         blocks: int = 8,
+        match_receipt: str | Path | None = None,
+        match_receipt_hash: str | None = None,
     ) -> dict:
         """Compare a revision against its selected parent on a disjoint study."""
         from .skill_audit_holdout import evaluate
@@ -828,6 +831,8 @@ class SkillLibrary:
             responder_id,
             out,
             blocks,
+            match_receipt=match_receipt,
+            match_receipt_hash=match_receipt_hash,
         )
 
     def replay_audit_holdout(
@@ -855,6 +860,19 @@ class SkillLibrary:
         from .skill_audit_rounds import review
 
         return review(self.repo, version_ref, training_receipt, rounds, min_rounds)
+
+    def audit_competition(
+        self,
+        *,
+        training_receipt: str | Path,
+        responder_id: str,
+        entries: Sequence[tuple[str, str, ResearchRepository, str | Path, str]],
+        min_rounds: int = 3,
+    ) -> dict:
+        """Replay paired candidate comparisons across declared study domains."""
+        from .skill_competition import compete
+
+        return compete(self.repo, training_receipt, responder_id, entries, min_rounds)
 
     def causal(
         self,

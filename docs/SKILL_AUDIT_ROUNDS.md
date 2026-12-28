@@ -65,3 +65,36 @@ The `xscientist.skill-audit-rounds.v1` report includes the version and training 
 A successful review never promotes the candidate. `automatic_promotion_allowed` is always false. Use the existing lifecycle backtests, independent evaluation and explicit selection process.
 
 The check cannot detect renamed examples, unreported trials, correlated collection or a different model served under the same identifier. Keep provenance and predeclared study membership with the experiment. The review describes accuracy on the supplied draft comparisons. It makes no statistical significance claim or inference about a model's underlying training performance.
+
+## Compare sibling candidates across domains
+
+Create all candidate versions before beginning holdouts. Each uses the same selected parent and pinned private training audit. The default revision uses all observed error types. Repeat `--fix` to choose a subset of observed errors from `false_alarms`, `missed_defects` and `wrong_field`. Repeating the same recipe returns the existing candidate. Candidate creation changes the training checkpoint, which invalidates older holdouts for this comparison.
+
+```sh
+xscientist research skill revise-audit --repo "$TRAIN" --version "$PARENT" \
+  --receipt "$TRAINING_RECEIPT" --receipt-hash "$TRAINING_HASH" --fix wrong_field --json
+
+xscientist research skill audit-holdout --repo "$TRAIN" --version "$B" \
+  --training-receipt "$TRAINING_RECEIPT" --study "$STUDY_1" --attempt "$ATTEMPT_1" \
+  --blocks 8 --model "$MODEL" --out "$B1" \
+  --match-receipt "$A1" --match-receipt-hash "$A1_HASH" --json
+```
+
+First record a normal holdout for candidate A on each study. Supply each pinned A receipt when testing B on that same study. The command verifies the full sibling comparison before making fresh calls with the same rows, planted draft defects and randomized order. It checks both sources again at completion. Model calls send the respective Skill and metric drafts to the configured provider. Preserve each new receipt hash separately.
+
+Replay the complete roster offline. Choose a stable domain slug for each registered dataset, for example `botany` or `materials`. The domain is a caller declaration. The report binds it to a hash of the registered dataset name, task, protocol, study checkpoint and assignment. A dataset may appear under only one domain in the roster. A candidate cannot count the same dataset and task twice, even with a different split.
+
+```sh
+xscientist research skill audit-competition --repo "$TRAIN" --model "$MODEL" \
+  --training-receipt "$TRAINING_RECEIPT" --min-rounds 2 --json \
+  --entry "$A" botany "$STUDY_1" "$A1" "$A1_HASH" \
+  --entry "$B" botany "$STUDY_1" "$B1" "$B1_HASH" \
+  --entry "$A" materials "$STUDY_2" "$A2" "$A2_HASH" \
+  --entry "$B" materials "$STUDY_2" "$B2" "$B2_HASH"
+```
+
+The SDK supports `library.revise_from_audit(..., fixes=["wrong_field"])`, `library.audit_holdout(..., match_receipt=a1, match_receipt_hash=a1_hash)` and `library.audit_competition(training_receipt=train, responder_id=model, entries=entries, min_rounds=2)`. Each entry is a tuple of version ID, domain slug, study as a `ResearchRepository`, receipt path and trusted hash. Supply 1–4 candidates, at least two domains each, and 2–16 rounds per candidate. The default minimum is three rounds.
+
+The `xscientist.skill-audit-competition.v1` report gives each domain equal weight and ranks candidates by mean exact review accuracy on identical designs. It declines to rank a single candidate or unmatched studies, challenges or parent inputs. Ties use version IDs for display and produce no winner. A unique highest scorer must also improve on the parent in every round with sufficient coverage and no increase in any error category. A winner is for manual review only. All normal evaluation and selection gates remain in force.
+
+The supplied model name must exactly match the pinned holdout receipts. A declared model identity matching a Skill or experiment producer is ineligible, including role aliases. `same_training_model` discloses reuse of the training reviewer. Names and domain labels cannot prove real operator independence or transfer to a different model. Commit a complete study roster before running comparisons to reduce selective reporting.

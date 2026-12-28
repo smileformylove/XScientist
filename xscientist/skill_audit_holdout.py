@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
+
 from .research_git import ResearchGitError, _head, _repository_read_lock
 from .skill_causal import _Source, _experiment, _replay, _require, _source
 from .skill_evidence import _Committed
@@ -47,7 +49,7 @@ def _revision_inputs(repo, child, receipt):
             repo, parent, receipt, change["receipt_hash"], change["checkpoint_commit"]
         )
         _require(
-            audit_change(report) == change,
+            audit_change(report, fixes=change["fixes"]) == change,
             "audit recipe does not match the pinned trial",
         )
         seen = set()
@@ -154,16 +156,67 @@ def evaluate(
     responder_id,
     out,
     blocks,
+    *,
+    match_receipt=None,
+    match_receipt_hash=None,
 ):
     _require(
         not Path(out).resolve().is_relative_to(study.path.resolve()),
         "write the private comparison outside the holdout study",
     )
 
-    def load():
-        return _inputs(repo, child, training_receipt, study, attempt_ref)
+    anchor = {}
 
-    return _experiment(repo, load, responder, responder_id, out, blocks, "metric-audit")
+    def sibling(plan):
+        _require(
+            plan["version_ref"] != child and plan["attempt_ref"] == attempt_ref,
+            "match a different candidate on this holdout",
+        )
+        source = _inputs(
+            repo, plan["version_ref"], training_receipt, study, attempt_ref
+        )
+        anchor.update(pins=source.pins, assignment=plan["assignment"])
+        return source
+
+    if match_receipt is not None or match_receipt_hash is not None:
+        _require(
+            match_receipt is not None and match_receipt_hash is not None,
+            "provide both the matching receipt and its trusted hash",
+        )
+        report = _replay(match_receipt, match_receipt_hash, sibling)
+        _require(
+            report["status"] == "completed"
+            and isinstance(responder_id, str)
+            and report["model_hash"] == digest(responder_id)
+            and type(blocks) is int
+            and report["blocks"] == blocks,
+            "match a completed comparison with identical model and blocks",
+        )
+
+    def load():
+        source = _inputs(repo, child, training_receipt, study, attempt_ref)
+        if anchor:
+            _require(
+                source.pins
+                == {
+                    **anchor["pins"],
+                    "version_ref": child,
+                    "skill_artifact_hash": source.pins["skill_artifact_hash"],
+                },
+                "matched candidates must share parent, audit and study",
+            )
+        return source
+
+    return _experiment(
+        repo,
+        load,
+        responder,
+        responder_id,
+        out,
+        blocks,
+        "metric-audit",
+        assignment=anchor.get("assignment"),
+    )
 
 
 def replay(repo, training_receipt, study, receipt, receipt_hash):

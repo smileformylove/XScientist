@@ -185,6 +185,22 @@ def reduce_skill_history(events: list[dict]) -> dict:
         seen.add(ref)
         kind = row.get("event")
         if kind == "version":
+            # Audit variants may share the selected parent, but only within a
+            # contiguous family derived from the exact same frozen treatment.
+            change = row.get("improvement")
+            if (
+                isinstance(change, dict)
+                and change.get("method") == "metric_audit.v1"
+                and parent != current
+            ):
+                latest = versions.get(parent, {})
+                sibling = latest.get("improvement", {})
+                if (
+                    latest.get("parent_ref") != current
+                    or {**sibling, "fixes": change.get("fixes")} != change
+                ):
+                    raise ResearchGitError("expected the same pinned audit family")
+                parent = current
             version = _version(row, ref, len(versions) + 1, parent)
             if "improvement" in row:
                 change = row["improvement"]

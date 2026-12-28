@@ -392,7 +392,17 @@ def evaluate_skill_causal(
     )
 
 
-def _experiment(repository, load_source, responder, responder_id, out, blocks, task):
+def _experiment(
+    repository,
+    load_source,
+    responder,
+    responder_id,
+    out,
+    blocks,
+    task,
+    *,
+    assignment=None,
+):
     _require(
         callable(responder)
         and isinstance(responder_id, str)
@@ -400,9 +410,9 @@ def _experiment(repository, load_source, responder, responder_id, out, blocks, t
         "a named stateless responder is required",
     )
     source = load_source()
-    plan, calls = _design(
-        source, digest(responder_id), _randomize(source, blocks, task=task)
-    )
+    if assignment is None:
+        assignment = _randomize(source, blocks, task=task)
+    plan, calls = _design(source, digest(responder_id), assignment)
     responses = []
     with private_output(repository, out) as output:
         _append(output, plan)

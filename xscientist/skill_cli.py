@@ -90,6 +90,12 @@ def add_skill_commands(subparsers: Any) -> None:
     revise_audit.add_argument("--version", required=True)
     revise_audit.add_argument("--receipt", required=True)
     revise_audit.add_argument("--receipt-hash", required=True)
+    revise_audit.add_argument(
+        "--fix",
+        action="append",
+        choices=("false_alarms", "missed_defects", "wrong_field"),
+        help="Use only these observed training errors. Repeat for a subset.",
+    )
     holdout = command(
         "audit-holdout",
         "Compare candidate and parent on a separate study. Sends draft metrics and the respective Skill to the selected model.",
@@ -108,6 +114,12 @@ def add_skill_commands(subparsers: Any) -> None:
     holdout.add_argument("--blocks", type=int, default=8)
     holdout.add_argument("--model", required=True)
     holdout.add_argument("--out", required=True)
+    holdout.add_argument(
+        "--match-receipt", help="Use a sibling's verified holdout assignment."
+    )
+    holdout.add_argument(
+        "--match-receipt-hash", help="Trusted sibling holdout receipt hash."
+    )
     holdout_replay.add_argument("--receipt", required=True)
     holdout_replay.add_argument("--receipt-hash", required=True)
     rounds = command(
@@ -130,6 +142,23 @@ def add_skill_commands(subparsers: Any) -> None:
         type=int,
         default=3,
         help="Required independent rounds (2 to 16).",
+    )
+    competition = command(
+        "audit-competition",
+        "Replay matched multi-domain audits offline without promoting a candidate.",
+    )
+    competition.add_argument("--training-receipt", required=True)
+    competition.add_argument(
+        "--model", required=True, help="Declared holdout responder. No model calls."
+    )
+    competition.add_argument("--min-rounds", type=int, default=3)
+    competition.add_argument(
+        "--entry",
+        action="append",
+        nargs=5,
+        required=True,
+        metavar=("VERSION", "DOMAIN", "STUDY", "RECEIPT", "RECEIPT_HASH"),
+        help="Repeat for every candidate and study. Use at least two domains per candidate.",
     )
     causal = command(
         "causal",
@@ -280,6 +309,7 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             args.version,
             receipt=args.receipt,
             receipt_hash=args.receipt_hash,
+            fixes=args.fix,
             commit=not args.no_commit,
         )
     if command == "audit-holdout":
@@ -294,6 +324,8 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             responder_id=args.model,
             out=args.out,
             blocks=args.blocks,
+            match_receipt=args.match_receipt,
+            match_receipt_hash=args.match_receipt_hash,
         )
     if command == "audit-holdout-replay":
         return library.replay_audit_holdout(
@@ -301,6 +333,22 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             study=ResearchRepository(args.study),
             receipt=args.receipt,
             receipt_hash=args.receipt_hash,
+        )
+    if command == "audit-competition":
+        if len(args.entry) > 64:
+            raise ResearchGitError("provide at most 64 comparisons")
+        try:
+            entries = [
+                (version, domain, ResearchRepository(path), receipt, pin)
+                for version, domain, path, receipt, pin in args.entry
+            ]
+        except (ResearchGitError, OSError, ValueError):
+            raise ResearchGitError("invalid holdout research repository") from None
+        return library.audit_competition(
+            training_receipt=args.training_receipt,
+            responder_id=args.model,
+            entries=entries,
+            min_rounds=args.min_rounds,
         )
     if command == "audit-rounds":
         if len(args.rounds) > 16:

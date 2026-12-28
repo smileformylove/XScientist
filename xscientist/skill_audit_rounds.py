@@ -65,7 +65,7 @@ def _check_rounds(repo, version_ref, rounds, minimum):
     return [roots[k] for k in sorted(roots)]
 
 
-def _replay_round(revision, study, receipt, pin, used_samples):
+def _replay_round(revision, study, receipt, pin, used_samples, bind=None):
     def load(plan):
         _require(
             plan["protocol_kind"] == HOLDOUT_PROTOCOL
@@ -79,6 +79,8 @@ def _replay_round(revision, study, receipt, pin, used_samples):
             "holdout studies must have disjoint sample IDs",
         )
         used_samples.update(ids)
+        if bind:
+            bind(study, plan, revision[4]["model_hash"])
         return source
 
     result = _replay(receipt, pin, load)
@@ -164,7 +166,7 @@ def _summary(pins, reports, minimum):
     return {**report, "report_hash": digest(report)}
 
 
-def review(repo, version_ref, training_receipt, rounds, minimum):
+def review(repo, version_ref, training_receipt, rounds, minimum, *, bind=None):
     """Verify the pinned recipe once and reconstruct every round under read leases."""
     try:
         roots = _check_rounds(repo, version_ref, rounds, minimum)
@@ -178,7 +180,9 @@ def review(repo, version_ref, training_receipt, rounds, minimum):
             used_samples = set()
             reports = []
             for study, receipt, pin in rounds:
-                report = _replay_round(revision, study, receipt, pin, used_samples)
+                report = _replay_round(
+                    revision, study, receipt, pin, used_samples, bind
+                )
                 _require(
                     report["holdout_checkpoint"] not in checkpoints
                     and report["comparison_hash"] not in comparisons,

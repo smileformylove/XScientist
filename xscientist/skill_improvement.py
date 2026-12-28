@@ -31,18 +31,27 @@ _AUDIT_CHECKS = {
 }
 
 
-def audit_change(report):
+def audit_change(report, *, fixes=None):
     """Record a reproducible recipe without publishing the private trial."""
     from .skill_metric_audit import PROTOCOL, ERRORS
 
     if report["protocol_kind"] != PROTOCOL or report["status"] != "completed":
         raise ResearchGitError("revision requires a complete metric audit")
-    fixes = [key for key in ERRORS if report["audit"]["skill"][key]]
-    if not fixes:
+    available = [key for key in ERRORS if report["audit"]["skill"][key]]
+    if not available:
         raise ResearchGitError("no review errors in the Skill arm")
+    if fixes is None:
+        fixes = available
+    elif (
+        not isinstance(fixes, (list, tuple))
+        or not 1 <= len(fixes) <= len(available)
+        or any(key not in available for key in fixes)
+        or len(set(fixes)) != len(fixes)
+    ):
+        raise ResearchGitError("choose distinct fixes observed in the training audit")
     return {
         "method": AUDIT_REVISION,
-        "fixes": fixes,
+        "fixes": [key for key in available if key in fixes],
         **{
             k: report[k]
             for k in (
