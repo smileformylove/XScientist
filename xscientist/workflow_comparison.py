@@ -22,6 +22,10 @@ _MAX_N = 1_000_000_000
 _MAX_DISCORDANT = 1000
 
 JUDGE_INSTRUCTION = (
+    "Always include verdict and top-level source_ids. Judge the user's task. "
+    "descriptive_only can answer a question about observed accuracies and their "
+    "gap. It cannot establish statistical significance. If the task requires "
+    "a statistical test and none is recorded, return needs_evidence. "
     "For sufficient, return verdict, source_ids and comparison. Omit summary. "
     "The host will render it from verified fields. If provided it must equal "
     "measurement.summary exactly. Cite measurement.source_id in source_ids. "
@@ -29,13 +33,17 @@ JUDGE_INSTRUCTION = (
     "inference from measurement into comparison. Add direction as higher, lower "
     "or equal for candidate relative to baseline. Include p_value only when "
     "provided in measurement. Do not add other keys to comparison. "
-    "Never infer a test from marginal accuracies. If evidence is inadequate, "
-    "return needs_evidence or needs_repair with summary and without comparison. "
+    "Never infer a test from marginal accuracies. For needs_evidence or "
+    "needs_repair, include verdict, source_ids and a summary explaining the "
+    "gap. Omit comparison even if some measurements are known. "
     "If measurement_repair is present, address that error."
 )
 JUDGE_REPAIR_HINTS = {
     "invalid_json": "Return a single JSON object without commentary.",
-    "missing_fields": "For sufficient include verdict, source_ids and comparison. Omit summary.",
+    "missing_fields": (
+        "Include verdict and top-level source_ids. For sufficient include "
+        "comparison and omit summary. Otherwise include summary and omit comparison."
+    ),
     "unexpected_fields": "Use only fields from the judge schema.",
     "comparison_mismatch": "Check all comparison fields against measurement, including direction and signed difference.",
     "comparison_summary": "Omit summary and handoff for sufficient. Submit the checked comparison fields.",

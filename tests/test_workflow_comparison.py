@@ -125,6 +125,9 @@ def test_cli_comparison_is_strict_without_changing_default_contracts(
     assert "measurement" not in plain["roles"]["judge"]["input_schema"]["properties"]
     assert "comparison" not in plain["roles"]["judge"]["output_schema"]["properties"]
     assert "measurement" in strict["judge"]["input_schema"]["required"]
+    prompt = strict["judge"]["prompt"]
+    assert "descriptive_only" in prompt and "top-level source_ids" in prompt
+    assert "statistical test and none is recorded, return needs_evidence" in prompt
     video = research_workflow_contracts(video=True, compare_accuracy=True)["roles"][
         "judge"
     ]
@@ -495,6 +498,8 @@ def test_judge_repair_keeps_the_failure_and_pins_skill_attribution(tmp_path):
     assert library.history("calibrate")["pending_runs"] == []
     first, correction = seen[3:5]
     assert correction["measurement_repair"]["issue"] == "missing_fields"
+    hint = correction["measurement_repair"]["instruction"]
+    assert "top-level source_ids" in hint and "omit comparison" in hint
     assert {k: v for k, v in correction.items() if k != "measurement_repair"} == first
     rows = ResearchRunLedger(repo).history("corrected")
     failure, fixed = rows[4:6]
@@ -554,11 +559,12 @@ def test_source_superseded_during_stop_cannot_complete(tmp_path):
     assert report["calls"][-1]["result"] is None
 
 
-def test_negative_judgment_carries_no_comparison_and_blocks_stop(study):
+@pytest.mark.parametrize("verdict", ["needs_evidence", "needs_repair"])
+def test_negative_judgment_carries_no_comparison_and_blocks_stop(study, verdict):
     def respond(role, prompt, request):
         if role == "judge":
             return {
-                "verdict": "needs_evidence",
+                "verdict": verdict,
                 "summary": "An independent dataset is needed.",
                 "source_ids": [],
             }
@@ -568,7 +574,7 @@ def test_negative_judgment_carries_no_comparison_and_blocks_stop(study):
             else _delegate("judge", study[1])
         )
 
-    report = _run(study, "negative", respond, auto_repair=True)
+    report = _run(study, "negative-" + verdict, respond, auto_repair=True)
     assert report["status"] == "blocked" and report["repairs_used"] == 0
     assert report["calls"][1]["status"] == "completed"
     assert "comparison" not in report
