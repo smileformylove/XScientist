@@ -94,9 +94,9 @@ def test_retirement_after_five_distinct_selected_workflows(tmp_path):
     query = {"task": "calibrate", "domain": "measurement"}
     assert [row["version_ref"] for row in library.retrieve(**query)["skills"]] == [ref]
     cases, receipts = [], []
+    run_ids = ["review-1", "review-2", "review-3", "z-review-4", "review-5"]
     # All three failures come first, so a premature retirement stops the test.
-    for number in range(1, 6):
-        run_id = f"review-{number}"
+    for number, run_id in enumerate(run_ids, start=1):
         task = f"Review calibration for meter {number}."
         target = repo.record(
             "evidence", {"summary": f"Meter {number} reads 1.00."}
@@ -134,7 +134,7 @@ def test_retirement_after_five_distinct_selected_workflows(tmp_path):
     for index, (item, usage) in enumerate(zip(observations, receipts, strict=True)):
         assert item["observation_ref"] == usage["event_ref"]
         assert item["case_hash"] == cases[index]
-        assert item["run_id"] == f"review-{index + 1}"
+        assert item["run_id"] == run_ids[index]
         assert item["activation_refs"] == [item["step_refs"][2]]
         assert item["outcome"] == usage["outcome"]
         assert item["reason_code"] == usage["reason_code"]
@@ -178,6 +178,22 @@ def test_retirement_after_five_distinct_selected_workflows(tmp_path):
     assert restored["pending_runs"] == []
     assert restored["current_ref"] is None
     assert restored["versions"][0]["retired_by"] == event["object_id"]
+
+    # Two missing observations must replay in usage order even when their
+    # run IDs sort in reverse. A skipped predecessor would change both IDs.
+    assert receipts[-2]["commit"] is None
+    tail.unlink()
+    (snapshots / f"{receipts[-2]['event_ref']}.json").unlink()
+    pending = library.history("calibrate")
+    assert pending["pending_runs"] == ["z-review-4", "review-5"]
+    assert pending["operating_available"] is False
+    with pytest.raises(ResearchGitError):
+        library.observe(ref, run_id="review-5", commit=False)
+    fourth = library.observe(ref, run_id="z-review-4", commit=False)
+    assert fourth["event_ref"] == receipts[-2]["event_ref"]
+    fifth = library.observe(ref, run_id="review-5", commit=False)
+    assert fifth["event_ref"] == receipts[-1]["event_ref"]
+    assert fifth["status"] == "retired"
 
     # A rehashed but false observation must still fail workflow replay.
     row = event["payload"]

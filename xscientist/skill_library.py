@@ -95,6 +95,26 @@ def _actor(event: str, actor_id: str) -> dict:
     return {"actor_id": actor_id, "authority": _AUTHORITY.get(event, "recorder")}
 
 
+def _pending_order(stops: dict[str, dict]) -> tuple[list[str], bool]:
+    """Recover a unique causal order, never guessing from IDs or wall clocks."""
+    nodes = {item["object_id"]: run for run, item in stops.items()}
+    previous = {
+        run: {nodes[ref] for ref in item["payload"]["context_refs"] if ref in nodes}
+        for run, item in stops.items()
+    }
+    ordered = []
+    while previous:
+        ready = [run for run, deps in previous.items() if not deps]
+        if len(ready) != 1:
+            return sorted(stops), False
+        run = ready[0]
+        ordered.append(run)
+        del previous[run]
+        for deps in previous.values():
+            deps.discard(run)
+    return ordered, True
+
+
 class _Snapshot(ResearchRepository):
     """Reuse verified receipts only within one locked read or append operation."""
 
@@ -103,6 +123,7 @@ class _Snapshot(ResearchRepository):
         self._by_id = {}
         self._runs = None
         self._pointers = None
+        self._last_stop: dict[str, str] = {}
         self.groups: dict[str, list[dict]] = {}
         self.templates: dict[str, str] = {}
         self.versions: dict[str, dict] = {}
@@ -242,6 +263,8 @@ class _Snapshot(ResearchRepository):
         Only this selection epoch is eligible for recovery.
         """
         state["pending_runs"] = []
+        state["reserved_events"] = 0
+        state["pending_order_known"] = True
         ref = state["current_ref"]
         if not ref:
             return
@@ -250,7 +273,7 @@ class _Snapshot(ResearchRepository):
             excluded.update(version["input_hashes"])
             excluded.update(item["case_hash"] for item in version["evaluations"])
             recorded.update(item["run_id"] for item in version["observations"])
-        plans, mounted, closed = set(), set(), set()
+        plans, mounted, closed = set(), set(), {}
         for record in self.objects(kind="research_run"):
             step = record["payload"]
             run = step["run_id"]
@@ -266,10 +289,21 @@ class _Snapshot(ResearchRepository):
             if step["action_ref"] and ref in step["context_refs"]:
                 mounted.add(run)
             if step["step_type"] == "stop" and step["step_id"] == "workflow-stop":
-                closed.add(run)
-        state["pending_runs"] = sorted(plans & mounted & closed)
-        if state["pending_runs"]:
+                closed[run] = record
+        state["reserved_events"] = len(plans - closed.keys())
+        pending = {run: closed[run] for run in plans & mounted & closed.keys()}
+        order, known = _pending_order(pending)
+        state["pending_runs"] = order
+        state["pending_order_known"] = known
+        self._last_stop.pop(ref, None)
+        if order:
             state["operating_available"] = False
+            if known:
+                self._last_stop[ref] = closed[order[-1]]["object_id"]
+        else:
+            version = next(v for v in state["versions"] if v["version_ref"] == ref)
+            if version["observations"]:
+                self._last_stop[ref] = version["observations"][-1]["step_refs"][-1]
 
     def measure(self, ref: str, selection: str, run_id: str) -> dict:
         observed = measure_skill_use(self, self.version(ref), run_id=run_id)
@@ -385,6 +419,13 @@ class SkillLibrary:
             raise ResearchGitError(str(exc)) from exc
         state = reduce_skill_history([*events, proposed])
         snapshot.check_coverage(state)
+        if (
+            state["current_ref"]
+            and state["remaining_events"] <= state["reserved_events"]
+        ):
+            raise ResearchGitError(
+                "skill events reserved for active workflows and withdrawal"
+            )
         if event in {"version", "evaluation", "observation"}:
             snapshot.check_action_owners(state)
         _ensure_direct_save_is_safe(self.repo, commit=commit)
@@ -552,6 +593,14 @@ class SkillLibrary:
                 raise ResearchGitError(
                     "skill observation requires the current selection"
                 )
+            if not state["pending_order_known"]:
+                raise ResearchGitError(
+                    "ambiguous observation order, restore the original receipts"
+                )
+            if state["pending_runs"] and state["pending_runs"][0] != run_id:
+                raise ResearchGitError(
+                    "replay the earliest pending skill observation first"
+                )
             selection = state["selection_ref"]
             observed = snapshot.measure(version_ref, selection, run_id)
             return self._append(
@@ -652,7 +701,10 @@ class SkillLibrary:
                     continue
                 state = snapshot.verify(name)
                 ref = state["current_ref"]
-                if state["operating_available"]:
+                if (
+                    state["operating_available"]
+                    and state["remaining_events"] > 1 + state["reserved_events"]
+                ):
                     candidates.append(snapshot.read(ref, state))
                     pins[ref] = state["selection_ref"]
             results = {}
@@ -670,7 +722,17 @@ class SkillLibrary:
                 results[role] = result
             return results
 
-    def _verify_pins(self, matches: list[dict]) -> None:
+    def _previous_stops(self, refs: set[str]) -> list[str]:
+        """Link each activation to its predecessor while holding the stop write lock."""
+        snapshot = _Snapshot(self.repo)
+        for ref in refs:
+            name = snapshot.version(ref)["payload"]["skill_id"]
+            state = reduce_skill_history(snapshot.groups[name])
+            if state["current_ref"] == ref:
+                snapshot.check_coverage(state)
+        return sorted(set(snapshot._last_stop.values()))
+
+    def _verify_pins(self, matches: list[dict], *, starting: bool = False) -> None:
         """Recheck all pins against the same locked snapshot before dispatch."""
         with _repository_read_lock(self.repo.path):
             snapshot = _Snapshot(self.repo)
@@ -682,6 +744,13 @@ class SkillLibrary:
                     or state["selection_ref"] != match["selection_ref"]
                 ):
                     raise ResearchGitError("skill selection changed during review")
+                if (
+                    starting
+                    and state["remaining_events"] <= 1 + state["reserved_events"]
+                ):
+                    raise ResearchGitError(
+                        "no observation capacity for another skill workflow"
+                    )
                 snapshot.read(match["version_ref"], state)
 
     def list_skills(self, *, domain: str | None = None) -> dict:

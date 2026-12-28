@@ -570,19 +570,37 @@ class _Workflow:
         self, status: str, reason: str, *, code: str | None = None
     ) -> dict[str, Any]:
         last_ref = self.calls[-1]["step_ref"] if self.calls else None
-        terminal = self.ledger.append(
-            self.run_id,
-            "workflow-stop",
-            "stop",
-            status,
-            {"last_step_ref": last_ref, "reason": reason},
-            output_value={"status": status, "reason": reason},
-            context_refs=[last_ref] if last_ref else [],
-            goal_path=("asset-review",),
-            requires_human=status != "completed",
-            next_action="workflow.review" if status != "completed" else None,
-            error_code=code,
-        )
+        refs = [last_ref] if last_ref else []
+        # Serialize stop links and observations, without holding a lock across
+        # a model call. A crash after the stop can be recovered in this order.
+        with _repository_lock(self.repository.path):
+            if self.activated_versions:
+                from .skill_library import SkillLibrary
+
+                try:
+                    refs.extend(
+                        SkillLibrary(self.repository)._previous_stops(
+                            self.activated_versions
+                        )
+                    )
+                except ResearchGitError:
+                    # Preserve the terminal receipt even if a selection is
+                    # unreadable. The observation below reports that failure.
+                    pass
+            terminal = self.ledger.append(
+                self.run_id,
+                "workflow-stop",
+                "stop",
+                status,
+                {"last_step_ref": last_ref, "reason": reason},
+                output_value={"status": status, "reason": reason},
+                context_refs=refs,
+                goal_path=("asset-review",),
+                requires_human=status != "completed",
+                next_action="workflow.review" if status != "completed" else None,
+                error_code=code,
+            )
+            usage = self._record_skill_usage()
         clock = {}
         if self.ledger.clock_id is not None:
             # Timing stays on the host. It is never part of a role request.
@@ -603,7 +621,7 @@ class _Workflow:
         return {
             **clock,
             **(
-                {"skill_usage": self._record_skill_usage()}
+                {"skill_usage": usage}
                 if self.skill is not None or self.automatic is not None
                 else {}
             ),
@@ -825,6 +843,21 @@ def run_research_workflow(
         if workflow.ledger.history(run_id):
             raise ResearchGitError(
                 "workflow run ID already exists; choose a new run ID"
+            )
+        # The plan reserves one observation per selection until its stop.
+        # Verify remaining capacity under the same lock as the plan append.
+        reservations = {}
+        if skill is not None and skill["selection_ref"]:
+            reservations[skill["version_ref"]] = skill
+        if automatic is not None:
+            for result in automatic.values():
+                for match in result["matches"]:
+                    reservations[match["version_ref"]] = match
+        if reservations:
+            from .skill_library import SkillLibrary
+
+            SkillLibrary(repository)._verify_pins(
+                list(reservations.values()), starting=True
             )
         workflow.ledger.append(
             run_id,
