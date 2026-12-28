@@ -77,7 +77,6 @@ def _profile(space, rows, target):
             and isinstance(kind, str)
             and kind in _KINDS
             and type(score) in (int, float)
-            and math.isfinite(score)
             and 0 <= score <= 1,
             "invalid calibration values",
         )
@@ -137,6 +136,7 @@ def calibrate_action_negatives(examples, *, target_fpr=0.2):
                 or report["search_hash"] != pin
                 or digest(unsigned) != pin
                 or report["calibration_hash"] is not None
+                or digest(report["policy"]) != report["policy_hash"]
             ):
                 raise ValueError
             source = report["source_content_hash"]

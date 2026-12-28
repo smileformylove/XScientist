@@ -2438,7 +2438,7 @@ def main(
             from .video_cli import run_video_command
 
             result = run_video_command(args)
-            if args.video_command == "replay-template":
+            if args.video_command in {"replay-template", "action-request", "search-actions", "calibrate-actions"}:
                 _print_json(result)
                 return 0
             if args.video_command == "replay":

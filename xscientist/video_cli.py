@@ -11,6 +11,59 @@ def add_video_commands(subparsers: Any) -> None:
         "video", help="Manage CAS video assets and timestamped evidence."
     )
     commands = parser.add_subparsers(dest="video_command", required=True)
+    action_request = commands.add_parser(
+        "action-request",
+        help="Bind two unordered descriptions to a verified full-frame window.",
+    )
+    actions = commands.add_parser(
+        "search-actions",
+        help="Locate a two-phase action using ordered clips or a pinned visual review.",
+    )
+    for command in (action_request, actions):
+        command.add_argument("--asset", required=True)
+        command.add_argument(
+            "--step",
+            action="append",
+            required=True,
+            help="Supply two distinct descriptions.",
+        )
+        command.add_argument("--start", type=float, default=0.0)
+        command.add_argument("--end", type=float)
+        command.add_argument("--max-gap", type=float, default=2.0)
+    actions.add_argument("--video-model-dir", help="Trusted local X-CLIP checkpoint.")
+    actions.add_argument(
+        "--track", action="store_true", help="Use camera-compensated target motion."
+    )
+    actions.add_argument(
+        "--target-box",
+        type=float,
+        nargs=4,
+        metavar=("X", "Y", "WIDTH", "HEIGHT"),
+        help="With --track, follow this normalized initial target only.",
+    )
+    actions.add_argument(
+        "--review", help="Local structured visual review of this exact window."
+    )
+    actions.add_argument(
+        "--review-hash", help="Trusted canonical content hash of the review."
+    )
+    actions.add_argument("--calibration", help="Per-source negative calibration JSON.")
+    actions.add_argument(
+        "--calibration-hash", help="Trusted calibration_hash from calibrate-actions."
+    )
+    calibrate = commands.add_parser(
+        "calibrate-actions",
+        help="Fit a cutoff from independent negative action searches.",
+    )
+    calibrate.add_argument(
+        "--negative",
+        nargs=3,
+        action="append",
+        required=True,
+        metavar=("KIND", "FILE", "SEARCH_HASH"),
+        help="Repeat for reverse and missing cases per source.",
+    )
+    calibrate.add_argument("--target-fpr", type=float, default=0.2)
     evaluate = commands.add_parser(
         "evaluate",
         help="Compare local sampling policies on synthetic clips, without a model.",
@@ -352,6 +405,9 @@ def add_video_commands(subparsers: Any) -> None:
             help="Record unverified findings and gaps, checking citations against sent frames.",
         )
     for command in (
+        action_request,
+        actions,
+        calibrate,
         add,
         timeline,
         *indexed,
@@ -381,6 +437,48 @@ def add_video_commands(subparsers: Any) -> None:
 
 
 def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
+    if args.video_command == "calibrate-actions":
+        from .video_action_calibration import calibrate_action_negatives, load_record
+
+        if len(args.negative) > 512:
+            from .research_git import ResearchGitError
+
+            raise ResearchGitError("provide at most 512 negative reports")
+        return calibrate_action_negatives(
+            [(kind, load_record(path), pin) for kind, path, pin in args.negative],
+            target_fpr=args.target_fpr,
+        )
+    if args.video_command in {"action-request", "search-actions"}:
+        from .video_actions import action_request, search_video_actions
+        from .video_action_calibration import load_record
+
+        opts = dict(
+            steps=args.step,
+            start_seconds=args.start,
+            end_seconds=args.end,
+            max_gap_seconds=args.max_gap,
+        )
+        if args.video_command == "action-request":
+            return action_request(args.repo, args.asset, **opts)
+        return search_video_actions(
+            args.repo,
+            args.asset,
+            **opts,
+            model_dir=args.video_model_dir,
+            tracking=args.track,
+            box=(
+                dict(zip(("x", "y", "width", "height"), args.target_box))
+                if args.target_box
+                else None
+            ),
+            review=load_record(args.review) if args.review is not None else None,
+            review_hash=args.review_hash,
+            calibration=(
+                load_record(args.calibration) if args.calibration is not None else None
+            ),
+            calibration_hash=args.calibration_hash,
+        )
+
     from .video_evidence import (
         build_video_evidence_pack,
         list_video_assets,

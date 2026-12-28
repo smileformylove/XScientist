@@ -17,6 +17,7 @@ from xscientist.video_action_calibration import (
 def _example(i, kind, score, space="encoder"):
     report = dict(
         protocol_kind=SEARCH,
+        policy=space,
         policy_hash=digest(space),
         calibration_hash=None,
         query_hash=digest(kind),
