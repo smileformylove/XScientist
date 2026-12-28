@@ -586,23 +586,32 @@ to the whole-event `--min-samples` requirement.
 * Center each prompt against the frame mean. Estimate its persistent bias
   from the midpoint after trimming one eighth at each end. Skip centering
   for prompts with clear support on both sides of the mean. Cap the offset
-  at ±0.03. A single reversal of at most 0.01 can be smoothed between two
+  at ±0.03. A single reversal of at most 0.02 can be smoothed between two
   agreeing neighbors. Every assigned prompt must clear the raw floor.
 * An ambiguous boundary (adjusted difference at most 0.015) can move one
-  sample. Compare the mean raw lead across the nearest two or three samples
-  on each side, using equal counts. Give a strong change in image embeddings
-  a bonus of up to 0.025 when choosing among eligible splits. Require both
-  the local change in lead and the change between
+  sample. Compare candidate cuts using two samples per side. Give a strong
+  change in image embeddings a bonus of up to 0.02. An onset of sustained
+  movement after three nearly static frame pairs can move the cut up to
+  two samples earlier if the text scores support the move. Look for
+  `motion_onset` in the transition. Verify the final cut on the nearest
+  two or three samples per side, with equal counts. Require both
+  this local change in lead and the change between
   phase means to reach 1.5 times the median absolute successive change in
   lead, clamped to 0.02–0.05. Use `--min-margin` to set the minimum change
   explicitly. Both changes must remain positive. In adaptive mode require
   1.5 times the threshold for a two-sample phase pair where one prompt
-  loses on average in its own phase.
-* If a block yields no sustained match for two prompts, try the largest
-  visual cut once. Require at least three samples on each side, cosine
+  loses on average in its own phase. Reject opposite signs for the mean
+  and median lead within a phase.
+* If a block yields no sustained match for two prompts and one wins
+  throughout, compare median leads near both ends. A shift of 0.03 or
+  more with absolute medians up to 0.15 can propose a split if at least
+  75% of the samples on each side agree with it. Otherwise try the largest
+  visual cut once. Require a positive median lead for each assigned prompt,
+  cosine
   distance of at least 0.05 and twice the block median, and a median lead
   change of at least 0.02. No assigned prompt can trail by more than 0.06.
-  This proposal still needs the local and phase change checks.
+  Both proposals require three samples per phase and still need the local
+  and phase change checks.
 
 Check `continuous.boundary_source` for the proposal type and
 `continuous.transitions` for the chosen threshold, observed changes,

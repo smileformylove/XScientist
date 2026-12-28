@@ -75,7 +75,7 @@ def _runs(block, offsets, minimum):
         a, b, c = decisions[i - 1 : i + 2]
         if a is not None and a == c and b is not None and b != a:
             row = block[i][1]
-            if row[a] >= minimum and row[b] - offsets[b] - row[a] + offsets[a] <= 0.01:
+            if row[a] >= minimum and row[b] - offsets[b] - row[a] + offsets[a] <= 0.02:
                 smoothed[i] = a
     pos = 0
     for label, items in groupby(smoothed):
@@ -106,12 +106,54 @@ def _visual_candidate(block, changes, labels, minimum):
         return None
     a, b = labels
     leads = [row[a] - row[b] for _, row in block]
+    # A large scene cut can be unrelated to the queried action. Do not
+    # let it stand in for a prompt that loses on most of its own phase.
+    if median(leads[:cut]) <= 0 or median(leads[cut:]) >= 0:
+        return None
     if median(leads[:cut]) - median(leads[cut:]) < 0.02:
         return None
     for i, (_, row) in enumerate(block):
         score = row[a if i < cut else b]
         if score < minimum or score < max(row.values()) - 0.06:
             return None
+    return [0, cut, len(block)]
+
+
+def _biased_candidate(block, labels, minimum):
+    """Detect a persistent shift even when a single prompt wins throughout."""
+    if len(labels) != 2 or len(block) < 6:
+        return None
+    a, b = labels
+    leads = [row[a] - row[b] for _, row in block]
+    if min(leads) <= 0 <= max(leads):
+        return None
+    width = max(3, len(leads) // 4)
+    early, late = median(leads[:width]), median(leads[-width:])
+    if early - late < 0.03 or max(abs(early), abs(late)) > 0.15:
+        return None
+    midpoint = (early + late) / 2
+    # Choose the boundary with the fewest votes on the wrong side of the
+    # midpoint. Insist on at least 75% agreement within EACH phase.
+    best = None
+    left = 0
+    total = sum(v > midpoint for v in leads)
+    for i, lead in enumerate(leads, 1):
+        left += int(lead > midpoint)
+        right = len(leads) - i - (total - left)
+        if (
+            min(i, len(leads) - i) < 3
+            or left * 4 < 3 * i
+            or right * 4 < 3 * (len(leads) - i)
+        ):
+            continue
+        score = (left + right, -i)
+        if best is None or score > best:
+            best = score
+    if best is None:
+        return None
+    cut = -best[1]
+    if any(row[a if i < cut else b] < minimum for i, (_, row) in enumerate(block)):
+        return None
     return [0, cut, len(block)]
 
 
@@ -133,10 +175,12 @@ def _refine(block, labels, cuts, offsets, minimum, margin, changes, visual=False
 
         def jump(p):
             i = p - left
-            contrast = _local_change(leads, i)
+            # Use the same window for every competing shift. Comparing two
+            # samples at the edge with three inside favors interior cuts.
+            contrast = mean(leads[i - 2 : i]) - mean(leads[i : i + 2])
             if contrast < required:
                 return float("-inf")
-            return contrast + min(0.025, max(0, changes[p] - 2 * typical))
+            return contrast + min(0.02, max(0, changes[p] - 2 * typical) / 4)
 
         options = [cut]
         for p, k in ((cut - 1, b), (cut + 1, a)):
@@ -146,11 +190,26 @@ def _refine(block, labels, cuts, offsets, minimum, margin, changes, visual=False
                 if row[k] >= minimum and abs(residual) <= 0.015:
                     options.append(p)
         best = max(options, key=jump)
+        # A nearly stationary shot can start moving before the strongest
+        # change. Report the onset only if the text transition also holds.
+        onset = False
+        if not visual:
+            for p in range(max(left + 4, cut - 2), cut):
+                if (
+                    max(changes[p - 3 : p]) < 0.005
+                    and min(changes[p : p + 2]) >= 0.02
+                    and all(row[b] >= minimum for _, row in block[p:cut])
+                    and _local_change(leads, p - left) >= required
+                ):
+                    best = p
+                    onset = True
+                    break
         cuts[j] = best
         transitions.append(
             {
                 "min_lead_change": round(required, 12),
                 "shift_samples": best - cut,
+                "motion_onset": onset,
                 "visual_distance": changes[best],
                 "median_visual_distance": typical,
                 "last_before_seconds": block[best - 1][0]["timestamp_seconds"],
@@ -165,6 +224,13 @@ def _refine(block, labels, cuts, offsets, minimum, margin, changes, visual=False
         i = cut - left
         change = round(mean(leads[:i]) - mean(leads[i:]), 12)
         local = round(_local_change(leads, i), 12)
+        # A lone extreme frame must not reverse a phase where most of the
+        # other frames actually support the opposite direction.
+        if (
+            mean(leads[:i]) * median(leads[:i]) < 0
+            or mean(leads[i:]) * median(leads[i:]) < 0
+        ):
+            return None
         # At an interval edge a weak two-frame phase can be the tail of
         # an earlier transition. Demand more evidence for a biased prompt.
         if (
@@ -225,8 +291,13 @@ def continuous_sequences(
         matched = False
         while i + n <= len(runs) or not matched:
             visual = i + n > len(runs)
+            source = "phase_runs"
             if visual:
-                cuts = _visual_candidate(block, changes, labels, minimum)
+                cuts = _biased_candidate(block, labels, minimum)
+                source = "persistent_bias"
+                if cuts is None:
+                    cuts = _visual_candidate(block, changes, labels, minimum)
+                    source = "visual_cut"
                 if cuts is None:
                     break
             else:
@@ -255,7 +326,7 @@ def continuous_sequences(
                 for k, (lo, hi) in zip(labels, pairwise(cuts))
             ]
             yield roi, groups, {
-                "boundary_source": "visual_cut" if visual else "phase_runs",
+                "boundary_source": source,
                 "prompt_offsets": [round(offsets[k], 12) for k in labels],
                 "block_seconds": [block[i][0]["timestamp_seconds"] for i in (0, -1)],
                 "transitions": switches,

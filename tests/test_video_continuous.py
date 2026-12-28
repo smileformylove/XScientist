@@ -72,7 +72,7 @@ def test_recover_persistent_bias_and_refine_ambiguous_frame():
 
 
 def test_visual_cut_rescues_noisy_winners_but_cannot_override_direction_or_floor():
-    values = [0.05, -0.015, 0.05, -0.05, 0.012, -0.05]
+    values = [0.06, -0.023, 0.06, -0.06, 0.022, -0.06]
     vectors = {i: [1, 0] if i < 3 else [0, 1] for i in range(6)}
     assert not _detect(values)
     [(roi, groups, details)] = _detect(values, vectors=vectors)
@@ -91,6 +91,30 @@ def test_abrupt_visual_change_localizes_a_gradual_transition():
     [(roi, groups, details)] = _detect(values, vectors=vectors)
     assert len(groups[0]) == 4 and details["transitions"][0]["visual_distance"] == 1
     assert not _detect([0.035, 0.031, 0.01, 0.005, 0.005, 0.005])
+
+
+def test_persistent_bias_requires_both_phases_and_honors_explicit_gates():
+    values = [-0.07] * 4 + [-0.12] * 5
+    [(roi, groups, details)] = _detect(values)
+    assert details["boundary_source"] == "persistent_bias"
+    assert list(map(len, groups)) == [4, 5]
+    assert not _detect(values, labels="ba")
+    assert not _detect(values, minimum=0.34)
+    assert not _detect(values, margin=0.06)
+    assert not _detect([-0.07] * 4 + [-0.12] + [-0.07] * 4)
+    assert not _detect([-0.19] * 4 + [-0.24] * 4)
+
+
+def test_motion_onset_needs_a_stationary_history_and_text_support():
+    values = [0.06] * 5 + [0.02, 0.015] + [-0.06] * 4
+    vectors = {
+        i: [1, 0] if i < 5 else [math.cos((i - 4) * 0.3), math.sin((i - 4) * 0.3)]
+        for i in range(len(values))
+    }
+    [(roi, groups, details)] = _detect(values, vectors=vectors)
+    assert details["transitions"][0]["motion_onset"]
+    assert len(groups[0]) == 5
+    assert not _detect([0.06] * len(values), vectors=vectors)
 
 
 def test_short_noisy_repeats_gaps_ties_and_three_steps():

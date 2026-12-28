@@ -656,7 +656,7 @@ def search_video_events(
     }
     if continuous:
         report["continuous"] = {
-            "strategy": "centered_phase_leads_v2",
+            "strategy": "centered_phase_leads_v3",
             "min_samples_per_step": 2,
             "min_lead_change": None if adaptive else margin,
             "adaptive": adaptive,
