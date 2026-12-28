@@ -57,9 +57,10 @@ class _Source:
     markdown: str
     labels: list
     predictions: dict
+    control_markdown: str | None = None
 
 
-def _source(repo, version_ref, attempt_ref):
+def _source(repo, version_ref, attempt_ref, *, checkpoint=None):
     with _repository_read_lock(repo.path):
         _require(
             all(
@@ -68,7 +69,21 @@ def _source(repo, version_ref, attempt_ref):
             ),
             "expected exact skill and attempt IDs",
         )
-        head = _head(repo.path)
+        current = _head(repo.path)
+        head = checkpoint or current
+        if checkpoint:
+            from .research_git import _run_git
+
+            _require(
+                current
+                and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", checkpoint)
+                and not _run_git(
+                    repo.path,
+                    ["merge-base", "--is-ancestor", checkpoint, current],
+                    check=False,
+                ).returncode,
+                "audit source checkpoint must belong to this history",
+            )
         _require(
             head and repo.show(head).get("checkpoint_hash_valid") is True,
             "a verified research checkpoint is required",
@@ -85,8 +100,14 @@ def _source(repo, version_ref, attempt_ref):
             attempt["kind"] == "experiment_attempt", "expected an experiment attempt"
         )
         try:
+            graph = _Committed(repo, head)
+            if checkpoint:
+                for ref in (version_ref, skill["selection_ref"]):
+                    _require(
+                        graph.get(ref) == repo.get(ref), "uncommitted audit source"
+                    )
             (checked, _, _, _), labels, predictions = _verified_pair(
-                repo, _Committed(repo, head), attempt
+                repo, graph, attempt, historical=checkpoint is not None
             )
         except (
             ValueError,
@@ -171,14 +192,19 @@ def _design(source, model_hash, allocation):
             }
         )
         for arm in reversed(_ARMS) if reverse else _ARMS:
+            procedure = source.markdown if arm == "skill" else source.control_markdown
             request = {
                 **inputs,
-                **({"skill": source.markdown} if arm == "skill" else {}),
+                **({"skill": procedure} if procedure is not None else {}),
             }
             manifest.append({"block": block, "arm": arm, "input_hash": digest(request)})
             calls.append(request)
+    protocol = audit.PROTOCOL if reviewing else _PROTOCOL
+    if source.control_markdown is not None:
+        _require(reviewing)
+        protocol = audit.HOLDOUT_PROTOCOL
     return {
-        "protocol_kind": audit.PROTOCOL if reviewing else _PROTOCOL,
+        "protocol_kind": protocol,
         **source.pins,
         "model_hash": model_hash,
         "prompt_hash": digest(audit.PROMPT if reviewing else _PROMPT),
@@ -321,6 +347,19 @@ def _report(source, plan, responses):
                 "It is unadjusted for repeated testing. No automatic promotion or retirement."
             ),
         )
+    if source.control_markdown is not None:
+        report.update(
+            estimand="candidate_minus_parent_metric_audit_accuracy",
+            arms={"control": "selected_parent", "skill": "revision_candidate"},
+            automatic_promotion_allowed=False,
+            limitations=report["limitations"]
+            + " Disjoint sample IDs cannot exclude renamed examples or prove independent collection.",
+        )
+        if not missing:
+            before, after = report["audit"]["control"], report["audit"]["skill"]
+            report["error_delta"] = {
+                key: after[key] - before[key] for key in audit.ERRORS
+            }
     return report
 
 
@@ -342,13 +381,25 @@ def evaluate_skill_causal(
     task: str = "prediction-choice",
 ) -> dict:
     """Write the randomized plan before either exposure. Use fresh stateless calls."""
+    return _experiment(
+        repository,
+        lambda: _source(repository, version_ref, attempt_ref),
+        responder,
+        responder_id,
+        out,
+        blocks,
+        task,
+    )
+
+
+def _experiment(repository, load_source, responder, responder_id, out, blocks, task):
     _require(
         callable(responder)
         and isinstance(responder_id, str)
         and 0 < len(responder_id.strip()) <= 256,
         "a named stateless responder is required",
     )
-    source = _source(repository, version_ref, attempt_ref)
+    source = load_source()
     plan, calls = _design(
         source, digest(responder_id), _randomize(source, blocks, task=task)
     )
@@ -360,7 +411,7 @@ def evaluate_skill_causal(
             responses.append(response)
             _append(output, response)
         _require(
-            _source(repository, version_ref, attempt_ref).pins == source.pins,
+            load_source().pins == source.pins,
             "experiment sources changed during paired evaluation",
         )
         report = _report(source, plan, responses)
@@ -372,6 +423,14 @@ def replay_skill_causal(
     repository: ResearchRepository, *, receipt: str | Path, receipt_hash: str
 ) -> dict:
     """Recompute a complete, externally pinned receipt against the current sources."""
+    return _replay(
+        receipt,
+        receipt_hash,
+        lambda plan: _source(repository, plan["version_ref"], plan["attempt_ref"]),
+    )
+
+
+def _replay(receipt, receipt_hash, load_source):
     try:
         data = read_bounded_regular_file(
             receipt, maximum=256 * 1024, label="causal_receipt"
@@ -382,7 +441,7 @@ def replay_skill_causal(
         _require(
             digest([plan, *responses]) == receipt_hash, "causal receipt hash mismatch"
         )
-        source = _source(repository, plan["version_ref"], plan["attempt_ref"])
+        source = load_source(plan)
         expected, _ = _design(source, plan["model_hash"], plan["assignment"])
         _require(
             digest(plan) == digest(expected), "causal plan or pinned sources changed"

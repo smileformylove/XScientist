@@ -82,6 +82,34 @@ def add_skill_commands(subparsers: Any) -> None:
         writes=True,
     )
     revise.add_argument("--version", required=True)
+    revise_audit = command(
+        "revise-audit",
+        "Derive a candidate from the verified Skill arm of a private metric audit.",
+        writes=True,
+    )
+    revise_audit.add_argument("--version", required=True)
+    revise_audit.add_argument("--receipt", required=True)
+    revise_audit.add_argument("--receipt-hash", required=True)
+    holdout = command(
+        "audit-holdout",
+        "Compare candidate and parent on a separate study. Sends draft metrics and the respective Skill to the selected model.",
+    )
+    holdout_replay = command(
+        "audit-holdout-replay",
+        "Recompute a private parent/candidate comparison offline.",
+    )
+    for sub in (holdout, holdout_replay):
+        sub.add_argument("--training-receipt", required=True)
+        sub.add_argument(
+            "--study", required=True, help="Separate holdout research repository."
+        )
+    holdout.add_argument("--version", required=True, help="Audit revision candidate.")
+    holdout.add_argument("--attempt", required=True)
+    holdout.add_argument("--blocks", type=int, default=8)
+    holdout.add_argument("--model", required=True)
+    holdout.add_argument("--out", required=True)
+    holdout_replay.add_argument("--receipt", required=True)
+    holdout_replay.add_argument("--receipt-hash", required=True)
     causal = command(
         "causal",
         "Randomize Skill access in paired calls. Sends numerical predictions or "
@@ -96,6 +124,11 @@ def add_skill_commands(subparsers: Any) -> None:
         choices=("prediction-choice", "metric-audit"),
         default="prediction-choice",
         help="Review controlled reporting errors with metric-audit (at least 8 rows per block).",
+    )
+    causal.add_argument(
+        "--auto-revise-audit",
+        action="store_true",
+        help="Record a candidate from errors in a completed metric audit. Keep --out outside the repository.",
     )
     causal.add_argument("--blocks", type=int, default=4)
     causal.add_argument("--out", required=True, help="New private JSONL receipt file.")
@@ -221,6 +254,33 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             parent_ref=args.parent,
             commit=not args.no_commit,
         )
+    if command == "revise-audit":
+        return library.revise_from_audit(
+            args.version,
+            receipt=args.receipt,
+            receipt_hash=args.receipt_hash,
+            commit=not args.no_commit,
+        )
+    if command == "audit-holdout":
+        from .research_cli import _workflow_model_responder
+
+        return library.audit_holdout(
+            args.version,
+            training_receipt=args.training_receipt,
+            study=ResearchRepository(args.study),
+            attempt_ref=args.attempt,
+            responder=_workflow_model_responder(args.model),
+            responder_id=args.model,
+            out=args.out,
+            blocks=args.blocks,
+        )
+    if command == "audit-holdout-replay":
+        return library.replay_audit_holdout(
+            training_receipt=args.training_receipt,
+            study=ResearchRepository(args.study),
+            receipt=args.receipt,
+            receipt_hash=args.receipt_hash,
+        )
     if command == "causal":
         from .research_cli import _workflow_model_responder
 
@@ -231,6 +291,7 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             responder_id=args.model,
             blocks=args.blocks,
             task=args.task,
+            auto_revise_audit=args.auto_revise_audit,
             out=args.out,
         )
     if command == "causal-replay":

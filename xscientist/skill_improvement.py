@@ -9,6 +9,68 @@ from .research_git import ResearchGitError
 
 REVISER = "agent:skill-reviser"
 SCIENCE_REVISION = "scientific_outcomes.v1"
+AUDIT_REVISION = "metric_audit.v1"
+_AUDIT_CHECKS = {
+    "false_alarms": (
+        "Avoid false alarms. Accept a clean draft when both values, the signed "
+        "difference and its direction agree with the evidence. A positive gain "
+        "supports improved, zero supports unchanged, a loss supports regressed. "
+        'When all checks pass return {"issue":"none"}.'
+    ),
+    "missed_defects": (
+        "Before accepting a draft, check candidate and baseline separately "
+        "against their own evidence. Recompute improvement in the stated "
+        "direction and check the conclusion even when the numbers look plausible."
+    ),
+    "wrong_field": (
+        "Locate the first actual discrepancy. Compare draft.candidate to "
+        "evidence.candidate, then draft.baseline to evidence.baseline. If one "
+        "differs, name that field. Check improvement and conclusion against "
+        "the evidence independently of any mistaken draft value."
+    ),
+}
+
+
+def audit_change(report):
+    """Record a reproducible recipe without publishing the private trial."""
+    from .skill_metric_audit import PROTOCOL, ERRORS
+
+    if report["protocol_kind"] != PROTOCOL or report["status"] != "completed":
+        raise ResearchGitError("revision requires a complete metric audit")
+    fixes = [key for key in ERRORS if report["audit"]["skill"][key]]
+    if not fixes:
+        raise ResearchGitError("no review errors in the Skill arm")
+    return {
+        "method": AUDIT_REVISION,
+        "fixes": fixes,
+        **{
+            k: report[k]
+            for k in (
+                "checkpoint_commit",
+                "attempt_ref",
+                "selection_ref",
+                "receipt_hash",
+                "comparison_hash",
+            )
+        },
+    }
+
+
+def revise_audit(snapshot, parent_ref, change):
+    """Reconstruct only from closed categories. Never import model prose."""
+    checks = [key for key in _AUDIT_CHECKS if key in change["fixes"]]
+    if (
+        checks != change["fixes"]
+        or snapshot.get(change["attempt_ref"])["kind"] != "experiment_attempt"
+    ):
+        raise ResearchGitError("inconsistent audit revision")
+    correction = "\n".join(
+        _AUDIT_CHECKS[key]
+        for key in checks
+        if _AUDIT_CHECKS[key] not in snapshot.templates[parent_ref]
+    )
+    return _revision(snapshot, parent_ref, correction, change)
+
 
 # No free-form text, user-provided values or experiment paths enter a template.
 _SCIENCE_CHECKS = {

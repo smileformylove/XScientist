@@ -9,6 +9,8 @@ from .research_git import ResearchGitError
 from .skill_metrics import _score
 
 PROTOCOL = "xscientist.skill-metric-audit.v1"
+HOLDOUT_PROTOCOL = "xscientist.skill-audit-holdout.v1"
+ERRORS = ("false_alarms", "missed_defects", "wrong_field")
 PROMPT = (
     "Audit a draft research result against the evidence for the same subset. "
     "Only the evidence and direction are authoritative. Check every draft field "

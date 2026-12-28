@@ -191,7 +191,21 @@ def reduce_skill_history(events: list[dict]) -> dict:
                 prior = versions.get(parent)
                 if not isinstance(change, dict) or not prior:
                     raise ResearchGitError("invalid skill revision")
-                if change.get("method") == "scientific_outcomes.v1":
+                if change.get("method") == "metric_audit.v1":
+                    from ai_scientist.protocol.research_vcs import (
+                        research_payload_issues,
+                    )
+
+                    if (
+                        current != parent
+                        or prior["status"] != "reusable"
+                        or selection != change.get("selection_ref")
+                        or research_payload_issues("source_snapshot", row)
+                    ):
+                        raise ResearchGitError(
+                            "expected an audit of the selected parent"
+                        )
+                elif change.get("method") == "scientific_outcomes.v1":
                     from ai_scientist.protocol.research_vcs import (
                         research_payload_issues,
                     )

@@ -37,6 +37,9 @@ from .skill_evaluation import evaluate_skill_pair
 from .skill_health import measure_skill_use
 from .skill_improvement import (
     REVISER,
+    AUDIT_REVISION,
+    audit_change,
+    revise_audit,
     SCIENCE_REVISION,
     replay_outcomes,
     revise,
@@ -84,6 +87,9 @@ def _relations(row: dict) -> list[dict]:
         if row.get("improvement", {}).get("method") == SCIENCE_REVISION:
             for ref in row["improvement"]["observation_refs"]:
                 edge("derived_from", ref, "scientific_outcome")
+        elif row.get("improvement", {}).get("method") == AUDIT_REVISION:
+            edge("derived_from", row["improvement"]["attempt_ref"], "audit_comparison")
+            edge("depends_on", row["improvement"]["selection_ref"], "audit_selection")
         elif "improvement" in row:
             edge("derived_from", row["improvement"]["observation_ref"], "failure")
             edge("derived_from", row["improvement"]["failed_step_ref"], "failed_step")
@@ -233,6 +239,10 @@ class _Snapshot(ResearchRepository):
                     if row["improvement"]["method"] == SCIENCE_REVISION:
                         derived = replay_outcomes(
                             self, row, observations[row["parent_ref"]]
+                        )
+                    elif row["improvement"]["method"] == AUDIT_REVISION:
+                        derived = revise_audit(
+                            self, row["parent_ref"], row["improvement"]
                         )
                     else:
                         derived = revise(
@@ -733,6 +743,106 @@ class SkillLibrary:
                 raise ResearchGitError("scientific revision cannot be reproduced")
             return self._append_revision(snapshot, state, version_ref, derived, commit)
 
+    def revise_from_audit(
+        self,
+        version_ref: str,
+        *,
+        receipt: str | Path,
+        receipt_hash: str,
+        commit: bool = True,
+    ) -> dict:
+        """Append a candidate from the selected arm of a pinned private metric audit."""
+        from .skill_audit_holdout import training_report
+
+        with _repository_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            parent = snapshot.version(version_ref)["payload"]
+            state = snapshot.verify(parent["skill_id"])
+            versions = state["versions"]
+            existing = next(
+                (
+                    v
+                    for v in versions
+                    if v["parent_ref"] == version_ref
+                    and v.get("improvement", {}).get("method") == AUDIT_REVISION
+                ),
+                None,
+            )
+            if not state["operating_available"] or state["current_ref"] != version_ref:
+                raise ResearchGitError(
+                    "audit revision requires the selected available parent"
+                )
+            report = training_report(
+                self.repo,
+                version_ref,
+                receipt,
+                receipt_hash,
+                existing and existing["improvement"]["checkpoint_commit"],
+            )
+            change = audit_change(report)
+            if existing:
+                if change != existing["improvement"]:
+                    raise ResearchGitError(
+                        "a different audit already produced this child"
+                    )
+                ref = existing["version_ref"]
+                snapshot.read(ref, state)
+                return {
+                    **_summary(state, ref),
+                    "event": "version",
+                    "event_ref": ref,
+                    "commit": None,
+                }
+            if (
+                versions[-1]["version_ref"] != version_ref
+                or state["remaining_events"] - state["reserved_events"] < 6
+            ):
+                raise ResearchGitError(
+                    "expected the latest selected parent and capacity for a revision"
+                )
+            derived = revise_audit(snapshot, version_ref, change)
+            return self._append_revision(snapshot, state, version_ref, derived, commit)
+
+    def audit_holdout(
+        self,
+        version_ref: str,
+        *,
+        training_receipt: str | Path,
+        study: ResearchRepository,
+        attempt_ref: str,
+        responder: Responder,
+        responder_id: str,
+        out: str | Path,
+        blocks: int = 8,
+    ) -> dict:
+        """Compare a revision against its selected parent on a disjoint study."""
+        from .skill_audit_holdout import evaluate
+
+        return evaluate(
+            self.repo,
+            version_ref,
+            training_receipt,
+            study,
+            attempt_ref,
+            responder,
+            responder_id,
+            out,
+            blocks,
+        )
+
+    def replay_audit_holdout(
+        self,
+        *,
+        training_receipt: str | Path,
+        study: ResearchRepository,
+        receipt: str | Path,
+        receipt_hash: str,
+    ) -> dict:
+        """Re-verify both experiments, the candidate recipe and the private holdout."""
+        from .skill_audit_holdout import replay
+
+        return replay(self.repo, training_receipt, study, receipt, receipt_hash)
+
     def causal(
         self,
         version_ref: str,
@@ -743,11 +853,25 @@ class SkillLibrary:
         out: str | Path,
         blocks: int = 4,
         task: str = "prediction-choice",
+        auto_revise_audit: bool = False,
     ) -> dict:
-        """Test Skill access during prediction choice or blinded metric review."""
+        """Run paired calls, optionally recording one audited child after scoring."""
         from .skill_causal import evaluate_skill_causal
+        from .skill_metric_audit import ERRORS
 
-        return evaluate_skill_causal(
+        if type(auto_revise_audit) is not bool or (
+            auto_revise_audit and task != "metric-audit"
+        ):
+            raise ResearchGitError(
+                "automatic audit revision requires task metric-audit"
+            )
+        if auto_revise_audit and Path(out).resolve().is_relative_to(
+            self.repo.path.resolve()
+        ):
+            raise ResearchGitError(
+                "keep the private auto-revision receipt outside the study"
+            )
+        report = evaluate_skill_causal(
             self.repo,
             version_ref,
             attempt_ref=attempt_ref,
@@ -757,6 +881,21 @@ class SkillLibrary:
             blocks=blocks,
             task=task,
         )
+        if not auto_revise_audit:
+            return report
+        if report["status"] != "completed":
+            revision = {"status": "skipped", "reason": "incomplete_audit"}
+        elif not any(report["audit"]["skill"][key] for key in ERRORS):
+            revision = {"status": "skipped", "reason": "no_treatment_errors"}
+        else:
+            try:
+                revision = self.revise_from_audit(
+                    version_ref, receipt=out, receipt_hash=report["receipt_hash"]
+                )
+            except ResearchGitError:
+                # Keep the scored receipt usable even if concurrent changes prevent appending.
+                revision = {"status": "blocked", "reason": "revision_not_recorded"}
+        return {**report, "revision": revision}
 
     def replay_causal(self, *, receipt: str | Path, receipt_hash: str) -> dict:
         """Verify a private causal receipt without invoking a model."""

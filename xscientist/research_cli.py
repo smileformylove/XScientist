@@ -2393,8 +2393,9 @@ def main(
                 print(result[key], end="")
             else:
                 _print_json(result)
-            if args.skill_command in {"causal", "causal-replay"} and result["status"] == "incomplete":
-                return 3
+            if args.skill_command in {"causal", "causal-replay", "audit-holdout", "audit-holdout-replay"}:
+                if result["status"] == "incomplete" or result.get("revision", {}).get("status") == "blocked":
+                    return 3
             return 0
 
         if args.command == "video":
