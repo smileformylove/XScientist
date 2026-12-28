@@ -25,12 +25,12 @@ from xscientist.research_commands import (
 )
 from xscientist.research_git import ResearchGitError, create_checkpoint
 from xscientist.skill_library import SkillLibrary
-from xscientist.skill_reflection import reflect_skill
+from xscientist.skill_reflection import _experiment_findings, reflect_skill
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="Git is required")
 
 
-def _negative(repo):
+def _negative(repo, *, reported=0.49, measured=0.49):
     root = repo.path
     data = _prepare_data(root)
     plan, draft = _multi_task_plan()
@@ -54,7 +54,7 @@ def _negative(repo):
         data_snapshot_id=data["snapshot_id"],
     )
     path = root / ".ara-store" / "private-accuracy.json"
-    path.write_text(json.dumps({"accuracy": 0.49}), encoding="utf-8")
+    path.write_text(json.dumps({"accuracy": measured}), encoding="utf-8")
     hashes = {"result": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
     attempt = save_experiment(
         str(root),
@@ -109,7 +109,7 @@ def _negative(repo):
         str(root),
         result_summary="Private accuracy canary.",
         attempt_ids=[attempt],
-        metrics={"accuracy": 0.49},
+        metrics={"accuracy": reported},
     )["object"].object_id
     disposition = record_attempt_disposition(
         str(root),
@@ -120,6 +120,39 @@ def _negative(repo):
         negative_result_evidence_id=evidence,
     )["object"].object_id
     return path, evidence, attempt, binding, disposition
+
+
+@pytest.mark.parametrize("changes", [{"reported": 0.99}, {"measured": 0.99}])
+def test_negative_requires_agreement_on_registered_measurement(tmp_path, changes):
+    repo = _repo(tmp_path)
+    _, evidence, attempt, _, _ = _negative(repo, **changes)
+    # The recorder accepted every digest, including an authentic artifact
+    # whose value disagrees with the registry. Neither target can attest it.
+    gates = repo.objects(kind="gate_decision")
+    head = repo.status()["head"]
+    for target in (evidence, attempt):
+        (result,) = _experiment_findings(repo, head, repo.get(target), gates)
+        assert result["code"] == "negative_result_unverified"
+        assert "0.99" not in json.dumps(result)
+
+
+def test_negative_rechecks_registry_even_when_gates_still_agree(tmp_path):
+    repo = _repo(tmp_path)
+    _, evidence, _, _, _ = _negative(repo)
+    gates = repo.objects(kind="gate_decision")
+    head = repo.status()["head"]
+    item = repo.get(evidence)
+    assert (
+        _experiment_findings(repo, head, item, gates)[0]["code"]
+        == "terminal_negative_preserved"
+    )
+    registry = repo.path / "experiment_registry.jsonl"
+    row = json.loads(registry.read_text(encoding="utf-8"))
+    row["result_summary"]["accuracy"] = 0.01
+    registry.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    (result,) = _experiment_findings(repo, head, item, gates)
+    assert result["code"] == "negative_result_unverified"
+    assert "0.01" not in json.dumps(result)
 
 
 def test_retained_negative_outcome_is_not_a_skill_failure(tmp_path):

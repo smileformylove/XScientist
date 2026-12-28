@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import math
+from pathlib import PurePosixPath
+
 from ai_scientist.protocol.canonical_json import canonical_content_hash
 from ai_scientist.protocol.hashing import content_hash
+from ai_scientist.utils.safe_files import read_bounded_regular_file
 from ai_scientist.utils.trajectory_binding import (
     ATTEMPT_DISPOSITION_PROTOCOL,
     TRAJECTORY_BINDING_PROTOCOL,
+    attempt_registry_contract_errors,
+    registry_row_hash,
+    terminal_negative_contract_errors,
 )
 
 from .research_authority import require_independent_evaluator
@@ -14,7 +21,9 @@ from .research_closure import audit_research_closure
 from .research_context import research_context_issues
 from .research_git import (
     ResearchGitError,
+    _has_symlink_component,
     _head,
+    _normalise_relative,
     _repository_read_lock,
     _repository_root,
 )
@@ -158,6 +167,103 @@ def _scope(repo: _Snapshot, observation: dict) -> tuple[list[str], list[str]]:
     return sorted(targets), sorted(contexts)
 
 
+def _bound_row(repo, head, origin, binding):
+    """Find the exact row at binding, at the current checkpoint and on disk."""
+    from ai_scientist.utils.experiment_registry import (
+        _parse_registry_bytes,
+        load_verified_experiment_records,
+    )
+    from .research_dag import _blob_bytes_at_commit
+
+    shown = repo.show(origin)
+    checkpoint = shown["checkpoint"]
+    paths = checkpoint["changed_paths"]
+    if (
+        shown.get("checkpoint_hash_valid") is not True
+        or checkpoint["stage"] != "review"
+        or f".xscientist/objects/gate_decision/{binding['object_id']}.json" not in paths
+    ):
+        raise ValueError("invalid registry checkpoint")
+    # A paper may live below the research root. Never search another paper's
+    # registry or accept a caller-provided path for the same record ID.
+    (path,) = [
+        value
+        for value in paths
+        if PurePosixPath(value).name == "experiment_registry.jsonl"
+    ]
+    if _normalise_relative(path) != path or _has_symlink_component(repo.path, path):
+        raise ValueError("invalid registry location")
+    payload = binding["payload"]
+
+    def bound(rows):
+        (row,) = [
+            item
+            for item in rows
+            if item.get("record_type") != "attempt_disposition"
+            and str(item.get("record_id") or "").strip() == payload["record_id"]
+        ]
+        if registry_row_hash(row) != payload["registry_row_hash"]:
+            raise ValueError("registry row changed")
+        return row
+
+    for commit in (origin, head):
+        raw = _blob_bytes_at_commit(
+            repo.path, commit, path, required=True, maximum=64 * 1024**2
+        )
+        bound(_parse_registry_bytes(raw))
+    return bound(load_verified_experiment_records((repo.path / path).parent))
+
+
+def _measured_negative(repo, head, origin, protocol, attempt, records, evidence):
+    """A hash authenticates retained bytes, but does not tie a number to them."""
+    from .research_dag import _json_blob_at_commit, _sha256_bytes, _strict_json_bytes
+
+    if repo.show(head).get("checkpoint_hash_valid") is not True:
+        return False
+    for item in (protocol, attempt, *records, evidence):
+        path = f".xscientist/objects/{item['kind']}/{item['object_id']}.json"
+        if _json_blob_at_commit(repo.path, head, path, required=True) != item:
+            return False
+    row = _bound_row(repo, head, origin, records[0])
+    if attempt_registry_contract_errors(
+        row, attempt, registration_object_id=protocol["object_id"]
+    ) or terminal_negative_contract_errors(repo, records[1], attempt, registry_row=row):
+        return False
+    (metric,) = [
+        outcome["metric"]
+        for outcome in protocol["payload"]["outcomes"]
+        if outcome["task_id"] == row["task_id"]
+    ]
+    if not metric or metric != row["metric"]:
+        return False
+    artifact = records[1]["payload"]["negative_result_artifact"]
+    path = artifact["path"]
+    if _normalise_relative(path) != path or _has_symlink_component(repo.path, path):
+        return False
+    raw = read_bounded_regular_file(
+        repo.path / path, maximum=64 * 1024**2, label="negative_result"
+    )
+    if _sha256_bytes(raw) != artifact["content_hash"]:
+        return False
+    data = _strict_json_bytes(raw)
+    if not isinstance(data, dict):
+        return False
+    # Treat unsupported or ambiguous result formats as unverified.
+    (measured,) = [
+        values[metric]
+        for values in (data, data.get("metrics"), data.get("result_summary"))
+        if isinstance(values, dict) and metric in values
+    ]
+    values = (
+        measured,
+        row["result_summary"][metric],
+        evidence["payload"]["metrics"][metric],
+    )
+    return all(
+        type(v) in (float, int) and math.isfinite(v) and v == measured for v in values
+    )
+
+
 def _negative(repo, head, attempt, subject, gates):
     """Reuse the host's confirmatory gate checks, including rehashing local bytes."""
     ref = attempt["object_id"]
@@ -179,6 +285,7 @@ def _negative(repo, head, attempt, subject, gates):
         return unverified
     lifecycle = ResearchLifecycle(repo)
     records = []
+    binding_commit = None
     for kind in (TRAJECTORY_BINDING_PROTOCOL, ATTEMPT_DISPOSITION_PROTOCOL):
         rows = [
             item
@@ -193,6 +300,8 @@ def _negative(repo, head, attempt, subject, gates):
             origin = repo.blame(key, commit=head).get("origin") or {}
             if not origin.get("commit"):
                 return unverified
+            if kind == TRAJECTORY_BINDING_PROTOCOL:
+                binding_commit = origin["commit"]
             lifecycle._validate_confirmatory_gate_path(
                 f".xscientist/objects/gate_decision/{key}.json",
                 commit=origin["commit"],
@@ -209,6 +318,21 @@ def _negative(repo, head, attempt, subject, gates):
         or disposition.get("attempt_record_hash") != binding["registry_row_hash"]
         or disposition.get("attempt_record_id") != binding["record_id"]
         or subject not in (ref, evidence)
+    ):
+        return unverified
+    try:
+        if not _measured_negative(
+            repo, head, binding_commit, protocol, attempt, records, repo.get(evidence)
+        ):
+            return unverified
+    except (
+        ResearchGitError,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RecursionError,
+        OverflowError,
     ):
         return unverified
     return _finding(
