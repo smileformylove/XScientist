@@ -94,7 +94,12 @@ def add_video_commands(subparsers: Any) -> None:
     events.add_argument(
         "--min-margin",
         type=float,
-        help="Minimum cosine lead for each sample or, with --temporal, each adjacent pair of steps (default 0.05).",
+        help="Minimum cosine lead per sample or temporal pair (default 0.05). With --continuous, overrides the adaptive minimum change in lead.",
+    )
+    events.add_argument(
+        "--continuous",
+        action="store_true",
+        help="Detect sustained changes in ordered deep steps with adaptive margins and refined boundaries.",
     )
     events.add_argument(
         "--temporal",
@@ -484,6 +489,7 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             min_score=args.min_score,
             min_margin=args.min_margin,
             temporal=args.temporal,
+            continuous=args.continuous,
             max_peak_drop=args.max_peak_drop,
             high_precision=args.high_precision,
             max_visual_drift=args.max_visual_drift,

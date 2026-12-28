@@ -1,0 +1,184 @@
+"""Sustained phase changes from sparse, ordered deep video samples."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from itertools import groupby, pairwise
+from statistics import mean, median
+
+from .video_semantic import _sample_key
+
+
+def _blocks(frames, scores, start, end, gap, minimum, rejected):
+    # A conflicting observation at the same PTS is a break, never two votes.
+    timelines = defaultdict(dict)
+    for row in frames:
+        frame = row["frame_ref"]
+        t, roi = _sample_key(frame, row["region"])
+        if start <= t < end:
+            prior = timelines[roi].setdefault(t, frame)
+            if prior and prior["artifact_hash"] != frame["artifact_hash"]:
+                timelines[roi][t] = None
+
+    for roi, timeline in timelines.items():
+        block = []
+        previous = None
+        for t, frame in sorted(timeline.items()):
+            row = (
+                {k: v[frame["artifact_hash"]] for k, v in scores.items()}
+                if frame
+                else {}
+            )
+            valid = bool(row) and max(row.values()) >= minimum
+            if not valid:
+                rejected["breaks"] += 1
+            if block and (not valid or gap(previous, t)):
+                yield roi, block
+                block = []
+            if valid:
+                block.append((frame, row))
+            previous = t
+        if block:
+            yield roi, block
+
+
+def _offsets(block, keys):
+    # Compare prompts within each frame to remove common lighting/scene
+    # effects. Trim extremes before centering consistently biased prompts.
+    centered = defaultdict(list)
+    for _, row in block:
+        baseline = mean(row.values())
+        for k in keys:
+            centered[k].append(row[k] - baseline)
+    result = {}
+    trim = len(block) // 8
+    for k, values in centered.items():
+        values.sort()
+        lo, hi = values[trim], values[-trim - 1]
+        midpoint = (lo + hi) / 2
+        result[k] = (
+            0.0 if lo < -0.005 and hi > 0.005 else max(-0.03, min(0.03, midpoint))
+        )
+    return result
+
+
+def _runs(block, offsets, minimum):
+    decisions = []
+    for _, row in block:
+        ranking = sorted(((v - offsets[k], k) for k, v in row.items()), reverse=True)
+        score, key = ranking[0]
+        decisions.append(key if score > ranking[1][0] and row[key] >= minimum else None)
+    # Smooth one weak local reversal only with support on BOTH sides.
+    smoothed = decisions.copy()
+    for i in range(1, len(block) - 1):
+        a, b, c = decisions[i - 1 : i + 2]
+        if a is not None and a == c and b is not None and b != a:
+            row = block[i][1]
+            if row[a] >= minimum and row[b] - offsets[b] - row[a] + offsets[a] <= 0.01:
+                smoothed[i] = a
+    pos = 0
+    for label, items in groupby(smoothed):
+        end = pos + sum(1 for _ in items)
+        yield label, pos, end
+        pos = end
+
+
+def _refine(block, labels, cuts, offsets, minimum, margin):
+    """Refit ambiguous switches by comparing local two-sided lead changes."""
+    transitions = []
+    for j, (a, b) in enumerate(pairwise(labels), 1):
+        left, cut, right = cuts[j - 1 : j + 2]
+        region = block[left:right]
+        leads = [row[a] - row[b] for _, row in region]
+        noise = median(abs(x - y) for x, y in pairwise(leads))
+        required = margin if margin is not None else min(0.05, max(0.02, 1.5 * noise))
+
+        def jump(p):
+            i = p - left
+            return mean(leads[i - 2 : i]) - mean(leads[i : i + 2])
+
+        options = [cut]
+        for p, k in ((cut - 1, b), (cut + 1, a)):
+            if left + 2 <= p <= right - 2:
+                row = block[min(p, cut)][1]
+                residual = row[a] - offsets[a] - row[b] + offsets[b]
+                if row[k] >= minimum and abs(residual) <= 0.015:
+                    options.append(p)
+        best = max(options, key=jump)
+        cuts[j] = best
+        transitions.append(
+            {
+                "min_lead_change": round(required, 12),
+                "shift_samples": best - cut,
+                "last_before_seconds": block[best - 1][0]["timestamp_seconds"],
+                "first_after_seconds": block[best][0]["timestamp_seconds"],
+            }
+        )
+
+    # Validate against FINAL boundaries. A later phase may have moved.
+    for j, (a, b) in enumerate(pairwise(labels)):
+        left, cut, right = cuts[j : j + 3]
+        leads = [row[a] - row[b] for _, row in block[left:right]]
+        i = cut - left
+        change = round(mean(leads[:i]) - mean(leads[i:]), 12)
+        local = round(mean(leads[i - 2 : i]) - mean(leads[i : i + 2]), 12)
+        if (
+            min(change, local) < transitions[j]["min_lead_change"]
+            or min(change, local) <= 0
+        ):
+            return None
+        transitions[j].update(lead_change=change, local_change=local)
+    return transitions
+
+
+def _sample(frame, row, label):
+    score = row[label]
+    runner = max(v for k, v in row.items() if k != label)
+    return {
+        "frame_ref": frame,
+        "score": score,
+        "sources": {
+            "embedding": {
+                "score": score,
+                "runner_up_score": runner,
+                "margin": round(score - runner, 12),
+            }
+        },
+    }
+
+
+def continuous_sequences(
+    frames, scores, labels, start, end, gap, minimum, min_samples, margin, rejected
+):
+    n = len(labels)
+    for roi, block in _blocks(frames, scores, start, end, gap, minimum, rejected):
+        if len(block) < max(min_samples, 2 * n):
+            continue
+        offsets = _offsets(block, scores)
+        runs = list(_runs(block, offsets, minimum))
+        i = 0
+        while i + n <= len(runs):
+            window = runs[i : i + n]
+            i += 1
+            if [k for k, _, _ in window] != labels:
+                continue
+            cuts = [lo for _, lo, _ in window] + [window[-1][2]]
+            if cuts[-1] - cuts[0] < min_samples or any(
+                b - a < 2 for a, b in pairwise(cuts)
+            ):
+                rejected["short"] += 1
+                continue
+            switches = _refine(block, labels, cuts, offsets, minimum, margin)
+            if not switches:
+                rejected["weak"] += 1
+                continue
+            groups = [
+                [_sample(f, row, k) for f, row in block[lo:hi]]
+                for k, (lo, hi) in zip(labels, pairwise(cuts))
+            ]
+            yield roi, groups, {
+                "prompt_offsets": [round(offsets[k], 12) for k in labels],
+                "block_seconds": [block[i][0]["timestamp_seconds"] for i in (0, -1)],
+                "transitions": switches,
+            }
+            i += n - 1

@@ -533,6 +533,43 @@ pass. Check examples with missing subjects, reverse order and known
 boundaries before choosing a mode. Omit `--high-precision` and
 `--max-visual-drift` to retain the existing behavior.
 
+### Detect sustained phase changes
+
+Try `--continuous` when two descriptions of an action share a persistent
+subject and one prompt wins most frames. Use an ordered deep query.
+
+```bash
+xscientist research video search-events --step "a bird standing on a bank" \
+  --step "a bird taking flight" --continuous --max-gap 1 --index "$DEEP" \
+  --index-hash "$INDEX_HASH" --model-dir "$CLIP" --repo ./study --json
+```
+
+In Python pass `continuous=True`. This mode excludes `--temporal`,
+`--high-precision` and their tuning options. Earlier modes keep their
+defaults. Each phase needs at least two distinct sampled times, in addition
+to the whole-event `--min-samples` requirement.
+
+* Work separately per asset, stream and ROI. Gaps, conflicting images at
+  one timestamp and frames below every score floor break the block.
+  The default raw cosine floor is 0.20. Override with `--min-score`.
+* Center each prompt against the frame mean. Estimate its persistent bias
+  from the midpoint after trimming one eighth at each end. Skip centering
+  for prompts with clear support on both sides of the mean. Cap the offset
+  at ±0.03. A single reversal of at most 0.01 can be smoothed between two
+  agreeing neighbors. Every assigned prompt must clear the raw floor.
+* An ambiguous boundary (adjusted difference at most 0.015) can move one
+  sample to maximize the change in raw lead across the nearest two samples
+  on each side. Require both this local change and the change between
+  phase means to reach 1.5 times the median absolute successive change in
+  lead, clamped to 0.02–0.05. Use `--min-margin` to set the minimum change
+  explicitly. Both changes must remain positive.
+
+Check `continuous.transitions` for the chosen threshold, observed changes,
+sample shift and two timestamps bracketing each switch. The original scores
+and negative margins remain visible. No frame is interpolated. Brief actions
+can still be missed. Camera movement and a different subject entering the
+scene can mimic an action. Review the cited frames before using any result.
+
 ## Find and replay saved findings
 
 Use a single video asset ID in `ASSET`. Optionally set `INDEX` to a timed

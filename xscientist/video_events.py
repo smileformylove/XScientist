@@ -345,7 +345,16 @@ def _sequences(timeline, labels, gap, minimum, *, accept=None, split=None):
         i += 1
 
 
-def _event(state, roi, groups, commitment, *, temporal_margin=None, contrasts=None):
+def _event(
+    state,
+    roi,
+    groups,
+    commitment,
+    *,
+    temporal_margin=None,
+    contrasts=None,
+    continuous=None,
+):
     samples = [
         {"step_index": step, **row}
         for step, group in enumerate(groups)
@@ -391,6 +400,8 @@ def _event(state, roi, groups, commitment, *, temporal_margin=None, contrasts=No
         }
     if contrasts is not None:
         result["high_precision"] = contrasts(groups)
+    if continuous is not None:
+        result["continuous"] = continuous
     return {**result, "event_hash": digest(result)}
 
 
@@ -411,6 +422,7 @@ def search_video_events(
     temporal: bool = False,
     max_peak_drop: float | None = None,
     high_precision: bool = False,
+    continuous: bool = False,
     max_visual_drift: float | None = None,
     limit: int = 4,
     budget_tokens: int = 4096,
@@ -429,6 +441,8 @@ def search_video_events(
     With high_precision=True, also split visually dissimilar samples of a
     step and require the prompt to beat its score on either adjacent step
     and the minimum score by min_margin. This implies temporal scoring.
+    With continuous=True, require two samples per phase and an adaptive
+    minimum change in relative prompt lead (override with min_margin).
     """
     selected = _ids(asset_ids, required=False)
     if model_dir is not None and encoder is not None:
@@ -441,6 +455,11 @@ def search_video_events(
     if type(high_precision) is not bool or (high_precision and not ordered_deep):
         raise ResearchGitError("high precision requires ordered deep video steps")
     temporal = temporal or high_precision
+    if type(continuous) is not bool or (continuous and (not ordered_deep or temporal)):
+        raise ResearchGitError(
+            "continuous requires ordered deep steps without temporal or high precision"
+        )
+    adaptive = continuous and min_margin is None
     if max_visual_drift is not None and (
         not high_precision
         or type(max_visual_drift) not in (int, float)
@@ -476,7 +495,7 @@ def search_video_events(
     end = None if end_seconds is None else _number(end_seconds, "end_seconds")
     gap = _number(max_gap_seconds, "max_gap_seconds", positive=True)
     if min_score is None:
-        min_score = 0.25 if deep else 1.0
+        min_score = 0.20 if continuous else (0.25 if deep else 1.0)
     minimum = _number(min_score, "min_score", positive=True)
     if minimum > 1:
         raise ResearchGitError("video event minimum score must be at most 1")
@@ -535,6 +554,25 @@ def search_video_events(
         )
         for asset in assets:
             state = states[asset]
+            if continuous:
+                from .video_continuous import continuous_sequences
+
+                for roi, groups, details in continuous_sequences(
+                    state.frames,
+                    embeddings,
+                    labels,
+                    start,
+                    end,
+                    lambda a, b: _gap(a, b) > gap,
+                    minimum,
+                    min_samples,
+                    None if adaptive else margin,
+                    rejected,
+                ):
+                    events.append(
+                        _event(state, roi, groups, commitment, continuous=details)
+                    )
+                continue
             timelines = _timelines(
                 state,
                 labels,
@@ -615,7 +653,23 @@ def search_video_events(
             "unverified. Cosine cutoffs require calibration for the selected model."
         ),
     }
-    if temporal:
+    if continuous:
+        report["continuous"] = {
+            "strategy": "centered_phase_leads_v1",
+            "min_samples_per_step": 2,
+            "min_lead_change": None if adaptive else margin,
+            "adaptive": adaptive,
+            "sample_breaks": rejected["breaks"],
+            "rejected_short_sequences": rejected["short"],
+            "rejected_weak_sequences": rejected["weak"],
+        }
+        report["limitations"] = (
+            "Sustained changes in relative scores are retrieval hints. A prompt can "
+            "lose on raw scores throughout. Camera motion and unrelated scenes can "
+            "cause changes. Bounds bracket sampled frames only. Unsampled intervals "
+            "and actual action continuity remain unknown."
+        )
+    elif temporal:
         report.update(
             min_margin=margin,
             filtered_below_min_score=rejected["score"],
