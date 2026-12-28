@@ -311,6 +311,7 @@ class _Workflow:
         record_clock: bool,
         skill: dict | None,
         automatic: dict | None,
+        omit_skill: str | None,
     ) -> None:
         self.repository = repository
         self.run_id = run_id
@@ -323,6 +324,7 @@ class _Workflow:
         self.video = video
         self.skill = skill
         self.automatic = automatic
+        self.omit_skill = omit_skill
         self.activated_versions: set[str] = set()
         contracts = research_workflow_contracts(
             video=video is not None,
@@ -486,7 +488,9 @@ class _Workflow:
                 actor_id=actor,
             )
             self.activated_versions.update(
-                item["version_ref"] for item in mounted if item["mode"] != "trial"
+                item["version_ref"]
+                for item in mounted
+                if item["mode"] != "trial" and self.omit_skill is None
             )
             try:
                 raw = self.responder(role, contract["prompt"], deepcopy(request))
@@ -620,6 +624,7 @@ class _Workflow:
             }
         return {
             **clock,
+            **({"skill_omission": self.omit_skill} if self.omit_skill else {}),
             **(
                 {"skill_usage": usage}
                 if self.skill is not None or self.automatic is not None
@@ -720,6 +725,50 @@ class _Workflow:
             )
 
 
+def _composition_controls(
+    automatic: dict, controls: dict, responder_id: str | None, omitted: str | None
+) -> tuple[dict, dict]:
+    """Commit to the full ranked treatment before removing one leaf, without refilling."""
+    from ai_scientist.utils.semantic_memory import estimate_text_tokens
+
+    versions = {
+        role: [match["version_ref"] for match in result["matches"]]
+        for role, result in automatic.items()
+    }
+    requires = {
+        key: value
+        for result in automatic.values()
+        for key, value in result.get("requires", {}).items()
+    }
+    binding = {
+        "versions": versions,
+        "responder_bound": isinstance(responder_id, str) and bool(responder_id.strip()),
+        "base_hash": canonical_content_hash(controls),
+        "requires": requires,
+    }
+    if omitted is None:
+        return binding, automatic
+    if not any(len(refs) >= 2 and omitted in refs for refs in versions.values()) or any(
+        omitted in deps for deps in requires.values()
+    ):
+        raise ResearchGitError("omit a single leaf version from a selected composition")
+    active = {}
+    for role, result in automatic.items():
+        remaining = {
+            key: [item for item in result[key] if item["version_ref"] != omitted]
+            for key in ("skills", "matches")
+        }
+        active[role] = {
+            **remaining,
+            "estimated_tokens": (
+                estimate_text_tokens({"skills": remaining["skills"]})
+                if remaining["skills"]
+                else 0
+            ),
+        }
+    return binding, active
+
+
 def run_research_workflow(
     repo: str | Path,
     *,
@@ -733,6 +782,7 @@ def run_research_workflow(
     trial_skill: str | None = None,
     skill_version: str | None = None,
     auto_skills: str | None = None,
+    omit_skill: str | None = None,
     video_client: Any = None,
     video_model: str | None = None,
     video_observation_refs: Sequence[str] = (),
@@ -766,6 +816,8 @@ def run_research_workflow(
     ):
         raise ResearchGitError("choose one workflow skill mode")
     automatic = None
+    if omit_skill is not None and auto_skills is None:
+        raise ResearchGitError("omitting a member requires automatic skills")
     if auto_skills is not None:
         from .skill_library import SkillLibrary
 
@@ -800,13 +852,7 @@ def run_research_workflow(
             }
         )
         start_refs.extend(pins)
-        controls["automatic_skills"] = {
-            "domain": auto_skills,
-            "versions": {
-                role: [match["version_ref"] for match in result["matches"]]
-                for role, result in automatic.items()
-            },
-        }
+        controls["automatic_skills"] = auto_skills
     if video_index_refs and video_model is None and not video_observation_refs:
         raise ResearchGitError(
             "video indexes require a video model or a saved observation"
@@ -827,6 +873,13 @@ def run_research_workflow(
         controls["video"] = video.view(targets)
         controls["video_model"] = video_model
         start_refs.extend(video_refs(controls["video"]))
+    skill_controls = None
+    if automatic is not None:
+        skill_controls, active = _composition_controls(
+            automatic, controls, responder_id, omit_skill
+        )
+    else:
+        active = None
     workflow = _Workflow(
         repository,
         run_id,
@@ -837,7 +890,8 @@ def run_research_workflow(
         video,
         record_clock,
         skill,
-        automatic,
+        active,
+        omit_skill,
     )
     with _repository_lock(repository.path):
         if workflow.ledger.history(run_id):
@@ -857,7 +911,7 @@ def run_research_workflow(
             from .skill_library import SkillLibrary
 
             SkillLibrary(repository)._verify_pins(
-                list(reservations.values()), starting=True
+                list(reservations.values()), starting=omit_skill is None
             )
         workflow.ledger.append(
             run_id,
@@ -865,7 +919,12 @@ def run_research_workflow(
             "plan",
             "completed",
             case,
-            output_value={"protocol_kind": workflow.protocol, "controls": controls},
+            output_value={
+                "protocol_kind": workflow.protocol,
+                "controls": skill_controls or controls,
+            },
+            skill_controls=skill_controls,
+            skill_omission=omit_skill,
             context_refs=start_refs,
             # Keep the initial task hash comparable to the no-skill baseline.
             skill_trial=_trial(skill, "selected") if skill is not None else None,

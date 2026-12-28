@@ -1967,6 +1967,10 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
         "--auto-skills", metavar="DOMAIN",
         help="Retrieve selected procedures for this task within one domain."
     )
+    workflow_run.add_argument(
+        "--omit-skill", metavar="VERSION",
+        help="Remove one leaf from an automatic composition for an isolated comparison."
+    )
     video = workflow_run.add_argument_group("bounded video review")
     video.add_argument(
         "--video-model",
@@ -4537,6 +4541,7 @@ def main(
                 trial_skill=args.trial_skill,
                 skill_version=args.skill_version,
                 auto_skills=args.auto_skills,
+                omit_skill=args.omit_skill,
                 video_client=video_client,
                 video_model=video_model,
                 video_observation_refs=args.video_observation_refs,
