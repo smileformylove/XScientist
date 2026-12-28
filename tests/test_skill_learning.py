@@ -11,7 +11,7 @@ from tests.test_skill_auto_workflow import _DOMAIN, _TASK, _select_pair, require
 from xscientist import research_cli
 from xscientist.research_git import ResearchGitError
 from xscientist.research_run import ResearchRunLedger
-from xscientist.research_workflow import run_research_workflow
+from xscientist.research_workflow import _composition_controls, run_research_workflow
 from xscientist.skill_learning import _infer, _discover, learn_skill_dependencies
 from xscientist.skill_library import SkillLibrary
 
@@ -151,6 +151,37 @@ def test_discovery_quarantines_repeated_counterexamples_without_hiding_other_pai
     assert decisions[0]["reason"] == "ambiguous_repeats"
     with pytest.raises(ResearchGitError):
         _discover(snapshot, "")
+
+
+def test_omission_preserves_one_report_and_respects_prerequisites_in_either_role():
+    def role(parent):
+        entries = [{"version_ref": ref} for ref in (parent, "child")]
+        return {
+            "skills": entries,
+            "matches": entries,
+            "dependency_hash": digest("study"),
+            "requires": {"child": [parent]},
+        }
+
+    roles = {"inspector": role("a"), "repair_planner": role("b")}
+    binding, active = _composition_controls(roles, {}, "fixed", "child")
+    full, _ = _composition_controls(roles, {}, "fixed", None)
+    assert full == binding
+    assert not binding["requires"] and binding["dependency_hash"] == digest("study")
+    for name, ref in (("inspector", "a"), ("repair_planner", "b")):
+        assert binding["role_requires"][name] == {"child": [ref]}
+        assert active[name]["dependency_hash"] == digest("study")
+        assert active[name]["skills"] == [{"version_ref": ref}]
+        assert not active[name]["requires"]
+        with pytest.raises(ResearchGitError, match="leaf"):
+            _composition_controls(roles, {}, "fixed", ref)
+
+    roles["inspector"]["dependency_hash"] = digest("other")
+    with pytest.raises(ResearchGitError, match="same dependency report"):
+        _composition_controls(roles, {}, "fixed", None)
+    del roles["inspector"]["dependency_hash"]
+    with pytest.raises(ResearchGitError, match="same dependency report"):
+        _composition_controls(roles, {}, "fixed", None)
 
 
 @requires_git

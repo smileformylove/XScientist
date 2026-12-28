@@ -805,31 +805,27 @@ def _composition_controls(
         role: [match["version_ref"] for match in result["matches"]]
         for role, result in automatic.items()
     }
-    requires = {
-        key: value
-        for result in automatic.values()
-        for key, value in result.get("requires", {}).items()
-    }
+    graphs = {role: result.get("requires", {}) for role, result in automatic.items()}
+    hashes = {result.get("dependency_hash") for result in automatic.values()}
+    if len(hashes) > 1:
+        raise ResearchGitError("skill roles must use the same dependency report")
+    dependency_hash = next(iter(hashes), None)
     binding = {
         "versions": versions,
         "responder_bound": isinstance(responder_id, str) and bool(responder_id.strip()),
         "base_hash": canonical_content_hash(controls),
-        "requires": requires,
+        "requires": {},
     }
-    if any("dependency_hash" in result for result in automatic.values()):
-        binding.update(
-            requires={},
-            dependency_hash=automatic["inspector"]["dependency_hash"],
-            role_requires={
-                role: result.get("requires", {}) for role, result in automatic.items()
-            },
-        )
+    if dependency_hash is not None:
+        binding.update(dependency_hash=dependency_hash, role_requires=graphs)
+    else:
+        binding["requires"] = {
+            key: value for graph in graphs.values() for key, value in graph.items()
+        }
     if omitted is None:
         return binding, automatic
     if not any(len(refs) >= 2 and omitted in refs for refs in versions.values()) or any(
-        omitted in deps
-        for result in automatic.values()
-        for deps in result.get("requires", {}).values()
+        omitted in deps for graph in graphs.values() for deps in graph.values()
     ):
         raise ResearchGitError("omit a single leaf version from a selected composition")
     active = {}
