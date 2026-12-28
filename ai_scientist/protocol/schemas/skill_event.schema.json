@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xscientist.io/protocol/research-vcs.v1/skill_event.schema.json",
+  "title": "XScientist skill library event",
+  "description": "A source_snapshot in a single skill's append-only version, evaluation and selection history.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": ["protocol_kind", "title", "skill_id", "domain", "sequence", "previous_ref", "event", "content_hash", "source_hash"],
+  "properties": {
+    "protocol_kind": {"const": "xscientist.skill-event.v1"},
+    "title": {"type": "string", "minLength": 1, "maxLength": 128},
+    "skill_id": {"$ref": "#/$defs/slug"},
+    "domain": {"$ref": "#/$defs/slug"},
+    "sequence": {"type": "integer", "minimum": 0, "maximum": 255},
+    "previous_ref": {"$ref": "#/$defs/optional_ref"},
+    "content_hash": {"$ref": "#/$defs/hash"},
+    "source_hash": {"$ref": "#/$defs/hash"}
+  },
+  "oneOf": [
+    {
+      "required": ["version", "parent_ref", "skill_type", "skill_artifact_hash", "artifact_hashes", "producer_id", "source_run_id", "run_snapshot_hash", "input_hashes", "step_refs", "action_refs"],
+      "properties": {
+        "event": {"const": "version"},
+        "version": {"type": "integer", "minimum": 1, "maximum": 256},
+        "parent_ref": {"$ref": "#/$defs/optional_ref"},
+        "skill_type": {"$ref": "#/$defs/skill_type"},
+        "skill_artifact_hash": {"$ref": "#/$defs/hash"},
+        "artifact_hashes": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/hash"}},
+        "producer_id": {"$ref": "#/$defs/identifier"},
+        "source_run_id": {"$ref": "#/$defs/identifier"},
+        "run_snapshot_hash": {"$ref": "#/$defs/hash"},
+        "input_hashes": {"type": "array", "minItems": 1, "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/hash"}},
+        "step_refs": {"$ref": "#/$defs/refs"},
+        "action_refs": {"$ref": "#/$defs/refs"}
+      }
+    },
+    {
+      "required": ["version_ref", "evaluation"],
+      "properties": {
+        "event": {"const": "evaluation"},
+        "version_ref": {"$ref": "#/$defs/ref"},
+        "evaluation": {
+          "type": "object", "additionalProperties": false,
+          "required": ["case_hash", "baseline_run", "trial_run", "baseline_steps", "trial_steps", "metrics", "backtest"],
+          "properties": {
+            "case_hash": {"$ref": "#/$defs/hash"},
+            "baseline_run": {"$ref": "#/$defs/identifier"},
+            "trial_run": {"$ref": "#/$defs/identifier"},
+            "baseline_steps": {"$ref": "#/$defs/refs"},
+            "trial_steps": {"$ref": "#/$defs/refs"},
+            "metrics": {
+              "type": "object", "additionalProperties": false,
+              "required": ["decision", "baseline", "trial"],
+              "properties": {
+                "decision": {"enum": ["pass", "hold", "regression"]},
+                "baseline": {"$ref": "#/$defs/measurement"},
+                "trial": {"$ref": "#/$defs/measurement"}
+              }
+            },
+            "backtest": {
+              "type": "object", "additionalProperties": false,
+              "required": ["skill_id", "domain", "skill_type", "skill_artifact_hash", "producer_id", "evaluator_id", "evaluator_authority", "evaluator_protocol_hash", "split", "passed", "backtest_hash"],
+              "properties": {
+                "skill_id": {"$ref": "#/$defs/slug"},
+                "domain": {"$ref": "#/$defs/slug"},
+                "skill_type": {"$ref": "#/$defs/skill_type"},
+                "skill_artifact_hash": {"$ref": "#/$defs/hash"},
+                "producer_id": {"$ref": "#/$defs/identifier"},
+                "evaluator_id": {"$ref": "#/$defs/identifier"},
+                "evaluator_authority": {"const": "independent_evaluator"},
+                "evaluator_protocol_hash": {"$ref": "#/$defs/hash"},
+                "split": {"enum": ["historical", "holdout"]},
+                "passed": {"type": "boolean"},
+                "backtest_hash": {"$ref": "#/$defs/hash"}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "required": ["version_ref", "reason_code"],
+      "properties": {"version_ref": {"$ref": "#/$defs/ref"}},
+      "oneOf": [
+        {"properties": {"event": {"const": "select"}, "reason_code": {"const": "validated"}}},
+        {"properties": {"event": {"const": "retire"}, "reason_code": {"enum": ["superseded", "unsafe", "obsolete", "manual"]}}},
+        {"properties": {"event": {"const": "rollback"}, "reason_code": {"enum": ["regression", "unsafe", "manual"]}}}
+      ]
+    }
+  ],
+  "$defs": {
+    "slug": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "identifier": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"},
+    "skill_type": {"enum": ["repair_strategy", "procedure_template"]},
+    "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "ref": {"type": "string", "pattern": "^rso-[0-9a-f]{16}$"},
+    "optional_ref": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/ref"}]},
+    "refs": {"type": "array", "minItems": 1, "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/ref"}},
+    "measurement": {
+      "type": "object", "additionalProperties": false,
+      "required": ["terminal_status", "completed", "action_count", "consumed_seconds"],
+      "properties": {
+        "terminal_status": {"enum": ["completed", "failed", "timed_out", "cancelled", "interrupted", "blocked"]},
+        "completed": {"type": "boolean"},
+        "action_count": {"type": "integer", "minimum": 1, "maximum": 128},
+        "consumed_seconds": {"type": ["number", "null"], "minimum": 0}
+      }
+    }
+  }
+}

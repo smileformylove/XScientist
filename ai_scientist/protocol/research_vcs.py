@@ -12,7 +12,7 @@ from jsonschema import ValidationError, validate as validate_json
 
 from .canonical_json import canonical_content_hash
 from .hashing import content_hash
-from .schemas import load_schema
+from .schemas import load_schema, schema_validator
 
 RESEARCH_OBJECT_SCHEMA = "xscientist.research-object.v1"
 LEGACY_RESEARCH_OBJECT_IDENTITY_PROFILE = "xscientist.research-object-identity.v1"
@@ -1723,10 +1723,27 @@ def research_payload_issues(
             core = {key: value for key, value in payload.items() if key != "step_hash"}
             if payload["step_hash"] != canonical_content_hash(core):
                 issues.append("research run step_hash mismatch")
-    video_protocol = payload.get("protocol_kind")
-    if isinstance(video_protocol, str) and video_protocol.startswith(
-        "xscientist.video-"
-    ):
+    protocol = payload.get("protocol_kind")
+    if isinstance(protocol, str) and protocol.startswith("xscientist.skill-event."):
+        if normalized_kind != "source_snapshot":
+            issues.append("skill event requires a source_snapshot")
+        try:
+            schema_validator("skill_event").validate(dict(payload))
+        except ValidationError as exc:
+            return [*issues, f"skill event schema invalid at {exc.json_path}"]
+        if payload["event"] == "version":
+            digest = payload["skill_artifact_hash"]
+            if payload["content_hash"] != digest or payload["artifact_hashes"] != [digest]:
+                issues.append("skill artifact binding mismatch")
+            if payload["run_snapshot_hash"] != canonical_content_hash(payload["step_refs"]):
+                issues.append("skill run snapshot mismatch")
+        else:
+            core = {
+                k: v for k, v in payload.items() if k not in {"content_hash", "source_hash"}
+            }
+            if payload["content_hash"] != canonical_content_hash(core):
+                issues.append("skill event content_hash mismatch")
+    if isinstance(protocol, str) and protocol.startswith("xscientist.video-"):
         from .video import video_payload_issues
 
         return [*issues, *video_payload_issues(normalized_kind, payload)]
