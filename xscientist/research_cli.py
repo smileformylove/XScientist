@@ -2448,7 +2448,11 @@ def main(
                     file=sys.stderr,
                 )
             if args.video_command in {
-                "replay-template", "action-request", "search-actions", "calibrate-actions"
+                "replay-template",
+                "action-request",
+                "search-actions",
+                "calibrate-actions",
+                "confirm-action",
             }:
                 _print_json(result)
                 return 0

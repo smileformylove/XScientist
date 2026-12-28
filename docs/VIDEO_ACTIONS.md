@@ -92,6 +92,31 @@ functions are `action_request` and `search_video_actions` in
   Review the cited samples and gaps. Audio and intervening frames remain
   unexamined.
 
+## Check a proposal with a second review
+
+Use `confirm-action` when the first reader might have inferred a change
+from the ordering of otherwise similar frames. Ask a separate reader to
+label the individual stills without seeing the first answer, candidate
+split or intended direction. If you shuffle the stills, keep the permutation
+and map votes back to the original frame order and label hashes before
+pinning a second review. Preserve the same request hash. Use a distinct
+reviewer or protocol identifier. The host must ensure independence.
+
+```bash
+xscientist research video confirm-action --repo ./study --asset "$ASSET" \
+  --step "glider attached to the mount" --step "glider clear of the mount" \
+  --search candidate.json --search-hash "$SEARCH_HASH" \
+  --review stills.json --review-hash "$STILLS_HASH" --json
+```
+
+The SDK function `confirm_video_action` checks the original trusted
+search, current frame references and second review. It requires an
+existing candidate. Each phase must have a strict majority of supporting
+votes, counting unknowns in the total. Inspect `step_support`,
+`step_sample_counts` and `decision` in the separate receipt. Confirmation
+cannot move a boundary or restore a rejected event. Treat it as experimental,
+especially for motion that is ambiguous in isolated frames.
+
 ## Calibrate on separate sources
 
 Generate uncalibrated reports using the same policy, sampling and review

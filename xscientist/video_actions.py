@@ -405,3 +405,88 @@ def search_video_actions(
         "limitations": "At most one proposed transition per window. Sparse sampled bounds are not action duration. Tracking and reviewer labels are fallible. Calibrate before comparing scores across tasks.",
     }
     return {**report, "search_hash": digest(report)}
+
+
+def confirm_video_action(
+    repo, asset_id, *, steps, search, search_hash, review, review_hash
+):
+    """Check one pinned proposal with a separate reading at its original split."""
+    labels, query_hash = _queries(None, steps, True)
+    try:
+        if (
+            not isinstance(search, dict)
+            or not _hash(search_hash)
+            or search["protocol_kind"] != SEARCH
+            or search["search_hash"] != search_hash
+            or digest({k: v for k, v in search.items() if k != "search_hash"})
+            != search_hash
+            or search["query_hash"] != query_hash
+            or search["decision"] != "candidate"
+            or not isinstance(search["results"], list)
+            or len(search["results"]) != 1
+        ):
+            raise ValueError
+        request = action_request(
+            repo,
+            asset_id,
+            steps=labels,
+            start_seconds=search["selector"]["start_seconds"],
+            end_seconds=search["selector"]["end_seconds"],
+            max_gap_seconds=search["max_gap_seconds"],
+        )
+        # Rebind to the current evidence before accepting any phase votes.
+        event = search["results"][0]
+        lo, cut, last = (event[k] for k in ("first", "split", "last"))
+        identity = [
+            request["request_hash"],
+            query_hash,
+            digest(search["policy"]),
+            {k: v for k, v in event.items() if k != "event_hash"},
+        ]
+        if (
+            any(
+                search[k] != value
+                for k, value in request.items()
+                if k != "protocol_kind"
+            )
+            or search["policy_hash"] != identity[2]
+            or event["event_hash"] != digest(identity)
+            or any(type(i) is not int for i in (lo, cut, last))
+            or not (0 <= lo <= cut - 2 and cut + 1 <= last < len(request["frame_refs"]))
+        ):
+            raise ValueError
+        original_reviewer = search["policy"]["reviewer_hash"]
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        RecursionError,
+        OverflowError,
+    ):
+        raise ResearchGitError(
+            "expected one pinned action candidate on the current window"
+        ) from None
+
+    votes = _review_states(review, review_hash, request, labels)
+    _require(
+        review_hash != search.get("review_hash")
+        and digest(review["reviewer"]) != original_reviewer,
+        "provide a separate review with a distinct reviewer or protocol identifier",
+    )
+    # Unknowns count in the denominator. Never move a switch to fit a review.
+    support = [votes[lo:cut].count(1), votes[cut : last + 1].count(-1)]
+    counts = [cut - lo, last + 1 - cut]
+    accepted = all(2 * yes > n for yes, n in zip(support, counts))
+    record = {
+        "protocol_kind": "xscientist.video-action-confirmation.v1",
+        "search_hash": search_hash,
+        "event_hash": event["event_hash"],
+        "request_hash": request["request_hash"],
+        "review_hash": review_hash,
+        "step_sample_counts": counts,
+        "step_support": support,
+        "decision": "supported" if accepted else "insufficient_support",
+        "limitations": "The host must verify review independence. Votes concern sampled frames only.",
+    }
+    return {**record, "confirmation_hash": digest(record)}

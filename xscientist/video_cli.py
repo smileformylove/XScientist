@@ -48,6 +48,18 @@ def add_video_commands(subparsers: Any) -> None:
         "--review-hash", help="Trusted canonical content hash of the review."
     )
     actions.add_argument("--calibration", help="Per-source negative calibration JSON.")
+    confirm = commands.add_parser(
+        "confirm-action",
+        help="Check an existing candidate against a separate review without shifting it.",
+    )
+    confirm.add_argument("--asset", required=True)
+    confirm.add_argument("--step", action="append", required=True)
+    confirm.add_argument("--search", required=True, help="Original action search JSON.")
+    confirm.add_argument("--search-hash", required=True, help="Trusted search_hash.")
+    confirm.add_argument("--review", required=True, help="Separate review JSON.")
+    confirm.add_argument(
+        "--review-hash", required=True, help="Trusted canonical review hash."
+    )
     actions.add_argument(
         "--calibration-hash", help="Trusted calibration_hash from calibrate-actions."
     )
@@ -407,6 +419,7 @@ def add_video_commands(subparsers: Any) -> None:
     for command in (
         action_request,
         actions,
+        confirm,
         calibrate,
         add,
         timeline,
@@ -447,6 +460,19 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
         return calibrate_action_negatives(
             [(kind, load_record(path), pin) for kind, path, pin in args.negative],
             target_fpr=args.target_fpr,
+        )
+    if args.video_command == "confirm-action":
+        from .video_actions import confirm_video_action
+        from .video_action_calibration import load_record
+
+        return confirm_video_action(
+            args.repo,
+            args.asset,
+            steps=args.step,
+            search=load_record(args.search),
+            search_hash=args.search_hash,
+            review=load_record(args.review),
+            review_hash=args.review_hash,
         )
     if args.video_command in {"action-request", "search-actions"}:
         from .video_actions import action_request, search_video_actions

@@ -148,6 +148,7 @@ for command, options in (
     (("video", "action-request"), ("--asset", "--step", "--max-gap")),
     (("video", "search-actions"), ("--video-model-dir", "--track", "--target-box", "--review", "--review-hash", "--calibration", "--calibration-hash")),
     (("video", "calibrate-actions"), ("--negative", "--target-fpr")),
+    (("video", "confirm-action"), ("--asset", "--step", "--search", "--search-hash", "--review", "--review-hash")),
     (("video", "index-semantic"), ("--asset", "--out")),
     (("video", "search-semantic"), ("--asset", "--index", "--index-hash", "--budget-tokens")),
     (("video", "index-deep"), ("--asset", "--model-dir", "--out", "--previous-index", "--previous-index-hash")),
@@ -399,7 +400,7 @@ from xscientist.skill_library import SkillLibrary
 from xscientist.skill_lifecycle import reduce_skill_history
 from xscientist.skill_retrieval import compose_skills
 from xscientist.video_action_calibration import calibrate_action_negatives
-from xscientist.video_actions import action_request, search_video_actions
+from xscientist.video_actions import action_request, search_video_actions, confirm_video_action
 from xscientist.video_native import LocalVideoEncoder
 from xscientist.video_tracking import track_video_target
 from xscientist.video_alignment import align_video_events
@@ -441,7 +442,7 @@ selection = {
 skill_validator.validate(selection)
 assert not skill_validator.is_valid(dict(selection, reason_code="unsafe"))
 assert all(callable(item) for item in (
-    action_request, search_video_actions, calibrate_action_negatives,
+    action_request, search_video_actions, confirm_video_action, calibrate_action_negatives,
     LocalVideoEncoder, track_video_target,
     list_video_observations, crop_video_evidence, extract_video_ocr, event_sampling,
     evaluate_video_policies, extract_video_shots, index_video_timeline,

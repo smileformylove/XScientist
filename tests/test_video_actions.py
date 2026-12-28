@@ -12,6 +12,7 @@ from xscientist.research_git import ResearchGitError
 from xscientist.video_actions import (
     REVIEW,
     action_request,
+    confirm_video_action,
     search_video_actions,
     _track_support,
     _agreement,
@@ -164,6 +165,58 @@ def test_order_blind_review_and_fusion(window, tmp_path, capsys):
         == 0
     )
     assert json.loads(capsys.readouterr().out) == rep
+
+
+def test_confirm_preserves_the_split_and_counts_unknowns(window, tmp_path, capsys):
+    repo, asset, steps = window
+    first = _perfect_review(action_request(repo, asset, steps=steps), steps)
+    search = search_video_actions(
+        repo, asset, steps=steps, review=first, review_hash=digest(first)
+    )
+    second = dict(first, reviewer="test/stills")
+    opts = dict(steps=steps, search=search, search_hash=search["search_hash"])
+
+    def check(doc, **overrides):
+        return confirm_video_action(
+            repo, asset, review=doc, review_hash=digest(doc), **{**opts, **overrides}
+        )
+
+    accepted = check(second)
+    assert accepted["decision"] == "supported" and accepted["step_support"] == [3, 3]
+    assert accepted["event_hash"] == search["results"][0]["event_hash"]
+    abstain = check(dict(second, states="??" + second["states"][2:]))
+    assert abstain["decision"] == "insufficient_support"
+    assert abstain["step_support"] == [1, 3]
+    assert abstain["step_sample_counts"] == [3, 3]
+    for bad in (
+        first,
+        dict(first, states="??????"),
+        dict(second, request_hash=digest("other")),
+    ):
+        with pytest.raises(ResearchGitError):
+            check(bad)
+    empty = search_video_actions(repo, asset, steps=steps[::-1], encoder=Encoder())
+    for bad in (
+        dict(steps=steps[::-1]),
+        dict(search_hash=digest("other")),
+        dict(search=dict(search, decision="rejected")),
+        dict(search=empty, search_hash=empty["search_hash"], steps=steps[::-1]),
+    ):
+        with pytest.raises(ResearchGitError):
+            check(second, **bad)
+    argv = ["video", "confirm-action", "--repo", str(repo), "--asset", asset]
+    for step in steps:
+        argv.extend(["--step", step])
+    for name, doc, pin in (
+        ("search", search, search["search_hash"]),
+        ("review", second, digest(second)),
+    ):
+        path = tmp_path / name
+        path.write_text(json.dumps(doc))
+        argv.extend([f"--{name}", str(path), f"--{name}-hash", pin])
+    capsys.readouterr()
+    assert main(argv) == 0
+    assert json.loads(capsys.readouterr().out) == accepted
 
 
 def test_target_loss_cannot_certify_identity():
