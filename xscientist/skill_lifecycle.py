@@ -1,0 +1,264 @@
+"""Fold a Skill's append-only event history into an advisory selection."""
+
+from __future__ import annotations
+
+import re
+
+from .research_git import ResearchGitError
+
+REASON_CODES = {
+    "select": ("validated",),
+    "retire": ("superseded", "unsafe", "obsolete", "manual"),
+    "rollback": ("regression", "unsafe", "manual"),
+}
+
+_SLUG = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+_REF = re.compile(r"rso-[0-9a-f]{16}")
+_HASH = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _field(value: object, pattern: re.Pattern) -> str:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ResearchGitError("invalid Skill identifier, reference or digest")
+    return value
+
+
+def _version(row: dict, ref: str, number: int, parent: str | None) -> dict:
+    from ai_scientist.utils.evolution_harness import SKILL_TYPES
+
+    inputs = row.get("input_hashes")
+    if (
+        type(row.get("version")) is not int
+        or row["version"] != number
+        or "parent_ref" not in row
+        or row["parent_ref"] != parent
+        or not isinstance(row.get("skill_type"), str)
+        or row["skill_type"] not in SKILL_TYPES
+        or not isinstance(inputs, list)
+        or not 1 <= len(inputs) <= 128
+    ):
+        raise ResearchGitError("invalid Skill version, parent, type or inputs")
+    hashes = [_field(digest, _HASH) for digest in inputs]
+    if len(hashes) != len(set(hashes)):
+        raise ResearchGitError("duplicate Skill input hash")
+    return {
+        "version_ref": ref,
+        "version": number,
+        "parent_ref": parent,
+        "skill_artifact_hash": _field(row.get("skill_artifact_hash"), _HASH),
+        "skill_type": row["skill_type"],
+        "producer_id": _field(row.get("producer_id"), _ID),
+        "source_run_id": _field(row.get("source_run_id"), _ID),
+        "input_hashes": hashes,
+        "evaluations": [],
+        "status": "candidate",
+        "historical_verified": False,
+        "holdout_verified": False,
+        "independent_evaluator_verified": False,
+        "quarantine_reasons": [],
+        "ever_selected": False,
+        "retired_by": None,
+    }
+
+
+def _evaluation(row: dict, ref: str, version: dict) -> dict:
+    from ai_scientist.utils.evolution_harness import bind_skill_backtest
+
+    evidence = row.get("evaluation")
+    if not isinstance(evidence, dict) or not isinstance(evidence.get("backtest"), dict):
+        raise ResearchGitError("expected a paired Skill evaluation")
+    supplied = evidence["backtest"]
+    try:
+        bound = bind_skill_backtest(
+            {key: value for key, value in supplied.items() if key != "backtest_hash"}
+        )
+    except (TypeError, ValueError, RecursionError):
+        raise ResearchGitError("invalid Skill backtest") from None
+    if (
+        bound != supplied
+        or bound["skill_id"] != row["skill_id"]
+        or bound["domain"] != row["domain"]
+        or any(
+            bound[key] != version[key]
+            for key in ("producer_id", "skill_type", "skill_artifact_hash")
+        )
+    ):
+        raise ResearchGitError("Skill backtest does not match its version")
+    return {
+        "evaluation_ref": ref,
+        "case_hash": _field(evidence.get("case_hash"), _HASH),
+        "baseline_run": _field(evidence.get("baseline_run"), _ID),
+        "trial_run": _field(evidence.get("trial_run"), _ID),
+        "backtest": bound,
+    }
+
+
+def _assess(version: dict) -> None:
+    # The harness's domain/split test requires *every* row to pass independently.
+    # A missing split is pending. A failed or non-independent row is permanent.
+    from ai_scientist.utils.evolution_harness import _split_validation
+
+    reasons = []
+    independent = True
+    for split in ("historical", "holdout"):
+        rows = [
+            item["backtest"]
+            for item in version["evaluations"]
+            if item["backtest"]["split"] == split
+        ]
+        passed, external = _split_validation(rows)
+        version[f"{split}_verified"] = passed
+        independent &= external
+        if rows and not passed:
+            reasons.append(f"{split}_validation_incomplete")
+        if rows and not external:
+            reasons.append("independent_evaluator_missing")
+    version["independent_evaluator_verified"] = independent
+    version["quarantine_reasons"] = sorted(set(reasons))
+    if reasons:
+        version["status"] = "quarantined"
+    elif version["historical_verified"] and version["holdout_verified"]:
+        version["status"] = "reusable"
+
+
+def reduce_skill_history(events: list[dict]) -> dict:
+    """Validate ordered receipts for a single Skill and resolve its current version.
+
+    Storage verifies Research Object identities, relations and paired run receipts.
+    Here the event chain and version lineage are separate: intervening evaluations
+    and decisions advance the event head without changing a version's parent.
+    Selection permits advisory retrieval only. No Skill code is loaded or run.
+    """
+    if not isinstance(events, list) or not 1 <= len(events) <= 256:
+        raise ResearchGitError("expected 1 to 256 Skill events")
+    versions = {}
+    decisions = []
+    seen = set()
+    artifacts = set()
+    inputs = set()
+    sources = set()
+    splits = {}
+    baselines = {}
+    trials = set()
+    cases = set()
+    head = parent = current = None
+    selected_number = 0
+    for sequence, event in enumerate(events):
+        if not isinstance(event, dict) or not isinstance(event.get("payload"), dict):
+            raise ResearchGitError("invalid Skill event")
+        ref = _field(event.get("object_id"), _REF)
+        row = event["payload"]
+        if not sequence:
+            skill = _field(row.get("skill_id"), _SLUG)
+            domain = _field(row.get("domain"), _SLUG)
+        if (
+            ref in seen
+            or row.get("skill_id") != skill
+            or row.get("domain") != domain
+            or type(row.get("sequence")) is not int
+            or row["sequence"] != sequence
+            or "previous_ref" not in row
+            or row["previous_ref"] != head
+        ):
+            raise ResearchGitError("inconsistent Skill identity or event chain")
+        head = ref
+        seen.add(ref)
+        kind = row.get("event")
+        if kind == "version":
+            version = _version(row, ref, len(versions) + 1, parent)
+            source = version["source_run_id"]
+            artifact = version["skill_artifact_hash"]
+            if artifact in artifacts:
+                raise ResearchGitError("duplicate Skill artifact")
+            if (
+                source in baselines
+                or source in trials
+                or any(case in splits for case in version["input_hashes"])
+            ):
+                raise ResearchGitError("Skill training and evaluation must be disjoint")
+            sources.add(source)
+            artifacts.add(artifact)
+            inputs.update(version["input_hashes"])
+            versions[ref] = version
+            parent = ref
+            continue
+
+        target = _field(row.get("version_ref"), _REF)
+        version = versions.get(target)
+        if version is None or version["retired_by"] is not None:
+            raise ResearchGitError("unknown or retired Skill version")
+        if kind == "evaluation":
+            item = _evaluation(row, ref, version)
+            case = item["case_hash"]
+            split = item["backtest"]["split"]
+            baseline, trial = item["baseline_run"], item["trial_run"]
+            if (
+                case in inputs
+                or splits.get(case, split) != split
+                or (target, case) in cases
+            ):
+                raise ResearchGitError("repeated or contaminated Skill evaluation case")
+            if (
+                baseline == trial
+                or baseline in sources
+                or trial in sources
+                or baseline in trials
+                or trial in trials
+                or trial in baselines
+                or baselines.get(baseline, case) != case
+            ):
+                raise ResearchGitError("invalid Skill baseline or trial run binding")
+            splits[case] = split
+            cases.add((target, case))
+            baselines[baseline] = case
+            trials.add(trial)
+            version["evaluations"].append(item)
+            _assess(version)
+            if current == target and version["status"] != "reusable":
+                current = None
+            continue
+
+        reason = row.get("reason_code")
+        if not isinstance(kind, str) or reason not in REASON_CODES.get(kind, ()):
+            raise ResearchGitError("invalid Skill decision or reason code")
+        if kind == "retire":
+            version.update(status="retired", retired_by=ref)
+            if current == target:
+                current = None
+        else:
+            if version["status"] != "reusable":
+                raise ResearchGitError("Skill selection requires a reusable version")
+            # Keep the last selection even if a failure has revoked the pointer.
+            # This permits explicit recovery without silently choosing a fallback.
+            number = version["version"]
+            if kind == "rollback":
+                if not version["ever_selected"] or number >= selected_number:
+                    raise ResearchGitError(
+                        "rollback needs a previously selected older Skill"
+                    )
+            elif number <= selected_number:
+                raise ResearchGitError("Skill selection must advance the version")
+            version["ever_selected"] = True
+            current = target
+            selected_number = number
+        decisions.append(
+            {
+                "event_ref": ref,
+                "event": kind,
+                "version_ref": target,
+                "reason_code": reason,
+            }
+        )
+    return {
+        "skill_id": skill,
+        "domain": domain,
+        "event_count": len(events),
+        "head_ref": head,
+        "current_ref": current,
+        "versions": list(versions.values()),
+        "decisions": decisions,
+        "automatic_application_allowed": False,
+        "production_promotion_allowed": False,
+        "requires_fresh_evolution_gate": True,
+    }
