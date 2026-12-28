@@ -270,7 +270,10 @@ def _skill_context(repository: ResearchRepository, ref: str, mode: str) -> dict:
     context["mode"] = mode
     if len(context["markdown"]) > 6144 or estimate_text_tokens(context) > _SKILL_BUDGET:
         raise ResearchGitError("skill exceeds the workflow context budget")
-    return context
+    return {
+        **context,
+        "selection_ref": version["selection_ref"] if mode == "selected" else None,
+    }
 
 
 def _trial(context: dict, use: str) -> dict:
@@ -304,6 +307,7 @@ class _Workflow:
         self.actions = ResearchActionLedger(repository)
         self.video = video
         self.skill = skill
+        self.activated_versions: set[str] = set()
         contracts = research_workflow_contracts(
             video=video is not None, skill=skill is not None
         )
@@ -379,9 +383,12 @@ class _Workflow:
         if self.skill is not None and role in _SKILL_ROLES:
             # Re-read the pin before each activation. A previous dispatch may
             # have outlived the selection or a newly recorded regression.
-            request["skill"] = _skill_context(
+            pin = _skill_context(
                 self.repository, self.skill["version_ref"], self.skill["mode"]
             )
+            if pin.pop("selection_ref") != self.skill["selection_ref"]:
+                raise ResearchGitError("skill selection changed during review")
+            request["skill"] = pin
         if not Draft202012Validator(contract["input_schema"]).is_valid(request):
             raise ResearchGitError("invalid role input")
         return request
@@ -450,6 +457,8 @@ class _Workflow:
                 parent_action_id=parent,
                 actor_id=actor,
             )
+            if "skill" in request and request["skill"]["mode"] == "selected":
+                self.activated_versions.add(request["skill"]["version_ref"])
             try:
                 raw = self.responder(role, contract["prompt"], deepcopy(request))
             except KeyboardInterrupt as exc:
@@ -503,6 +512,30 @@ class _Workflow:
             raise interruption
         return entry
 
+    def _record_skill_usage(self) -> list[dict]:
+        if not self.activated_versions:
+            return []
+        from .skill_library import SkillLibrary
+
+        library = SkillLibrary(self.repository)
+        usage = []
+        for ref in sorted(self.activated_versions):
+            try:
+                usage.append(library.observe(ref, run_id=self.run_id, commit=False))
+            except ResearchGitError as exc:
+                # The stop receipt is durable. Report a skipped observation
+                # without treating a recording error as a quality signal.
+                usage.append(
+                    {
+                        "version_ref": ref,
+                        "event_ref": None,
+                        "outcome": "inconclusive",
+                        "reason_code": "observation_not_recorded",
+                        "detail": redact_sensitive_text(str(exc)),
+                    }
+                )
+        return usage
+
     def finish(
         self, status: str, reason: str, *, code: str | None = None
     ) -> dict[str, Any]:
@@ -539,6 +572,11 @@ class _Workflow:
             }
         return {
             **clock,
+            **(
+                {"skill_usage": self._record_skill_usage()}
+                if self.skill is not None
+                else {}
+            ),
             "protocol_kind": self.protocol,
             "run_id": self.run_id,
             "status": status,
@@ -546,7 +584,13 @@ class _Workflow:
             "terminal_step_ref": terminal["object_id"],
             "calls": self.calls,
             **(
-                {"skill": {k: v for k, v in self.skill.items() if k != "markdown"}}
+                {
+                    "skill": {
+                        k: v
+                        for k, v in self.skill.items()
+                        if k not in {"markdown", "selection_ref"}
+                    }
+                }
                 if self.skill is not None
                 else {}
             ),
@@ -671,6 +715,8 @@ def run_research_workflow(
         "responder_id": responder_id,
     }
     start_refs = list(targets)
+    if skill is not None and skill["selection_ref"]:
+        start_refs.append(skill["selection_ref"])
     if video_index_refs and video_model is None and not video_observation_refs:
         raise ResearchGitError(
             "video indexes require a video model or a saved observation"
@@ -717,6 +763,7 @@ def run_research_workflow(
             context_refs=start_refs,
             # Keep the initial task hash comparable to the no-skill baseline.
             skill_trial=_trial(skill, "selected") if skill is not None else None,
+            skill_mode=skill["mode"] if skill is not None else None,
             goal_path=("asset-review",),
         )
     try:

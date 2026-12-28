@@ -82,6 +82,32 @@
       }
     },
     {
+      "required": ["version_ref", "selection_ref", "observation", "policy"],
+      "properties": {
+        "event": {"const": "observation"},
+        "policy": {"const": "xscientist.skill-health.v1"},
+        "version_ref": {"$ref": "#/$defs/ref"},
+        "selection_ref": {"$ref": "#/$defs/ref"},
+        "observation": {
+          "type": "object", "additionalProperties": false,
+          "required": ["run_id", "case_hash", "step_refs", "activation_refs", "outcome", "reason_code"],
+          "properties": {
+            "run_id": {"$ref": "#/$defs/identifier"},
+            "case_hash": {"$ref": "#/$defs/hash"},
+            "step_refs": {"$ref": "#/$defs/refs"},
+            "activation_refs": {"$ref": "#/$defs/refs"},
+            "outcome": {"enum": ["success", "failure", "inconclusive"]},
+            "reason_code": {"type": "string"}
+          },
+          "oneOf": [
+            {"properties": {"outcome": {"const": "success"}, "reason_code": {"const": "reviewed_completion"}}},
+            {"properties": {"outcome": {"const": "failure"}, "reason_code": {"const": "invalid_worker_response"}}},
+            {"properties": {"outcome": {"const": "inconclusive"}, "reason_code": {"enum": ["combined_use", "unverified_outcome"]}}}
+          ]
+        }
+      }
+    },
+    {
       "required": ["version_ref", "reason_code"],
       "properties": {"version_ref": {"$ref": "#/$defs/ref"}},
       "oneOf": [

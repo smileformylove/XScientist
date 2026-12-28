@@ -28,6 +28,7 @@ def _field(value: object, pattern: re.Pattern) -> str:
 
 def _version(row: dict, ref: str, number: int, parent: str | None) -> dict:
     from ai_scientist.utils.evolution_harness import SKILL_TYPES
+    from .skill_health import skill_health
 
     inputs = row.get("input_hashes")
     if (
@@ -62,6 +63,8 @@ def _version(row: dict, ref: str, number: int, parent: str | None) -> dict:
         "source_run_ids": sources,
         "input_hashes": hashes,
         "evaluations": [],
+        "observations": [],
+        "health": skill_health([]),
         "status": "candidate",
         "historical_verified": False,
         "holdout_verified": False,
@@ -142,7 +145,12 @@ def reduce_skill_history(events: list[dict]) -> dict:
     """
     if not isinstance(events, list) or not 1 <= len(events) <= MAX_SKILL_EVENTS:
         raise ResearchGitError("expected 1 to 256 Skill events")
+    from .skill_health import skill_health
+
     versions = {}
+    observed_runs = set()
+    observed_cases = set()
+    selection = None
     decisions = []
     seen = set()
     artifacts = set()
@@ -198,6 +206,49 @@ def reduce_skill_history(events: list[dict]) -> dict:
         version = versions.get(target)
         if version is None or version["retired_by"] is not None:
             raise ResearchGitError("unknown or retired Skill version")
+        if kind == "observation":
+            observation = row.get("observation")
+            if (
+                current != target
+                or row.get("selection_ref") != selection
+                or row.get("policy") != "xscientist.skill-health.v1"
+                or not isinstance(observation, dict)
+            ):
+                raise ResearchGitError(
+                    "skill observation requires the current selection"
+                )
+            run = _field(observation.get("run_id"), _ID)
+            case = _field(observation.get("case_hash"), _HASH)
+            if (
+                run in sources
+                or run in baselines
+                or run in trials
+                or run in observed_runs
+                or case in inputs
+                or case in splits
+            ):
+                raise ResearchGitError(
+                    "skill observation requires a fresh operating case"
+                )
+            observed_cases.add(case)
+            observed_runs.add(run)
+            version["observations"].append({**observation, "observation_ref": ref})
+            health = skill_health(version["observations"])
+            version["health"] = health
+            if health["retire"]:
+                # The triggering receipt is the retirement decision. This cannot
+                # leave a selection active if a second write were to fail.
+                version.update(status="retired", retired_by=ref)
+                current = None
+                decisions.append(
+                    {
+                        "event_ref": ref,
+                        "event": "retire",
+                        "version_ref": target,
+                        "reason_code": "sustained_failures",
+                    }
+                )
+            continue
         if kind == "evaluation":
             item = _evaluation(row, ref, version)
             case = item["case_hash"]
@@ -205,6 +256,9 @@ def reduce_skill_history(events: list[dict]) -> dict:
             baseline, trial = item["baseline_run"], item["trial_run"]
             if (
                 case in inputs
+                or case in observed_cases
+                or baseline in observed_runs
+                or trial in observed_runs
                 or splits.get(case, split) != split
                 or (target, case) in cases
             ):
@@ -251,6 +305,7 @@ def reduce_skill_history(events: list[dict]) -> dict:
                 raise ResearchGitError("Skill selection must advance the version")
             version["ever_selected"] = True
             current = target
+            selection = ref
             selected_number = number
         decisions.append(
             {
@@ -274,6 +329,7 @@ def reduce_skill_history(events: list[dict]) -> dict:
         "remaining_events": remaining,
         "head_ref": head,
         "current_ref": current,
+        "selection_ref": selection if current else None,
         "versions": list(versions.values()),
         "decisions": decisions,
         "automatic_application_allowed": False,

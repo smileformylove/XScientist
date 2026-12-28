@@ -48,6 +48,14 @@ def add_skill_commands(subparsers: Any) -> None:
     evaluate.add_argument("--split", choices=("historical", "holdout"), required=True)
     evaluate.add_argument("--evaluator", required=True)
 
+    observe = command(
+        "observe",
+        "Replay an activated workflow into the selected version's health history.",
+        writes=True,
+    )
+    observe.add_argument("--version", required=True)
+    observe.add_argument("--run", required=True)
+
     for event, description in (
         ("select", "Choose a validated Skill for advisory retrieval only."),
         ("retire", "Retire a version while preserving its evidence and history."),
@@ -104,6 +112,8 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             evaluator_id=args.evaluator,
             commit=not args.no_commit,
         )
+    if command == "observe":
+        return library.observe(args.version, run_id=args.run, commit=not args.no_commit)
     if command in REASON_CODES:
         return library.decide(
             command,

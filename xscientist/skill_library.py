@@ -32,11 +32,17 @@ from .research_git import (
 from .research_vcs import ResearchRepository
 from .skill_distill import distill_skill, distill_skills
 from .skill_evaluation import evaluate_skill_pair
+from .skill_health import measure_skill_use
 from .skill_lifecycle import REASON_CODES, reduce_skill_history
 
 SKILL_EVENT = "xscientist.skill-event.v1"
 _KIND = "source_snapshot"
-_AUTHORITY = {"version": "research_agent", "evaluation": "independent_evaluator"}
+_AUTHORITY = {
+    "version": "research_agent",
+    "evaluation": "independent_evaluator",
+    "observation": "deterministic_gate",
+}
+_MONITOR = "tool:skill-health"
 
 
 def _path(digest: str) -> str:
@@ -68,6 +74,10 @@ def _relations(row: dict) -> list[dict]:
                 edge("derived_from", ref, key)
     else:
         edge("depends_on", row["version_ref"], "skill_version")
+        if row["event"] == "observation":
+            edge("depends_on", row["selection_ref"], "skill_selection")
+            for ref in row["observation"]["step_refs"]:
+                edge("derived_from", ref, "usage")
         if row["event"] == "evaluation":
             for key in ("baseline", "trial"):
                 for ref in row["evaluation"][f"{key}_steps"]:
@@ -144,6 +154,7 @@ class _Snapshot(ResearchRepository):
         runs = set()
         for version in state["versions"]:
             runs.update(version["source_run_ids"])
+            runs.update(item["run_id"] for item in version["observations"])
             for pair in version["evaluations"]:
                 runs.update((pair["baseline_run"], pair["trial_run"]))
         # Limit the check to admitted runs. A pending or unrelated run must
@@ -193,6 +204,15 @@ class _Snapshot(ResearchRepository):
                         "skill version does not match its source run"
                     )
                 self.templates[item["object_id"]] = text
+            elif event == "observation":
+                observed = row["observation"]
+                expected = self.measure(
+                    row["version_ref"], row["selection_ref"], observed["run_id"]
+                )
+                if actor_id != _MONITOR or observed != expected:
+                    raise ResearchGitError(
+                        "skill observation does not match workflow receipts"
+                    )
             elif event == "evaluation":
                 pair = row["evaluation"]
                 expected = evaluate_skill_pair(
@@ -209,6 +229,13 @@ class _Snapshot(ResearchRepository):
                     )
         self.check_action_owners(state)
         return state
+
+    def measure(self, ref: str, selection: str, run_id: str) -> dict:
+        observed = measure_skill_use(self, self.version(ref), run_id=run_id)
+        first = self.get(observed["step_refs"][0])["payload"]
+        if selection not in first["context_refs"]:
+            raise ResearchGitError("workflow does not bind the active skill selection")
+        return observed
 
     def read(self, ref: str, state: dict) -> dict:
         """Check the exact CAS pointer and bytes before exposing a template."""
@@ -249,6 +276,10 @@ def _summary(state: dict, ref: str) -> dict:
         "skill_id": state["skill_id"],
         "domain": state["domain"],
         "current_ref": state["current_ref"],
+        "selection_ref": (
+            state["selection_ref"] if state["current_ref"] == ref else None
+        ),
+        "health": version["health"],
         "version_ref": ref,
         "version": version["version"],
         "skill_type": version["skill_type"],
@@ -305,7 +336,7 @@ class SkillLibrary:
         except ResearchObjectError as exc:
             raise ResearchGitError(str(exc)) from exc
         state = reduce_skill_history([*events, proposed])
-        if event in {"version", "evaluation"}:
+        if event in {"version", "evaluation", "observation"}:
             snapshot.check_action_owners(state)
         _ensure_direct_save_is_safe(self.repo, commit=commit)
         head = _head(self.repo.path)
@@ -351,6 +382,11 @@ class SkillLibrary:
             "event": event,
             "commit": checkpoint.commit if checkpoint else None,
         }
+        if event == "observation":
+            answer.update(
+                outcome=row["observation"]["outcome"],
+                reason_code=row["observation"]["reason_code"],
+            )
         if "induction" in row:
             answer["induction"] = row["induction"]
         if event == "evaluation":
@@ -433,6 +469,46 @@ class SkillLibrary:
                 "evaluation",
                 {"version_ref": version_ref, "evaluation": evaluation},
                 actor_id=evaluator_id,
+                commit=commit,
+            )
+
+    def observe(self, version_ref: str, *, run_id: str, commit: bool = True) -> dict:
+        """Record one verified operating run. Retrying the same run is idempotent."""
+        with _repository_lock(self.repo.path):
+            snapshot = _Snapshot(self.repo)
+            row = snapshot.version(version_ref)["payload"]
+            state = snapshot.verify(row["skill_id"])
+            version = next(
+                v for v in state["versions"] if v["version_ref"] == version_ref
+            )
+            for previous in version["observations"]:
+                if previous["run_id"] == run_id:
+                    return {
+                        **_summary(state, version_ref),
+                        "event": "observation",
+                        "event_ref": previous["observation_ref"],
+                        "commit": None,
+                        "outcome": previous["outcome"],
+                        "reason_code": previous["reason_code"],
+                    }
+            if state["current_ref"] != version_ref:
+                raise ResearchGitError(
+                    "skill observation requires the current selection"
+                )
+            selection = state["selection_ref"]
+            observed = snapshot.measure(version_ref, selection, run_id)
+            return self._append(
+                snapshot,
+                row["skill_id"],
+                row["domain"],
+                "observation",
+                {
+                    "version_ref": version_ref,
+                    "selection_ref": selection,
+                    "policy": "xscientist.skill-health.v1",
+                    "observation": observed,
+                },
+                actor_id=_MONITOR,
                 commit=commit,
             )
 
