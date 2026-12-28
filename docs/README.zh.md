@@ -233,6 +233,14 @@ xscientist research workflow run compare-01 --repo ./my-study --target "$EVIDENC
 配对不一致计数等数据，以复算双侧精确 McNemar 检验。不会从两个准确率推测配对关系。
 详见[协议字段与示例](RESEARCH_RUNS.md#validate-an-accuracy-comparison)。
 
+在准确率比较中，所有角色收到原始任务和 `task_scope`，其中包含任务哈希与允许的推断类型。
+主 Agent 选择角色和目标，系统在建立上下文前按原任务生成执行指令。
+评审员独立读取证据，其他 Agent 的交接文本只供协调决策使用。
+开启 `--auto-repair` 后，系统可将误放在顶层的 `direction` 等字段移入已有的
+`comparison`。只移动明确提供且目标位置为空的字段，随后重新核验完整结果。
+账本的 `field_repair` 记录原始对象哈希和移动字段，移动不消耗额外模型调用。
+支持 JSON Schema 的 Ollama 模型还可加 `--structured-output`，按角色限制生成的 JSON 结构。
+
 ```bash
 xscientist research workflow contracts --role inspector
 xscientist research run show review-01 --goals --json
@@ -421,6 +429,11 @@ xscientist research skill audit-holdout-replay --training-receipt "$AUDIT" \
 ```
 
 `CANDIDATE` 来自候选版的 `version_ref`，`TEST_HASH` 来自独立评估的 `receipt_hash`。
+使用 [`skill audit-rounds`](SKILL_AUDIT_ROUNDS.md) 可合并多轮独立验证。
+每轮用 `--round 研究仓库 回执文件 可信哈希` 指定，默认至少三轮。
+系统复核父子版本、模型标识、检查点与样本 ID，逐轮报告胜负并对研究等权平均。
+任一轮退步即建议保留父版，全部通过也只建议复核，不自动切换版本。
+
 独立仓库需要已提交的确认性实验，使用相同指标和方向。系统拒绝与改版来源重叠的样本 ID，
 仍需自行核实数据来源，避免给相同样本改名。`audit.control` 对应父版，`audit.skill` 对应子版。
 `error_delta` 为负表示该类错误减少。结果不自动触发选用或淘汰。
@@ -492,6 +505,9 @@ xscientist research video search-events --step "a red screen" --step "a blue scr
 `--temporal`。每步只保留接近局部峰值的采样，`--max-peak-drop` 默认 0.05。
 `--min-margin` 此时校验相邻步骤平均领先分的等权均值。强步骤可以补偿弱步骤，也可能造成误报。
 通过 `peak_frame_ref` 和 `transition_margins` 复核，尤其注意重复片段和缺目标的负例。
+若误报代价较高，可选 [`--high-precision`](VIDEO_EVIDENCE.md#check-each-step-independently)
+逐步检查对比优势，按视觉变化切分连续片段。镜头运动也会触发切分，可能漏掉真实事件。
+可用 `--max-visual-drift 2` 关闭视觉切分，保留逐步对比。
 
 ## 运行自主研究
 

@@ -26,7 +26,9 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/skill_causal.py",
     "xscientist/skill_metric_audit.py",
     "xscientist/skill_audit_holdout.py",
+    "xscientist/skill_audit_rounds.py",
     "xscientist/workflow_comparison.py",
+    "xscientist/workflow_decoding.py",
     "xscientist/skill_evidence.py",
     "xscientist/skill_learning.py",
     "xscientist/skill_metrics.py",
@@ -64,9 +66,11 @@ from xscientist.video_deep import LocalCLIPEncoder, index_video_deep, search_vid
 from xscientist.video_events import search_video_events
 from xscientist.video_semantic import index_video_semantic, search_video_semantic
 from xscientist.video_vectors import index_video_vectors, search_video_vectors
+from xscientist.workflow_decoding import workflow_response_format
 
 assert all(callable(item) for item in (
     SkillLibrary.improve, SkillLibrary.contribution, revise,
+    SkillLibrary.audit_rounds, workflow_response_format,
     SkillLibrary.revise_from_outcomes, SkillLibrary.causal, SkillLibrary.replay_causal,
     evaluate_skill_causal, replay_skill_causal,
     LocalCLIPEncoder, index_video_deep, search_video_deep, search_video_events,
@@ -114,7 +118,7 @@ for key, value in learned.items():
 for command, options in (
     (("workflow", "run"), (
         "--requires", "--omit-skill", "--auto-improve", "--learn-dependencies", "--rank-by-outcomes",
-        "--auto-revise-outcomes", "--auto-repair", "--compare-accuracy", "--require-paired-test",
+        "--auto-revise-outcomes", "--auto-repair", "--compare-accuracy", "--require-paired-test", "--structured-output",
     )),
     (("skill", "retrieve"), ("--requires", "--learn-dependencies", "--rank-by-outcomes")),
     (("skill", "outcomes"), ("--version",)),
@@ -124,6 +128,7 @@ for command, options in (
     (("skill", "revise-audit"), ("--version", "--receipt", "--receipt-hash", "--no-commit")),
     (("skill", "audit-holdout"), ("--training-receipt", "--study", "--version", "--attempt", "--model", "--out")),
     (("skill", "audit-holdout-replay"), ("--training-receipt", "--study", "--receipt", "--receipt-hash")),
+    (("skill", "audit-rounds"), ("--version", "--training-receipt", "--round", "--min-rounds")),
     (("skill", "causal-replay"), ("--receipt", "--receipt-hash")),
     (("skill", "dependencies"), ("--domain", "--study")),
     (("skill", "statistics"), ("--study",)),
@@ -135,7 +140,7 @@ for command, options in (
     (("video", "search-semantic"), ("--asset", "--index", "--index-hash", "--budget-tokens")),
     (("video", "index-deep"), ("--asset", "--model-dir", "--out", "--previous-index", "--previous-index-hash")),
     (("video", "search-deep"), ("--index", "--model-dir", "--image", "--evidence", "--hybrid", "--min-score")),
-    (("video", "search-events"), ("--step", "--min-samples", "--max-gap", "--min-score", "--min-margin", "--temporal", "--max-peak-drop")),
+    (("video", "search-events"), ("--step", "--min-samples", "--max-gap", "--min-score", "--min-margin", "--temporal", "--max-peak-drop", "--high-precision", "--max-visual-drift")),
     (("video", "index-vectors"), ("--asset", "--out")),
     (("video", "search-vectors"), ("--index", "--asset", "--image", "--evidence", "--timestamp")),
 ):

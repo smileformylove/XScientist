@@ -290,6 +290,11 @@ The coordinator shares that allowance with the optional structured Judge.
 Both attempts remain in the ledger. Use [`--compare-accuracy`](docs/RESEARCH_RUNS.md#validate-an-accuracy-comparison)
 to require evidence-bound values, signed percentage points and direction.
 Add `--require-paired-test` to verify a recorded exact paired McNemar test.
+In this mode the host binds specialist assignments to the original question.
+The Judge reads the recorded evidence independently. With `--auto-repair`,
+the host can move misplaced comparison fields without changing their values.
+Ollama users can also add `--structured-output` for a role-specific JSON
+grammar during generation. The host still checks every claim and citation.
 
 ```bash
 xscientist research workflow contracts --role inspector
@@ -672,6 +677,8 @@ Use `--min-margin 0` to reproduce the previous behavior.
 with `--previous-index` and its trusted hash to encode only new images.
 Try [`search-events --temporal`](docs/VIDEO_EVIDENCE.md#recover-weak-steps-with-temporal-scoring)
 to score adjacent steps together and inspect local peaks.
+For a more selective search, [`--high-precision`](docs/VIDEO_EVIDENCE.md#check-each-step-independently)
+checks each step separately. Inspect recall on continuous camera movement.
 
 Use `research skill statistics` to [compare omissions across tasks](docs/RESEARCH_RUNS.md#compare-contributions-across-tasks).
 Preview [role-specific dependency suggestions](docs/RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)
@@ -697,7 +704,9 @@ missed errors and false alarms. Replay either pinned receipt locally with
 `skill causal-replay`. With [`--auto-revise-audit`](docs/RESEARCH_RUNS.md#revise-a-skill-from-audit-errors-and-test-it-on-a-separate-study),
 a completed metric audit can propose a child tailored to the observed
 errors. Use `skill audit-holdout` to compare it with the selected parent on
-another study. Selection still requires explicit approval.
+another study. [`skill audit-rounds`](docs/SKILL_AUDIT_ROUNDS.md) replays
+multiple independent studies and reports per-study wins, ties, losses and
+equal-weight averages. Selection still requires explicit approval.
 
 ### Offline evolution harness audit
 

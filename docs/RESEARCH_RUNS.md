@@ -770,6 +770,11 @@ Python equivalents are `library.revise_from_audit`, `library.audit_holdout`
 and `library.replay_audit_holdout`. Pass a `ResearchRepository` as `study`.
 For automatic generation set `auto_revise_audit=True` on `library.causal`.
 
+To check consistency, [replay independent audit rounds](SKILL_AUDIT_ROUNDS.md)
+with `skill audit-rounds`. Supply the same candidate and training receipt
+plus one pinned receipt for each independent study. The default minimum is
+three studies. A regression in any study keeps the parent under this policy.
+
 ### Generate a candidate from a failed activation
 
 Enable `--auto-improve` on a selected or automatic workflow to propose a
@@ -930,6 +935,14 @@ xscientist research workflow run paired-review --repo ./study --target "$EVIDENC
 ```
 
 The host projects the two measures into the Judge's `measurement` input.
+Every role receives the original `task` and a `task_scope` containing
+`task_hash` and the permitted `inference`. The coordinator chooses the next
+role and targets. The host constructs each specialist's actual assignment
+before taking its context snapshot. A proposed assignment cannot add a
+significance test to a descriptive task. The measured Judge receives
+`recent: []` so other agents' conclusions cannot substitute for the visible
+evidence. The coordinator still sees specialists' handoffs in its history.
+
 A `sufficient` verdict requires the visible source ID and a `comparison`
 object. Omit `summary` for this verdict. The host renders the summary from
 the checked measurement. An explicitly supplied summary must match it
@@ -956,6 +969,25 @@ The signed difference uses the unrounded rates. Direction is `higher`,
 decimal places. An invalid structured judgment cannot complete the run.
 When a repair is eligible, `measurement_repair` carries a fixed hint and the
 original source is checked again. The stop reason uses the verified summary.
+
+With `--auto-repair`, a sufficient reply with an existing comparison may
+place a known comparison field at the top level by mistake. The host moves
+it into the object only if the destination has no value. It never fills in
+a missing value or overrides one. Duplicate JSON keys and ambiguous field
+placements fail validation. The complete schema, source and numerical checks
+still apply. A successful move records `field_repair.original_hash` (the
+canonical hash of the submitted object) and `moved_into_comparison` on the
+run step. The input hash still binds the original request. This local operation
+does not consume the one extra model call counted by `repairs_used`.
+
+For an Ollama model supporting JSON Schema, add `--structured-output` to
+`workflow run`. This mode constructs a generation schema for each role
+using its allowed targets, visible identifiers and remaining dispatches.
+It keeps negative judgments available. A provider error does not trigger
+an unconstrained fallback. For a custom responder, call
+`xscientist.workflow_decoding.workflow_response_format(role, request)`
+to build the compatible response format. Grammar compliance alone cannot
+prove a direction, numerical result or scientific interpretation.
 
 For an explicitly recorded paired test, add `--require-paired-test`.
 Both metric records must include `n`, both correct counts and the same
