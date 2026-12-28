@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
 from functools import partial
+from math import dist
 from pathlib import Path
 from typing import Any
 
@@ -266,16 +267,55 @@ def _transition_margins(groups):
     }
 
 
-def _accept_transitions(groups, *, margin, rejected):
+def _step_contrasts(groups, *, labels, embeddings, minimum):
+    """Require each prompt to peak in its own phase, in both time directions."""
+    baselines, lifts = [], []
+    for i, label in enumerate(labels):
+        scores = embeddings[label]
+
+        def mean(group):
+            return sum(
+                Decimal(str(scores[s["frame_ref"]["artifact_hash"]])) for s in group
+            ) / len(group)
+
+        baseline = max(
+            [Decimal(str(minimum))]
+            + [mean(groups[j]) for j in (i - 1, i + 1) if 0 <= j < len(groups)]
+        )
+        baselines.append(float(baseline))
+        lifts.append(float(mean(groups[i]) - baseline))
+    return {"step_baselines": baselines, "step_lifts": lifts}
+
+
+def _visual_split(left, right, *, vectors, drift, rejected):
+    """Split same-label runs at visual changes, retaining both sides as samples."""
+    a = vectors[left["frame_ref"]["artifact_hash"]]
+    b = vectors[right["frame_ref"]["artifact_hash"]]
+    # Squared chord / 2 is cosine distance on the index's unit sphere.
+    # Identical points yield exactly zero even at the strictest threshold.
+    if round(min(2.0, dist(a, b) ** 2 / 2), 12) > drift:
+        rejected["visual_splits"] += 1
+        return True
+    return False
+
+
+def _accept_transitions(groups, *, margin, rejected, contrasts=None):
     transitions = _transition_margins(groups)["transition_margins"]
     failed = sum(value < margin for value in transitions)
     if failed:
         rejected["transitions"] += failed
         rejected["sequences"] += 1
-    return not failed
+        return False
+    if contrasts is not None:
+        weak = sum(value < margin for value in contrasts(groups)["step_lifts"])
+        if weak:
+            rejected["contrast_steps"] += weak
+            rejected["contrast_sequences"] += 1
+            return False
+    return True
 
 
-def _sequences(timeline, labels, gap, minimum, *, accept=None):
+def _sequences(timeline, labels, gap, minimum, *, accept=None, split=None):
     """Match adjacent, maximal runs. Do not reuse an endpoint in another event."""
     runs = []
     previous = None
@@ -286,7 +326,11 @@ def _sequences(timeline, labels, gap, minimum, *, accept=None):
         if not hit:
             continue
         label, sample = hit
-        if not runs or runs[-1][0] != label:
+        if (
+            not runs
+            or runs[-1][0] != label
+            or (split is not None and split(runs[-1][1][-1], sample))
+        ):
             runs.append((label, []))
         runs[-1][1].append(sample)
     i, n = 0, len(labels)
@@ -301,7 +345,7 @@ def _sequences(timeline, labels, gap, minimum, *, accept=None):
         i += 1
 
 
-def _event(state, roi, groups, commitment, *, temporal_margin=None):
+def _event(state, roi, groups, commitment, *, temporal_margin=None, contrasts=None):
     samples = [
         {"step_index": step, **row}
         for step, group in enumerate(groups)
@@ -345,6 +389,8 @@ def _event(state, roi, groups, commitment, *, temporal_margin=None):
                 for hit in samples
             ),
         }
+    if contrasts is not None:
+        result["high_precision"] = contrasts(groups)
     return {**result, "event_hash": digest(result)}
 
 
@@ -364,6 +410,8 @@ def search_video_events(
     min_margin: float | None = None,
     temporal: bool = False,
     max_peak_drop: float | None = None,
+    high_precision: bool = False,
+    max_visual_drift: float | None = None,
     limit: int = 4,
     budget_tokens: int = 4096,
     model_dir: str | Path | None = None,
@@ -378,6 +426,9 @@ def search_video_events(
     step. Set min_margin=0 to restore the earlier score-only selection.
     With temporal=True, min_margin applies to each adjacent pair of steps.
     Keep samples within max_peak_drop of their step's strongest local win.
+    With high_precision=True, also split visually dissimilar samples of a
+    step and require the prompt to beat its score on either adjacent step
+    and the minimum score by min_margin. This implies temporal scoring.
     """
     selected = _ids(asset_ids, required=False)
     if model_dir is not None and encoder is not None:
@@ -387,6 +438,18 @@ def search_video_events(
     ordered_deep = deep and len(labels) > 1
     if type(temporal) is not bool or (temporal and not ordered_deep):
         raise ResearchGitError("temporal scoring requires ordered deep video steps")
+    if type(high_precision) is not bool or (high_precision and not ordered_deep):
+        raise ResearchGitError("high precision requires ordered deep video steps")
+    temporal = temporal or high_precision
+    if max_visual_drift is not None and (
+        not high_precision
+        or type(max_visual_drift) not in (int, float)
+        or not 0 <= max_visual_drift <= 2
+    ):
+        raise ResearchGitError(
+            "visual drift requires high precision and a value from 0 to 2"
+        )
+    drift = 0.05 if max_visual_drift is None else float(max_visual_drift)
     if max_peak_drop is not None and (
         not temporal
         or type(max_peak_drop) not in (int, float)
@@ -452,8 +515,21 @@ def search_video_events(
             }
         events = []
         rejected = Counter()
+        split = contrasts = None
+        if high_precision:
+            split = partial(
+                _visual_split, vectors=live["vectors"], drift=drift, rejected=rejected
+            )
+            contrasts = partial(
+                _step_contrasts, labels=labels, embeddings=embeddings, minimum=minimum
+            )
         accept = (
-            partial(_accept_transitions, margin=margin, rejected=rejected)
+            partial(
+                _accept_transitions,
+                margin=margin,
+                rejected=rejected,
+                contrasts=contrasts,
+            )
             if temporal
             else None
         )
@@ -475,7 +551,7 @@ def search_video_events(
                 if temporal:
                     _filter_peaks(timeline, gap, drop, rejected)
                 for groups in _sequences(
-                    timeline, labels, gap, min_samples, accept=accept
+                    timeline, labels, gap, min_samples, accept=accept, split=split
                 ):
                     events.append(
                         _event(
@@ -484,6 +560,7 @@ def search_video_events(
                             groups,
                             commitment,
                             temporal_margin=margin if temporal else None,
+                            contrasts=contrasts,
                         )
                     )
 
@@ -565,6 +642,19 @@ def search_video_events(
         report["limitations"] += (
             " Samples too close to another step in cosine score break the run. "
             "Filter counts refer to distinct timestamps per asset and region."
+        )
+    if high_precision:
+        report["high_precision"] = {
+            "strategy": "visual_splits_and_adjacent_step_lifts",
+            "max_visual_drift": drift,
+            "visual_splits": rejected["visual_splits"],
+            "rejected_steps": rejected["contrast_steps"],
+            "rejected_sequences": rejected["contrast_sequences"],
+        }
+        report["limitations"] += (
+            " Visual changes can split a genuine step. Each prompt must clear"
+            " the score floor and its mean on each neighboring phase by min_margin."
+            " These contrasts cannot establish that a queried subject is present."
         )
     if deep:
         report.update(

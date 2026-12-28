@@ -496,6 +496,43 @@ weaker occurrences of the same event. Check negative examples and temporal
 boundaries. Omit `--temporal` to return to per-sample filtering. Python
 accepts `temporal=True` and `max_peak_drop` on `search_video_events`.
 
+### Check each step independently
+
+Use `--high-precision` for ordered deep queries when a strong step masks a
+missing one, or when adjacent scenes share a winning prompt. It enables
+`--temporal` and adds two checks. Both use the verified local index.
+
+```bash
+xscientist research video search-events --step "a red screen" --step "a blue screen" \
+  --index "$DEEP" --index-hash "$INDEX_HASH" --model-dir "$CLIP" \
+  --high-precision --max-visual-drift 0.05 --min-margin 0.05 --repo ./study --json
+```
+
+1. Split a run of the same winning step when consecutive image embeddings
+   differ by more than `--max-visual-drift` in cosine distance (0 to 2,
+   default 0.05). The split preserves both samples. Only the segment next
+   to the transition can extend an outer step. A split inside a middle
+   step breaks the sequence. The sample minimum applies after splitting.
+   Set the distance to 2 to disable this check alone.
+2. Compare each prompt's mean score in its own step against **that same
+   prompt** on each neighboring step. The baseline is the largest of
+   those neighboring means and `--min-score`. Each step's mean must
+   exceed or equal its baseline plus `--min-margin`. With the defaults,
+   a step averaging 0.34 fails if its prompt averages 0.31 in the next
+   step, even when the next prompt wins there by a wide margin.
+
+Check each event's `high_precision.step_baselines` and `step_lifts` in
+query order. The report's `high_precision` counts `visual_splits` before
+sequence matching. Its `rejected_steps` and `rejected_sequences` count
+contrast failures only among candidates that passed the temporal margin.
+Python accepts `high_precision=True` and optional `max_visual_drift`.
+
+Fast motion can split a genuine step, and subjects that persist across
+steps may have low contrast. Distinct but unrelated scenes can still
+pass. Check examples with missing subjects, reverse order and known
+boundaries before choosing a mode. Omit `--high-precision` and
+`--max-visual-drift` to retain the existing behavior.
+
 ## Find and replay saved findings
 
 Use a single video asset ID in `ASSET`. Optionally set `INDEX` to a timed

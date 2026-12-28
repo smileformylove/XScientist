@@ -106,6 +106,16 @@ def add_video_commands(subparsers: Any) -> None:
         type=float,
         help="Maximum drop from the same step's local peak with --temporal (0 to 1, default 0.05).",
     )
+    events.add_argument(
+        "--high-precision",
+        action="store_true",
+        help="Enable --temporal and require visual consistency and independent step contrast.",
+    )
+    events.add_argument(
+        "--max-visual-drift",
+        type=float,
+        help="Maximum cosine distance between adjacent images of one step with --high-precision (0 to 2, default 0.05).",
+    )
     for neighbors in (*indexed[1::2], events):
         neighbors.add_argument(
             "--asset",
@@ -475,6 +485,8 @@ def run_video_command(args: argparse.Namespace) -> dict[str, Any]:
             min_margin=args.min_margin,
             temporal=args.temporal,
             max_peak_drop=args.max_peak_drop,
+            high_precision=args.high_precision,
+            max_visual_drift=args.max_visual_drift,
         )
     if args.video_command == "index-semantic":
         from .video_semantic import index_video_semantic
