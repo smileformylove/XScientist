@@ -68,6 +68,12 @@ def inspect_distribution(dist_dir: Path) -> tuple[Path, Path]:
             "xscientist/research_actions.py",
             "xscientist/research_run.py",
             "xscientist/research_workflow.py",
+            "ai_scientist/protocol/schemas/skill_event.schema.json",
+            "xscientist/skill_cli.py",
+            "xscientist/skill_distill.py",
+            "xscientist/skill_evaluation.py",
+            "xscientist/skill_library.py",
+            "xscientist/skill_lifecycle.py",
             "ai_scientist/protocol/video.py",
             "ai_scientist/protocol/schemas/video_asset.schema.json",
             "ai_scientist/protocol/schemas/video_evidence.schema.json",
@@ -228,6 +234,11 @@ from xscientist import (
 from xscientist.cli import main as cli_main
 from xscientist.research_authority import require_independent_evaluator
 from xscientist.research_workflow import research_workflow_contracts
+from xscientist.skill_cli import add_skill_commands, run_skill_command
+from xscientist.skill_distill import distill_skill
+from xscientist.skill_evaluation import evaluate_skill_pair
+from xscientist.skill_library import SkillLibrary
+from xscientist.skill_lifecycle import reduce_skill_history
 from xscientist.video_alignment import align_video_events
 from xscientist.video_catalog import list_video_observations
 from xscientist.video_crops import crop_video_evidence
@@ -238,7 +249,7 @@ from xscientist.video_replay import replay_video_run, validate_replay_report
 from xscientist.video_seek_eval import evaluate_video_seeks
 from xscientist.video_shots import extract_video_shots
 from xscientist.video_timeline import index_video_timeline
-from ai_scientist.protocol.schemas import available_schemas, load_schema
+from ai_scientist.protocol.schemas import available_schemas, load_schema, schema_validator
 from ai_scientist.resources import bfts_config_path, latex_template_dir
 assert xscientist.__version__
 assert all((ResearchRepository, ResearchLifecycle, ResearchEvolution))
@@ -249,6 +260,21 @@ assert all(callable(item) for item in (
     save_workspace_checkpoint,
 ))
 assert callable(require_independent_evaluator)
+assert all(callable(item) for item in (
+    add_skill_commands, run_skill_command, distill_skill, evaluate_skill_pair,
+    SkillLibrary, reduce_skill_history,
+))
+assert "skill_event" in available_schemas()
+skill_validator = schema_validator("skill_event")
+selection = {
+    "protocol_kind": "xscientist.skill-event.v1",
+    "title": "Skill smoke select", "skill_id": "smoke", "domain": "testing",
+    "event": "select", "reason_code": "validated", "sequence": 3,
+    "previous_ref": "rso-" + "a" * 16, "version_ref": "rso-" + "b" * 16,
+    "content_hash": "sha256:" + "c" * 64, "source_hash": "sha256:" + "d" * 64,
+}
+skill_validator.validate(selection)
+assert not skill_validator.is_valid(dict(selection, reason_code="unsafe"))
 assert all(callable(item) for item in (
     list_video_observations, crop_video_evidence, extract_video_ocr, event_sampling,
     evaluate_video_policies, extract_video_shots, index_video_timeline,
@@ -285,6 +311,10 @@ assert demo_exit == 0
 assert demo["provider_used"] is False and demo["network_used"] is False
 assert demo["cost_usd"] == 0.0 and demo["dag"]["integrity_ok"] is True
 assert demo["autopilot_fixture"]["resumable"] is True
+skill_output = io.StringIO()
+with contextlib.redirect_stdout(skill_output):
+    assert cli_main(["research", "skill", "list", "--repo", str(demo_root), "--json"]) == 0
+assert json.loads(skill_output.getvalue())["skills"] == []
 status_output = io.StringIO()
 with contextlib.redirect_stdout(status_output):
     status_exit = cli_main(["status", str(demo_root), "--json"])
@@ -346,6 +376,7 @@ print(json.dumps({
     "demo_closure": demo["dag"]["closure"],
     "human_cli_smoke": True,
     "history_cli_smoke": True,
+    "skill_cli_smoke": True,
 }))
 """
         try:

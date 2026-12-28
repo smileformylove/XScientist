@@ -219,6 +219,12 @@ class DistributionBuildTests(unittest.TestCase):
                 "ai_scientist/protocol/schemas/ara_asset_assessment.schema.json",
                 "ai_scientist/utils/ara_assessment.py",
                 "xscientist/research_workflow.py",
+                "ai_scientist/protocol/schemas/skill_event.schema.json",
+                "xscientist/skill_cli.py",
+                "xscientist/skill_distill.py",
+                "xscientist/skill_evaluation.py",
+                "xscientist/skill_library.py",
+                "xscientist/skill_lifecycle.py",
                 "ai_scientist/protocol/video.py",
                 "ai_scientist/protocol/schemas/video_asset.schema.json",
                 "ai_scientist/protocol/schemas/video_evidence.schema.json",
@@ -463,6 +469,13 @@ class DistributionBuildTests(unittest.TestCase):
                         "import ai_scientist.apps.project as project; "
                         "from ai_scientist.resources import ("
                         "bfts_config_path, resolve_bfts_config_path); "
+                        "from xscientist.skill_cli import run_skill_command; "
+                        "from xscientist.skill_distill import distill_skill; "
+                        "from xscientist.skill_evaluation import evaluate_skill_pair; "
+                        "from xscientist.skill_library import SkillLibrary; "
+                        "from xscientist.skill_lifecycle import reduce_skill_history; "
+                        "from ai_scientist.protocol.schemas import load_schema; "
+                        "assert 'previous_ref' in load_schema('skill_event')['required']; "
                         "assert run_project is project; "
                         "assert resolve_bfts_config_path('bfts_config.yaml') "
                         "== bfts_config_path('default')"
