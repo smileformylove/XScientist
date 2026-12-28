@@ -1942,6 +1942,11 @@ def _build_parser(*, prog: str = "xscientist research") -> argparse.ArgumentPars
     workflow_run.add_argument("--target", action="append", required=True)
     workflow_run.add_argument("--model", required=True)
     workflow_run.add_argument("--max-dispatches", type=int, default=4)
+    workflow_run.add_argument(
+        "--record-clock",
+        action="store_true",
+        help="Store monotonic step receipt times for offline alignment. No screen or audio capture.",
+    )
     video = workflow_run.add_argument_group("bounded video review")
     video.add_argument(
         "--video-model",
@@ -4457,6 +4462,7 @@ def main(
                 target_ids=args.target,
                 responder=_workflow_model_responder(args.model),
                 max_dispatches=args.max_dispatches,
+                record_clock=args.record_clock,
                 video_client=video_client,
                 video_model=video_model,
                 video_observation_refs=args.video_observation_refs,
@@ -4473,6 +4479,8 @@ def main(
                         f"{report['run_id']} {report['status']}  {report['reason']}"
                     )
                 )
+                if "clock" in report:
+                    _print_json(report["clock"])
                 for item in report.get("video", {}).get("results", []):
                     reference = item.get("observation_ref") or item.get("error_code")
                     print(f"Video {item['asset_id']} {item['status']} {reference}")

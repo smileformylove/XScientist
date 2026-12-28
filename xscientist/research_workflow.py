@@ -237,6 +237,7 @@ class _Workflow:
         responder: Responder,
         limit: int,
         video: VideoReview | None,
+        record_clock: bool,
     ) -> None:
         self.repository = repository
         self.run_id = run_id
@@ -244,7 +245,7 @@ class _Workflow:
         self.targets = targets
         self.responder = responder
         self.remaining = limit
-        self.ledger = ResearchRunLedger(repository)
+        self.ledger = ResearchRunLedger(repository, record_clock=record_clock)
         self.actions = ResearchActionLedger(repository)
         self.video = video
         contracts = research_workflow_contracts(video=video is not None)
@@ -450,7 +451,25 @@ class _Workflow:
             next_action="workflow.review" if status != "completed" else None,
             error_code=code,
         )
+        clock = {}
+        if self.ledger.clock_id is not None:
+            # Timing stays on the host. It is never part of a role request.
+            clock = {
+                "clock": {
+                    "clock_id": self.ledger.clock_id,
+                    "events": [
+                        {
+                            "step_ref": item["object_id"],
+                            "monotonic_ns": item["payload"]["clock"]["monotonic_ns"],
+                        }
+                        for item in self.ledger.history(self.run_id)
+                        if item["payload"].get("clock", {}).get("clock_id")
+                        == self.ledger.clock_id
+                    ],
+                }
+            }
         return {
+            **clock,
             "protocol_kind": self.protocol,
             "run_id": self.run_id,
             "status": status,
@@ -530,6 +549,7 @@ def run_research_workflow(
     target_ids: Sequence[str],
     responder: Responder,
     max_dispatches: int = 4,
+    record_clock: bool = False,
     video_client: Any = None,
     video_model: str | None = None,
     video_observation_refs: Sequence[str] = (),
@@ -581,7 +601,14 @@ def run_research_workflow(
         start["video_model"] = video_model
         start_refs.extend(video_refs(start["video"]))
     workflow = _Workflow(
-        repository, run_id, task, targets, responder, max_dispatches, video
+        repository,
+        run_id,
+        task,
+        targets,
+        responder,
+        max_dispatches,
+        video,
+        record_clock,
     )
     with _repository_lock(repository.path):
         if workflow.ledger.history(run_id):

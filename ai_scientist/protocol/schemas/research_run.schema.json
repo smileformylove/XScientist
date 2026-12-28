@@ -30,6 +30,15 @@
       "maxItems": 8,
       "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
     },
+    "clock": {
+      "description": "Optional host receipt time on one process-local monotonic clock. Does not identify when a tool started or when a depicted event occurred.",
+      "type": "object", "additionalProperties": false,
+      "required": ["clock_id", "monotonic_ns"],
+      "properties": {
+        "clock_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "monotonic_ns": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,18})$", "description": "Decimal nanoseconds, kept lossless above the JSON safe integer limit."}
+      }
+    },
     "agent_call": {
       "type": "object",
       "additionalProperties": false,

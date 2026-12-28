@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from time import monotonic_ns
+from uuid import uuid4
 from typing import Any
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash
@@ -146,6 +148,7 @@ def _step_payload(
     goal_path: Sequence[str],
     skill_trial: Mapping[str, Any] | None,
     agent_call: Mapping[str, Any] | None,
+    clock: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "protocol_kind": RUN_PROTOCOL,
@@ -171,6 +174,8 @@ def _step_payload(
         payload["skill_trial"] = dict(skill_trial)
     if agent_call is not None:
         payload["agent_call"] = dict(agent_call)
+    if clock is not None:
+        payload["clock"] = dict(clock)
     payload["step_hash"] = _hash(payload, label="run step")
     return payload
 
@@ -178,7 +183,12 @@ def _step_payload(
 class ResearchRunLedger:
     """Append-only run steps bound to one :class:`ResearchRepository`."""
 
-    def __init__(self, repository: ResearchRepository | str):
+    def __init__(
+        self, repository: ResearchRepository | str, *, record_clock: bool = False
+    ):
+        if type(record_clock) is not bool:
+            raise ResearchGitError("record_clock must be a boolean")
+        self.clock_id = uuid4().hex if record_clock else None
         self.repository = (
             repository
             if isinstance(repository, ResearchRepository)
@@ -251,7 +261,22 @@ class ResearchRunLedger:
                 except (ResearchGitError, TypeError, ValueError) as exc:
                     raise ResearchGitError("action_ref must resolve to a research_action") from exc
             contexts = _refs(self.repository, context_refs, label="context_refs")
+            clock = None
+            if actual_sequence < expected_sequence:
+                # Idempotent retries must keep the original receipt timestamp.
+                clock = rows[actual_sequence]["payload"].get("clock")
+            elif self.clock_id is not None:
+                stamp = monotonic_ns()
+                previous = rows[-1]["payload"].get("clock") if rows else None
+                if rows and (
+                    not previous
+                    or previous["clock_id"] != self.clock_id
+                    or int(previous["monotonic_ns"]) > stamp
+                ):
+                    raise ResearchGitError("run clock changed or moved backwards")
+                clock = {"clock_id": self.clock_id, "monotonic_ns": str(stamp)}
             payload = _step_payload(
+                clock=clock,
                 run_id=normalized_run,
                 sequence=actual_sequence,
                 step_id=normalized_step,
