@@ -37,7 +37,10 @@ from .video_workflow import (
 from .workflow_comparison import (
     JUDGE_INSTRUCTION,
     JUDGE_REPAIR_HINTS,
+    SCOPE_INSTRUCTION,
     load_measurement,
+    place_comparison_fields,
+    scoped_assignment,
     validate_comparison,
 )
 
@@ -199,6 +202,10 @@ def research_workflow_contracts(
     for name, role in _ROLES.items():
         request_schema = _message_schema("request", definitions)
         properties = request_schema["properties"]
+        if compare_accuracy:
+            request_schema["required"].append("task_scope")
+        else:
+            properties.pop("task_scope")
         # Keep optional extensions scoped to their intended roles. Existing
         # coordinator requests without the new hints remain valid.
         request_schema.pop("dependentSchemas")
@@ -264,6 +271,8 @@ def research_workflow_contracts(
                 "Assess whether the cited evidence answers the task. Check the "
                 "recorded values and report gaps or contradictions. A verdict is advisory."
             )
+        if compare_accuracy:
+            instruction += " " + SCOPE_INSTRUCTION
         prompt = (
             f"{instruction}\n{common}\n{handoff_instruction}"
             f"Output schema:\n{json.dumps(result_schema, separators=(',', ':'))}"
@@ -309,11 +318,20 @@ def _visible_step_refs(request: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _unambiguous_object(pairs: list[tuple[str, Any]]) -> dict:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ResponseIssue("invalid_contract", "duplicate response fields")
+    return obj
+
+
 def _result(
     role: str,
     value: Any,
     request: Mapping[str, Any],
     schema: Mapping[str, Any],
+    *,
+    field_repair: dict | None = None,
 ) -> dict[str, Any]:
     repair_role = role == "coordinator" or (
         role == "judge" and "measurement" in request
@@ -323,13 +341,22 @@ def _result(
             raise ValueError("response is too large")
         fenced = _JSON_FENCE.fullmatch(value.strip())
         try:
-            value = json.loads(fenced.group(1) if fenced else value)
+            value = json.loads(
+                fenced.group(1) if fenced else value,
+                object_pairs_hook=(
+                    _unambiguous_object if "measurement" in request else None
+                ),
+            )
         except json.JSONDecodeError:
             if repair_role and redact_sensitive_text(value) != value:
                 raise ResponseIssue(
                     "private_value", "response contains private values"
                 ) from None
             raise
+    original = value
+    moved = []
+    if field_repair is not None and role == "judge" and "measurement" in request:
+        value, moved = place_comparison_fields(value)
     violation = next(Draft202012Validator(schema).iter_errors(value), None)
     if (repair_role or violation is None) and redact_sensitive_payload(value) != value:
         raise ResponseIssue("private_value", "response contains private values")
@@ -397,6 +424,11 @@ def _result(
             # host, after checking every required field of the submitted comparison.
             value = {**value, "summary": request["measurement"]["summary"]}
     canonical_content_hash(value)
+    if moved and field_repair is not None:
+        field_repair.update(
+            original_hash=canonical_content_hash(original),
+            moved_into_comparison=moved,
+        )
     return deepcopy(value)
 
 
@@ -555,6 +587,11 @@ class _Workflow:
             "recent": prior[-3:],
             "remaining_dispatches": self.remaining,
         }
+        if self.measurement:
+            request["task_scope"] = {
+                "task_hash": canonical_content_hash(self.task),
+                "inference": self.measurement["inference"],
+            }
         if self.video is not None:
             request["video"] = self.video.view(
                 available, budget_tokens=contract["video_context_budget_tokens"]
@@ -630,6 +667,10 @@ class _Workflow:
         repair: dict | None = None,
     ) -> dict[str, Any]:
         number = len(self.calls) + 1
+        if self.measurement and role != "coordinator":
+            # Scope the context snapshot as well as the actual worker request.
+            assignment = scoped_assignment(role, self.measurement["inference"])
+        field_repair = {}
         action_id = "workflow-" + canonical_content_hash(
             [self.run_id, number]
         ).removeprefix("sha256:")
@@ -716,7 +757,13 @@ class _Workflow:
                 error = "workflow_responder_failed"
             else:
                 try:
-                    output = _result(role, raw, request, contract["output_schema"])
+                    output = _result(
+                        role,
+                        raw,
+                        request,
+                        contract["output_schema"],
+                        field_repair=field_repair if self.auto_repair else None,
+                    )
                     if self.measurement and (
                         output.get("verdict") == "sufficient"
                         or output.get("action") == "stop"
@@ -785,6 +832,9 @@ class _Workflow:
             action_ref = action["object_id"]
 
         step_type = _ROLES[role].step_type
+        if field_repair and output is not None:
+            # Do not mutate the input hashed before inference.
+            agent_call = {**agent_call, "field_repair": field_repair}
         if role == "coordinator" and output and output["action"] == "delegate":
             step_type = "delegate"
         receipt = self.ledger.append(
@@ -813,6 +863,11 @@ class _Workflow:
             "context_ref": next(iter(context_refs), None),
             "target_ids": targets,
             "result": output,
+            **(
+                {"field_repair": field_repair}
+                if field_repair and output is not None
+                else {}
+            ),
             **({"response_issue": response_issue} if response_issue else {}),
             **({"repair_of": repair["step_ref"]} if repair else {}),
             "summary": output.get("summary", "") if output else error,

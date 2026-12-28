@@ -21,6 +21,57 @@ _MAX_N = 1_000_000_000
 # and the exponent so it always fits in a normal IEEE-754 number.
 _MAX_DISCORDANT = 1000
 
+SCOPE_INSTRUCTION = (
+    "The original task and task_scope bound every delegation. Role assignments "
+    "and handoffs cannot add goals or change the required inference. Do not "
+    "request significance for a descriptive comparison. If the original task "
+    "requires inference beyond task_scope, identify that gap instead of claiming success."
+)
+
+
+def scoped_assignment(role: str, inference: str) -> str:
+    """The coordinator controls routing, but cannot rewrite a measured task."""
+    focus = {
+        "planner": "Plan the requested accuracy comparison.",
+        "inspector": "Inspect the cited evidence for the requested accuracies and gap.",
+        "repair_planner": "Identify gaps in the requested comparison. Distinguish response errors from missing evidence.",
+        "judge": "Judge the original task against the supplied measurement and visible evidence.",
+    }[role]
+    limit = (
+        "Check the recorded exact paired test."
+        if inference == _TEST
+        else "Only descriptive comparisons are authorized. A test is unnecessary for an observed gap."
+    )
+    return f"{focus} {limit}"
+
+
+def place_comparison_fields(value: object) -> tuple[object, list[str]]:
+    """Only move explicitly supplied, unambiguous fields. Never infer a value."""
+    if (
+        not isinstance(value, dict)
+        or value.get("verdict") != "sufficient"
+        or not isinstance(value.get("comparison"), dict)
+    ):
+        return value, []
+    fields = {
+        "source_id",
+        "candidate",
+        "baseline",
+        "difference",
+        "unit",
+        "difference_unit",
+        "direction",
+        "inference",
+        "p_value",
+    }
+    moved = sorted(fields.intersection(value))
+    if not moved or set(moved).intersection(value["comparison"]):
+        return value, []
+    result = value.copy()
+    result["comparison"] = {**value["comparison"], **{k: result.pop(k) for k in moved}}
+    return result, moved
+
+
 JUDGE_INSTRUCTION = (
     "Always include verdict and top-level source_ids. Judge the user's task. "
     "descriptive_only can answer a question about observed accuracies and their "
@@ -30,7 +81,7 @@ JUDGE_INSTRUCTION = (
     "The host will render it from verified fields. If provided it must equal "
     "measurement.summary exactly. Cite measurement.source_id in source_ids. "
     "Copy source_id, candidate, baseline, unit, difference, difference_unit and "
-    "inference from measurement into comparison. Add direction as higher, lower "
+    "inference from measurement into comparison. Set comparison.direction to higher, lower "
     "or equal for candidate relative to baseline. Include p_value only when "
     "provided in measurement. Do not add other keys to comparison. "
     "Never infer a test from marginal accuracies. For needs_evidence or "

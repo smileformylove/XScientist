@@ -245,7 +245,9 @@ def test_paired_statistic_counts_and_provenance(tmp_path):
     source, attempt = _record(repo, PAIRED)
 
     def respond(role, prompt, req):
+        assert req["task_scope"]["inference"] == "mcnemar_exact_two_sided"
         if role == "judge":
+            assert "recorded exact paired test" in req["assignment"]
             return _judgment(req["measurement"])
         return (
             {"action": "stop", "reason": "Done."}
@@ -585,3 +587,64 @@ def test_negative_judgment_carries_no_comparison_and_blocks_stop(study, verdict)
     assert report["status"] == "blocked" and report["repairs_used"] == 0
     assert report["calls"][1]["status"] == "completed"
     assert "comparison" not in report
+
+
+def test_scoped_assignment_and_lossless_local_repair(study):
+    repo, source, _ = study
+    seen = []
+    raw = {}
+
+    def respond(role, prompt, req):
+        seen.append(req)
+        assert req["task_scope"] == {
+            "task_hash": digest(req["task"]),
+            "inference": "descriptive_only",
+        }
+        if role == "coordinator":
+            if len(seen) == 1:
+                return {
+                    **_delegate("judge", source),
+                    "assignment": "Prove significance and add an unrelated test.",
+                }
+            return {"action": "stop", "reason": "Reviewed."}
+        assert "Prove significance" not in json.dumps(req)
+        assert "Only descriptive comparisons" in req["assignment"]
+        raw.update(_judgment(req["measurement"]))
+        del raw["summary"]
+        for key in ("direction", "unit"):
+            raw[key] = raw["comparison"].pop(key)
+        return json.dumps(raw)
+
+    report = _run(study, "placed", respond, auto_repair=True, max_dispatches=1)
+    assert report["status"] == "completed" and report["repairs_used"] == 0
+    assert len(seen) == 3 and "measurement_repair" not in seen[1]
+    judge = report["calls"][1]
+    assert judge["field_repair"] == {
+        "original_hash": digest(raw),
+        "moved_into_comparison": ["direction", "unit"],
+    }
+    rows = ResearchRunLedger(repo).history("placed")
+    stored = next(r["payload"] for r in rows if r["object_id"] == judge["step_ref"])
+    assert stored["agent_call"]["field_repair"] == judge["field_repair"]
+    assert seen[-1]["recent"][0]["result"] == _judgment(seen[1]["measurement"])
+    schema = research_workflow_contracts(compare_accuracy=True)["roles"]["judge"][
+        "output_schema"
+    ]
+    with pytest.raises(ValueError):
+        _result("judge", raw, seen[1], schema)
+    for original in (
+        {**raw, "direction": "lower"},
+        {**raw, "comparison": {**raw["comparison"], "direction": "higher"}},
+        {**raw, "comparison": {**raw["comparison"], "direction": "lower"}},
+        {**raw, "inference": "descriptive_only"},
+        {**raw, "summary": "Significant."},
+        {**raw, "verdict": "needs_repair"},
+        {**raw, "source_ids": []},
+        {**raw, "unknown": 1},
+        {k: v for k, v in raw.items() if k != "direction"},
+        '{"direction":"lower",' + json.dumps(raw)[1:],
+    ):
+        metadata = {}
+        with pytest.raises(ValueError):
+            _result("judge", original, seen[1], schema, field_repair=metadata)
+        assert metadata == {}

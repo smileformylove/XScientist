@@ -149,6 +149,14 @@
         "role": {"enum": ["coordinator", "planner", "inspector", "repair_planner", "judge"]},
         "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"},
         "task": {"type": "string", "minLength": 1, "maxLength": 2000, "pattern": "\\S"},
+        "task_scope": {
+          "type": "object", "additionalProperties": false,
+          "required": ["task_hash", "inference"],
+          "properties": {
+            "task_hash": {"$ref": "#/$defs/digest"},
+            "inference": {"enum": ["descriptive_only", "mcnemar_exact_two_sided"]}
+          }
+        },
         "assignment": {"$ref": "#/$defs/text"},
         "target_ids": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
         "available_targets": {"$ref": "#/$defs/ids", "minItems": 1, "maxItems": 8},
