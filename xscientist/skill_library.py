@@ -533,6 +533,14 @@ class SkillLibrary:
                 markdown=text,
             )
 
+    def contribution(self, *, full_run: str, ablated_runs: Sequence[str]) -> dict:
+        """Compare a composition with its recorded leave-one-out controls."""
+        from .skill_contribution import evaluate_skill_contribution
+
+        return evaluate_skill_contribution(
+            self.repo, full_run=full_run, ablated_runs=ablated_runs
+        )
+
     def evaluate(
         self,
         version_ref: str,

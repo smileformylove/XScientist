@@ -49,6 +49,13 @@ def add_skill_commands(subparsers: Any) -> None:
     distill.add_argument("--producer", required=True)
     distill.add_argument("--parent", help="Previous Skill version object ID.")
 
+    contribution = command(
+        "contribution",
+        "Compare a full automatic composition with one or more omission runs.",
+    )
+    contribution.add_argument("--full-run", required=True)
+    contribution.add_argument("--ablated-run", action="append", required=True)
+
     evaluate = command(
         "evaluate", "Compare a baseline and a trial on the same case.", writes=True
     )
@@ -124,6 +131,10 @@ def run_skill_command(args: argparse.Namespace) -> dict[str, Any]:
             producer_id=args.producer,
             parent_ref=args.parent,
             commit=not args.no_commit,
+        )
+    if command == "contribution":
+        return library.contribution(
+            full_run=args.full_run, ablated_runs=args.ablated_run
         )
     if command == "evaluate":
         return library.evaluate(
