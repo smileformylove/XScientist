@@ -33,15 +33,7 @@ def _cohort(profiles):
     return tasks
 
 
-def snapshot_transfer(repo, *, methods, domain, profiles, step):
-    """Choose one method per arm and source before any held-out scoring.
-
-    Reject declared exposure even in an older or superseded experiment.
-    The caller must still rule out overlaps outside the current branch,
-    missing provenance and derived copies with different dataset hashes.
-    """
-    if type(step) is not int or not 0 <= step < 2**53:
-        raise ResearchGitError("expected a nonnegative checkpoint index")
+def _study_history(repo, methods, domain, profiles):
     tasks = _cohort(profiles)
     repository = ResearchRepository(repo)
     with _repository_read_lock(repository.path):
@@ -59,6 +51,19 @@ def snapshot_transfer(repo, *, methods, domain, profiles, step):
             include_profiles=True,
         )
     sources = list(dict.fromkeys(r["source_hash"] for r in history))
+    return tasks, head, history, sources
+
+
+def snapshot_transfer(repo, *, methods, domain, profiles, step):
+    """Choose one method per arm and source before any held-out scoring.
+
+    Reject declared exposure even in an older or superseded experiment.
+    The caller must still rule out overlaps outside the current branch,
+    missing provenance and derived copies with different dataset hashes.
+    """
+    if type(step) is not int or not 0 <= step < 2**53:
+        raise ResearchGitError("expected a nonnegative checkpoint index")
+    tasks, head, history, sources = _study_history(repo, methods, domain, profiles)
     if bool(step) != bool(sources):
         raise ResearchGitError("only checkpoint zero can have empty history")
     decisions = {}
@@ -157,3 +162,60 @@ def lock_transfer_snapshots(snapshots):
             raise ResearchGitError("invalid snapshot or changed transfer design")
         checkpoints.append(snapshot["checkpoint"])
     return lock_transfer_protocol(checkpoints)
+
+
+def snapshot_asset_contribution(repo, *, methods, domain, profiles, metric, direction):
+    """Precommit a leave-one-method-out study against a single ARA history.
+
+    The fixed baseline is always available. Removing the last challenger
+    therefore reverts to the baseline. The same scoring task is shared by
+    every arm, including forced use of methods the policy did not select.
+    """
+    from .research_asset_contribution import lock_asset_contribution
+
+    tasks, head, history, sources = _study_history(repo, methods, domain, profiles)
+    methods = list(methods)
+    cohort = []
+    policies = {}
+    for source, profile in tasks.items():
+
+        def select(catalog, memory):
+            return design_research_experiment(
+                catalog,
+                history,
+                domain=domain,
+                source_hash=source,
+                profile=profile,
+                memory=memory,
+                phase="deploy",
+            )
+
+        fixed = profile["baseline"]
+        conditional = select(methods, "conditional")
+        pooled = select(methods, "global")
+        replacements = {}
+        for removed in methods:
+            remaining = [name for name in methods if name != removed]
+            replacements[removed] = (
+                select(remaining, "conditional")["selected"] if remaining else fixed
+            )
+        policies[source] = [conditional["decision_hash"], pooled["decision_hash"]]
+        cohort.append(
+            {
+                "source_hash": source,
+                "fixed": fixed,
+                "global": pooled["selected"],
+                "selected": conditional["selected"],
+                "without": replacements,
+            }
+        )
+    return lock_asset_contribution(
+        {
+            "metric": metric,
+            "direction": direction,
+            "assets": methods,
+            "learning_sources": sources,
+            "tasks": cohort,
+            "context_hash": digest([head, domain, history, policies]),
+        }
+    )

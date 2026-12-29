@@ -50,6 +50,25 @@ def add_method_commands(subparsers):
     check.add_argument("--protocol", required=True)
     check.add_argument("--protocol-hash", required=True)
     check.add_argument("--scores", required=True)
+    contribution = commands.add_parser(
+        "contribution-lock", help="Freeze all forced and leave-one-asset-out choices."
+    )
+    source = contribution.add_mutually_exclusive_group(required=True)
+    source.add_argument("--spec", help="Externally prepared JSON routing plan.")
+    source.add_argument(
+        "--profiles", help="Generate routes from ARA and held-out profiles."
+    )
+    contribution.add_argument("--repo")
+    contribution.add_argument("--domain")
+    contribution.add_argument("--method", action="append")
+    contribution.add_argument("--metric")
+    contribution.add_argument("--direction", choices=("maximize", "minimize"))
+    effects = commands.add_parser(
+        "contribution-evaluate", help="Separate forced, realized and removal effects."
+    )
+    effects.add_argument("--protocol", required=True)
+    effects.add_argument("--protocol-hash", required=True)
+    effects.add_argument("--scores", required=True)
     rank = commands.add_parser(
         "rank", help="Rank a closed catalog using committed evidence."
     )
@@ -109,7 +128,7 @@ def add_method_commands(subparsers):
     cite.add_argument("--confirmation-hash")
     for cmd in (rank, trial, cite):
         cmd.add_argument("--repo", default=".")
-    for cmd in (rank, trial, cite, profile, lock, check):
+    for cmd in (rank, trial, cite, profile, lock, check, contribution, effects):
         cmd.add_argument(
             "--json", action="store_true", help="JSON is the default output."
         )
@@ -126,6 +145,37 @@ def _read_pairs(path, label="research trial observations"):
 
 
 def run_method_command(args):
+    if args.method_command == "contribution-lock":
+        from .research_asset_contribution import lock_asset_contribution
+        from .research_transfer_study import snapshot_asset_contribution
+
+        settings = (args.domain, args.method, args.metric, args.direction)
+        if args.spec is not None:
+            if any(v is not None for v in (*settings, args.repo)):
+                raise ResearchGitError(
+                    "do not override the routing spec with ARA options"
+                )
+            return lock_asset_contribution(_read_pairs(args.spec, "contribution plan"))
+        if not all(settings):
+            raise ResearchGitError(
+                "profiles require domain, method, metric and direction"
+            )
+        return snapshot_asset_contribution(
+            args.repo or ".",
+            methods=args.method,
+            domain=args.domain,
+            profiles=_read_pairs(args.profiles, "held-out profiles"),
+            metric=args.metric,
+            direction=args.direction,
+        )
+    if args.method_command == "contribution-evaluate":
+        from .research_asset_contribution import evaluate_asset_contribution
+
+        return evaluate_asset_contribution(
+            _read_pairs(args.protocol, "asset contribution protocol"),
+            _read_pairs(args.scores, "asset scores"),
+            expected_protocol_hash=args.protocol_hash,
+        )
     if args.method_command == "profile":
         from .research_task_profile import build_task_profile
 
