@@ -14,17 +14,24 @@ from .research_transfer_evaluation import _NAME, _POLICY, _paired, _valid
 
 def _matched_policy(first, second):
     # _growth_routes already verified the policy version and exact field set.
-    # Permit plain -> guarded, plain -> risk, or guarded -> risk only.
-    left, right = first.copy(), second.copy()
-    if right.pop("risk_policy", False):
-        right.pop("risk_version")
-        if left.pop("guard_negative_transfer", False):
-            left.pop("guard_version", None)
-    elif right.pop("guard_negative_transfer", False):
-        right.pop("guard_version", None)
-    else:
-        return False
-    return left == right
+    def unpack(policy):
+        shared = policy.copy()
+        for level, (flag, version) in enumerate(
+            (
+                ("guard_negative_transfer", "guard_version"),
+                ("risk_policy", "risk_version"),
+                ("adaptive_risk", "adaptive_version"),
+            ),
+            start=1,
+        ):
+            if shared.pop(flag, False):
+                shared.pop(version, None)
+                return level, shared
+        return 0, shared
+
+    a, left = unpack(first)
+    b, right = unpack(second)
+    return a < b and left == right
 
 
 def _reason(plain, guarded, source, before, after):
@@ -32,8 +39,7 @@ def _reason(plain, guarded, source, before, after):
     new = guarded["decisions"][source]
     guard = new.get("guard")
     if (
-        ("guard" in old) != bool(plain["policy"].get("guard_negative_transfer"))
-        or not _valid(old.get("domain"), _NAME)
+        not _valid(old.get("domain"), _NAME)
         or old["domain"] != new.get("domain")
         or any(before[k] != after[k] for k in ("fixed", "global"))
         or type(guard) is not dict
@@ -60,8 +66,8 @@ def _summary(rows):
 def audit_transfer_guard(plain, guarded, scores, *, plain_hash, guarded_hash):
     """Contrast independently pinned ARA snapshots using one held-out score table.
 
-    The second snapshot may enable risk-sensitive selection, in which case
-    the first can also be a guarded incumbent. Positive deltas favor the
+    Compare any earlier policy to a later one in this order: default,
+    transfer guard, fixed risk, adaptive risk. Positive deltas favor the
     second snapshot. An averted loss or forgone win requires
     reaching or crossing the fixed baseline. Partial changes appear only in
     the paired contrast. Reasons group all tasks, including unchanged choices.

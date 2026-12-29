@@ -14,6 +14,12 @@ from fractions import Fraction
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
 
+from .research_adaptive_risk import (
+    ADAPTIVE_VERSION,
+    calibrate_risk,
+    fit_calibration,
+    check_calibration,
+)
 from .research_asset_contribution import _score_table, lock_asset_contribution
 from .research_git import ResearchGitError, _repository_lock, _repository_read_lock
 from .research_method_assets import _Graph, _REF
@@ -249,14 +255,24 @@ def _local_override(spec, local, folds, threshold, proposed, pooled, removed):
     return audit
 
 
-def _design(spec, tasks, min_gain, provenance, guard_negative_transfer, risk_policy):
+def _design(
+    spec,
+    tasks,
+    min_gain,
+    provenance,
+    guard_negative_transfer,
+    risk_policy,
+    adaptive_risk,
+):
+    if type(adaptive_risk) is not bool:
+        raise ResearchGitError("expected boolean adaptive_risk")
     if type(risk_policy) is not bool:
         raise ResearchGitError("expected boolean risk_policy")
     if type(guard_negative_transfer) is not bool:
         raise ResearchGitError("expected boolean guard_negative_transfer")
-    if guard_negative_transfer and risk_policy:
+    if sum((guard_negative_transfer, risk_policy, adaptive_risk)) > 1:
         raise ResearchGitError(
-            "guard_negative_transfer and risk_policy are mutually exclusive"
+            "guard_negative_transfer, risk_policy and adaptive_risk are mutually exclusive"
         )
     seen = _validate(spec)
     _validate_rows(tasks, spec, training=False, seen=seen)
@@ -266,24 +282,32 @@ def _design(spec, tasks, min_gain, provenance, guard_negative_transfer, risk_pol
     baseline = spec["baseline"]
     global_rows = _assess(spec, rows, min_gain)
     pooled = _select(global_rows, baseline)
-    find = _neighborhood(rows, include_ties=guard_negative_transfer or risk_policy)
-    if risk_policy:
+    risk = risk_policy or adaptive_risk
+    find = _neighborhood(rows, include_ties=guard_negative_transfer or risk)
+    if risk:
         gains = {
             r["source_hash"]: {m: _gain(spec, r, m, baseline) for m in spec["programs"]}
             for r in rows
         }
+    if adaptive_risk:
+        forecasts = fit_calibration(rows, gains, min_gain, _neighborhood)
     folds = _cross_validate(spec, rows, min_gain) if guard_negative_transfer else None
     decisions, routes = {}, []
     for query in tasks:
         source = query["source_hash"]
         local = find(query)
         stats = _assess(spec, [r for _, r in local], min_gain)
-        if guard_negative_transfer or risk_policy:
-            if risk_policy:
-                select = risk_selector(gains, local, baseline, min_gain)
+        if guard_negative_transfer or risk:
+            if risk:
+                calibration = (
+                    calibrate_risk(gains, local, forecasts) if adaptive_risk else None
+                )
+                select = risk_selector(
+                    gains, local, baseline, min_gain, calibration=calibration
+                )
 
             def check(removed=None):
-                if risk_policy:
+                if risk:
                     return select(
                         _select(stats, baseline, removed),
                         _select(global_rows, baseline, removed),
@@ -322,13 +346,15 @@ def _design(spec, tasks, min_gain, provenance, guard_negative_transfer, risk_pol
                 for d, r in local
             ],
         }
-        if guard_negative_transfer or risk_policy:
+        if guard_negative_transfer or risk:
             decisions[source]["guard"] = audit
     policy = dict(_POLICY, min_gain=min_gain)
     if guard_negative_transfer:
         policy.update(guard_negative_transfer=True, guard_version=_GUARD_VERSION)
     if risk_policy:
         policy.update(risk_policy=True, risk_version=RISK_VERSION)
+    if adaptive_risk:
+        policy.update(adaptive_risk=True, adaptive_version=ADAPTIVE_VERSION)
     context = {
         "protocol_kind": _KIND,
         "policy": policy,
@@ -353,7 +379,13 @@ def _design(spec, tasks, min_gain, provenance, guard_negative_transfer, risk_pol
 
 
 def design_asset_reuse(
-    spec, tasks, *, min_gain=0.0, guard_negative_transfer=False, risk_policy=False
+    spec,
+    tasks,
+    *,
+    min_gain=0.0,
+    guard_negative_transfer=False,
+    risk_policy=False,
+    adaptive_risk=False,
 ):
     """Lock routes from caller-supplied development measurements.
 
@@ -365,8 +397,12 @@ def design_asset_reuse(
     checking both controls in development-only leave-one-source-out folds.
     Alternatively use risk_policy for loss-sensitive paired selection with
     distance-weighted neighbors and shrinkage toward other development data.
+    Use adaptive_risk to calibrate benefit and loss weights for each method
+    from neighboring development sources' out-of-fold forecast errors.
     """
-    return _design(spec, tasks, min_gain, None, guard_negative_transfer, risk_policy)
+    return _design(
+        spec, tasks, min_gain, None, guard_negative_transfer, risk_policy, adaptive_risk
+    )
 
 
 def _records(spec):
@@ -426,6 +462,7 @@ def snapshot_asset_reuse(
     min_gain=0.0,
     guard_negative_transfer=False,
     risk_policy=False,
+    adaptive_risk=False,
 ):
     """Replay active committed batches, rejecting even secondary source exposure."""
     if not _distinct(evidence_ids, _REF) or not evidence_ids:
@@ -452,6 +489,7 @@ def snapshot_asset_reuse(
         {"head": head, "evidence_ids": sorted(evidence_ids)},
         guard_negative_transfer,
         risk_policy,
+        adaptive_risk,
     )
 
 
@@ -508,6 +546,8 @@ def _growth_routes(snapshot, pin):
         # v1 used rounded weights. Keep it readable, but never mix versions in growth.
         version = "v1" if policy.get("risk_version") == "v1" else RISK_VERSION
         expected.update(risk_policy=True, risk_version=version)
+    elif policy.get("adaptive_risk") is True:
+        expected.update(adaptive_risk=True, adaptive_version=ADAPTIVE_VERSION)
     if not (
         _valid(provenance["head"], re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}"))
         and provenance["evidence_ids"]
@@ -531,7 +571,11 @@ def _growth_routes(snapshot, pin):
             or any(choice.get(k) != route[k] for k in ("selected", "global"))
         ):
             raise ResearchGitError("reuse route disagrees with its context")
-        guarded = policy.get("guard_negative_transfer") or policy.get("risk_policy")
+        guarded = (
+            policy.get("guard_negative_transfer")
+            or policy.get("risk_policy")
+            or policy.get("adaptive_risk")
+        )
         if not guarded:
             if "guard" in choice:
                 raise ResearchGitError("unexpected guard on a plain route")
@@ -550,6 +594,8 @@ def _growth_routes(snapshot, pin):
             )
         ):
             raise ResearchGitError("guard disagrees with locked reuse route or removal")
+        if policy.get("adaptive_risk"):
+            check_calibration(guard, settings["programs"])
     return routes
 
 
