@@ -262,3 +262,41 @@ def test_missing_pairs_revised_measurements_or_changed_checkpoints(panel, change
     del data["expected_trajectory_hash"]
     with pytest.raises(ResearchGitError):
         evaluate_net_trajectory(**data)
+
+
+def test_cli_replays_net_checkpoints_before_scoring(panel, tmp_path, capsys):
+    from xscientist.research_cli import main
+
+    def file(name, value):
+        path = tmp_path / name
+        path.write_text(json.dumps(value))
+        return str(path)
+
+    common = [
+        "--objective",
+        file("objective", panel["obj"]),
+        "--examples",
+        file("examples", panel["examples"]),
+        "--json",
+    ]
+    for j, snap in enumerate(panel["snapshots"]):
+        common += ["--checkpoint", file(str(j), snap), panel["expected_hashes"][j]]
+    tasks = [
+        {k: v for k, v in row.items() if k != "outcomes"} for row in panel["holdouts"]
+    ]
+    capsys.readouterr()
+    assert main(["methods", "net-lock", *common, "--tasks", file("tasks", tasks)]) == 0
+    pin = json.loads(capsys.readouterr().out)["trajectory_hash"]
+    assert pin == panel["expected_trajectory_hash"]
+    args = [
+        "methods",
+        "net-audit",
+        *common,
+        "--holdouts",
+        file("holdouts", panel["holdouts"]),
+        "--trajectory-hash",
+    ]
+    assert main(args + [pin]) == 0
+    assert json.loads(capsys.readouterr().out) == evaluate_net_trajectory(**panel)
+    assert main(args + [digest("substitution")]) == 2
+    assert "hash" in capsys.readouterr().err

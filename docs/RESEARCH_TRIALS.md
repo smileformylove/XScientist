@@ -632,6 +632,20 @@ records and the unlabeled tasks. Its pin also binds the raw components,
 so offsetting changes with identical net scores can be detected. Save
 that pin before opening the holdout results.
 
+The CLI reads the same JSON objects. Repeat `--checkpoint` in time order
+with each full snapshot and its separately trusted protocol hash. Save the
+`trajectory_hash` from the first command before measuring holdout outcomes.
+
+```bash
+checkpoints=(--objective objective.json --examples examples.json
+  --checkpoint first.json "$FIRST_PROTOCOL_HASH"
+  --checkpoint second.json "$SECOND_PROTOCOL_HASH")
+xscientist research methods net-lock "${checkpoints[@]}" --tasks tasks.json --json
+# After measurement, supply the frozen trajectory hash and paired outcomes.
+xscientist research methods net-audit "${checkpoints[@]}" --holdouts holdouts.json \
+  --trajectory-hash "$TRAJECTORY_HASH" --json
+```
+
 Measure all methods in the final catalog on the same holdouts once.
 Supply `holdouts` in the original task order, adding only `outcomes` to each
 task. Use the final checkpoint even if an earlier one scores better.

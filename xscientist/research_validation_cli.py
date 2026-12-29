@@ -76,6 +76,39 @@ def add_validation_commands(commands):
             "--scores", required=True, help="Shared paired score table."
         )
 
+    net_lock = commands.add_parser(
+        "net-lock", help="Freeze and verify an ordered series of net reuse decisions."
+    )
+    net_lock.add_argument(
+        "--tasks", required=True, help="Unscored holdout task profiles."
+    )
+    net_audit = commands.add_parser(
+        "net-audit",
+        help="Compare delivered outcomes against the first round and baseline.",
+    )
+    net_audit.add_argument(
+        "--holdouts", required=True, help="Paired final outcomes on unseen tasks."
+    )
+    net_audit.add_argument(
+        "--trajectory-hash", required=True, help="Trusted hash from net-lock."
+    )
+    for command in (net_lock, net_audit):
+        command.add_argument(
+            "--objective", required=True, help="Frozen net objective JSON."
+        )
+        command.add_argument(
+            "--examples", required=True, help="Full raw development outcomes."
+        )
+        command.add_argument(
+            "--checkpoint",
+            required=True,
+            action="append",
+            nargs=2,
+            metavar=("FILE", "HASH"),
+            help="Repeat in chronological order with each full reuse snapshot and trusted protocol hash.",
+        )
+        command.set_defaults(validation_handler=_net)
+
     lock = commands.add_parser(
         "semantic-lock",
         help="Pin a local detector, image identities and target labels.",
@@ -108,7 +141,28 @@ def add_validation_commands(commands):
             required=True,
             help="Local SSDLite320 MobileNet V3 COCO V1 checkpoint, verified before loading.",
         )
-    return reuse, growth, audit, lock, evaluate
+    return reuse, growth, audit, net_lock, net_audit, lock, evaluate
+
+
+def _net(args, read):
+    from .research_net_reuse import evaluate_net_trajectory, lock_net_trajectory
+
+    snapshots = [read(path, "net checkpoint") for path, _ in args.checkpoint]
+    args_common = dict(
+        obj=read(args.objective, "net objective"),
+        snapshots=snapshots,
+        expected_hashes=[pin for _, pin in args.checkpoint],
+        examples=read(args.examples, "raw development outcomes"),
+    )
+    if args.method_command == "net-lock":
+        return lock_net_trajectory(
+            **args_common, tasks=read(args.tasks, "unseen task profiles")
+        )
+    return evaluate_net_trajectory(
+        **args_common,
+        holdouts=read(args.holdouts, "paired holdout outcomes"),
+        expected_trajectory_hash=args.trajectory_hash,
+    )
 
 
 def _reuse_lock(args, read):
