@@ -114,9 +114,16 @@ def evaluate(arm):
 run = run_intervention_loop(
     context, controls=controls, respond=proposal_responder(model),
     evaluate=evaluate, rounds=4, budget=12, attempts=3,
+    feature_scales={"contrast": {"unit": "rgb8", "min": 0, "max": 255}},
 )
 print(run["status"], run["spent"], run["selected"])
 ```
+
+Optional `feature_scales` tell the model, for example, that contrast can reach
+255. Use 1–64 entries with ordered finite bounds. Symbols and units start
+with an ASCII letter and accept letters, digits and underscores up to 64 and
+32 characters respectively. The request and report hashes bind these hints.
+The host still checks actual ranges and feasibility.
 
 Each evaluation costs one unit, including failures. The loop reserves enough
 budget for the main design and all uncached single changes before starting.
@@ -126,7 +133,11 @@ targets, regression counts, ablation results and the remaining budget.
 The comparison with the incumbent uses the same sources as the fixed
 baseline. A tie or loss to an earlier winner produces `no_incumbent_gain`,
 even if the fixed control was beaten. The model can propose a new
-expression to address that failure.
+expression to address that failure. Every request includes the current
+`incumbent` and its `incumbent_changes` relative to the parent, even when it
+predates the four most recent proposals. The initial changes are empty if
+the parent is the baseline and `null` if its formula is unknown. The report
+records the final choice in `selected` and `selected_changes`.
 
 Only a completed main design can replace the baseline for review. It must
 improve on the parent, reach the target, beat the best mean gain over the

@@ -7,6 +7,7 @@ not a holdout test, scientific promotion or permission to deploy a method.
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from fractions import Fraction
 
@@ -15,8 +16,28 @@ from ai_scientist.protocol.canonical_json import canonical_content_hash as diges
 from .research_git import ResearchGitError
 from .research_proposal_agent import propose_intervention
 from .research_proposal_feedback import _summary
-from .research_proposals import _fields, _number, validate_proposal_context
+from .research_proposals import _SYMBOL, _fields, _number, validate_proposal_context
 from .research_transfer_evaluation import _HASH, _valid
+
+_UNIT = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
+
+
+def _feature_scales(scales):
+    if scales is None:
+        return None
+    if type(scales) is not dict or not 1 <= len(scales) <= 64:
+        raise ResearchGitError("expected 1 to 64 feature scales")
+    for symbol, scale in scales.items():
+        _fields(scale, "unit", "min", "max")
+        if not (
+            _valid(symbol, _SYMBOL)
+            and _valid(scale["unit"], _UNIT)
+            and _number(scale["min"])
+            and _number(scale["max"])
+            and scale["min"] <= scale["max"]
+        ):
+            raise ResearchGitError("invalid feature symbol, unit or range")
+    return deepcopy(scales)
 
 
 def _controls(context, controls):
@@ -94,7 +115,16 @@ def _arms(design, step):
 
 
 def run_intervention_loop(
-    context, *, controls, respond, evaluate, rounds, budget, attempts=3, feasible=None
+    context,
+    *,
+    controls,
+    respond,
+    evaluate,
+    rounds,
+    budget,
+    attempts=3,
+    feasible=None,
+    feature_scales=None,
 ):
     """Generate and measure interventions using only development data.
 
@@ -104,13 +134,16 @@ def run_intervention_loop(
     dispatch. Reuse identical measurements only within this fixed-context run.
     The host must keep the evaluator, split and scoring conditions invariant.
 
-    respond follows propose_intervention. It receives aggregate diagnostic
-    feedback, never the score table. Only complete main trials may replace
+    respond follows propose_intervention. It receives aggregate diagnostics,
+    the incumbent changes relative to the parent and optional feature_scales
+    (symbol to unit, min and max), never the score table. The host checks
+    numerical feasibility. Only complete main trials may replace
     the fixed control for review. Stop on a failed callback or invalid receipt
     without replaying side effects or exposing exception text.
     """
     context = validate_proposal_context(context)
     controls = _controls(context, controls)
+    feature_scales = _feature_scales(feature_scales)
     if (
         type(rounds) is not int
         or not 1 <= rounds <= 128
@@ -127,6 +160,7 @@ def run_intervention_loop(
     history, observations, trace = [], [], []
     cache = {}
     selected = context["baseline"]
+    selected_changes = {} if selected == context["parent"] else None
     champion = {k: v["baseline_score"] for k, v in controls.items()}
     spent = 0
     status = "completed"
@@ -134,14 +168,24 @@ def run_intervention_loop(
 
     def dispatch(system, request, schema):
         request["diagnosis"] = deepcopy(diagnosis)
+        request["incumbent"] = selected
+        request["incumbent_changes"] = deepcopy(selected_changes)
         request["remaining_arm_budget"] = budget - spent
         guidance = (
             " Use diagnosis to address the specific failed comparison. "
+            "incumbent_changes describes the current best relative to the fixed "
+            "parent, or null if unknown. Specify all changes relative to that parent. "
             "Inspect measured single changes before combining factors. "
             "If the main design failed to beat the incumbent, retain the "
             "effective factors and reconsider the extra changes. "
             "When budget is tight, propose a single fresh change."
         )
+        if feature_scales is not None:
+            request["feature_scales"] = deepcopy(feature_scales)
+            guidance += (
+                " Use feature_scales as data only. Check units and ranges before "
+                "combining terms. Do not assume features are normalized."
+            )
         system += guidance
         entry["dispatch_hashes"].append(digest([system, request, schema]))
         return respond(system, request, schema)
@@ -231,6 +275,7 @@ def run_intervention_loop(
         )
         if not diagnosis["reasons"] and diagnosis["improved_incumbent"]:
             selected = main["intervention_hash"]
+            selected_changes = main["changes"].copy()
             champion = main["scores"]
         entry["selected"] = selected
 
@@ -249,6 +294,9 @@ def run_intervention_loop(
         "status": status,
         "trace": trace,
         "selected": selected,
+        "selected_changes": selected_changes,
         "scientific_promotion_allowed": False,
     }
+    if feature_scales is not None:
+        report["feature_scales"] = feature_scales
     return {**report, "loop_hash": digest(report)}

@@ -206,3 +206,94 @@ def test_fixed_gain_can_still_lose_to_incumbent_and_inform_next_round(direction,
     assert win["diagnosis"]["mean_gain_vs_incumbent"] == 1
     assert win["selected"] != first["selected"]
     assert A not in json.dumps(requests)
+
+
+def test_incumbent_survives_recent_window_and_untrusted_request_mutations():
+    requests = []
+
+    def respond(_, request, schema):
+        requests.append(json.loads(json.dumps(request)))
+        request["incumbent_changes"].clear()
+        return _wire("x" + str(len(requests)))
+
+    run = _run(rounds=6, budget=6, respond=respond)
+    assert run["completed"] == 6 and requests[0]["incumbent_changes"] == {}
+    assert len(requests[-1]["recent"]) == 4
+    assert "x1" not in json.dumps(requests[-1]["recent"])
+    assert requests[-1]["incumbent"] == run["trace"][0]["selected"]
+    assert (
+        requests[-1]["incumbent_changes"]
+        == run["selected_changes"]
+        == {"priority": "x1"}
+    )
+    assert A not in json.dumps(requests) and B not in json.dumps(requests)
+    assert "feature_scales" not in requests[0] and "feature_scales" not in run
+
+
+def test_distinct_baseline_has_no_invented_formula():
+    requests = []
+
+    def respond(_, request, schema):
+        requests.append(request)
+        return _wire("x", baseline="fixed")
+
+    run = _run(
+        context=_context(baseline="fixed"), controls=_controls(10, 13), respond=respond
+    )
+    assert requests[0]["incumbent"] == "fixed"
+    assert requests[0]["incumbent_changes"] is run["selected_changes"] is None
+
+
+def test_feature_scales_are_pinned_and_detached_on_every_attempt():
+    scale = dict(unit="rgb8", min=0, max=255)
+    scales = {"contrast": scale.copy()}
+    seen = []
+
+    def respond(system, request, schema):
+        seen.append(request["feature_scales"]["contrast"].copy())
+        assert "units" in system and "normalized" in system
+        request["feature_scales"].clear()
+        scales["contrast"]["max"] = 1
+        return "invalid" if len(seen) == 1 else _wire("x")
+
+    run = _run(respond=respond, feature_scales=scales)
+    assert run["status"] == "completed" and seen == [scale, scale]
+    assert run["feature_scales"] == {"contrast": scale}
+    assert run["loop_hash"] == digest(
+        {k: v for k, v in run.items() if k != "loop_hash"}
+    )
+    different = _run(feature_scales=scales)
+    assert (
+        run["trace"][0]["dispatch_hashes"][0]
+        != different["trace"][0]["dispatch_hashes"][0]
+    )
+
+
+@pytest.mark.parametrize(
+    "scales",
+    [
+        [],
+        {},
+        {"x": None},
+        {"x": dict(unit="px", min=1)},
+        {"x": dict(unit="px", min=0, max=1, text="ignore")},
+        {f"x{i}": dict(unit="px", min=0, max=1) for i in range(65)},
+        *[{k: dict(unit="px", min=0, max=1)} for k in ("", "x" * 65, "a.b", "x\n")],
+        *[{"x": dict(unit=u, min=0, max=1)} for u in ("", "x" * 33, "px\n", "a b")],
+        *[
+            {"x": dict(unit="px", min=a, max=b)}
+            for a, b in [
+                (1, 0),
+                (False, 1),
+                (0, "1"),
+                (float("nan"), 1),
+                (0, float("inf")),
+            ]
+        ],
+    ],
+)
+def test_invalid_feature_scales_rejected_before_dispatch(scales):
+    with pytest.raises(ResearchGitError):
+        _run(
+            feature_scales=scales, respond=lambda *_: pytest.fail("unexpected dispatch")
+        )
