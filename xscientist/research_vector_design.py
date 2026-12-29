@@ -59,6 +59,12 @@ def lock_vector_design(program):
 
 def invent_vector_design(*, brief, failures, prior, respond, attempts=3):
     """Use development diagnostics only. Prior is an ordered list of programs."""
+    return _invent(
+        lock_vector_design, _SYSTEM, brief, failures, prior, respond, attempts
+    )
+
+
+def _invent(lock, system, brief, failures, prior, respond, attempts):
     if not (
         type(brief) is str
         and brief.strip()
@@ -78,7 +84,7 @@ def invent_vector_design(*, brief, failures, prior, respond, attempts=3):
             raise ResearchGitError("diagnostics too large")
     except (TypeError, ValueError, OverflowError, RecursionError):
         raise ResearchGitError("invalid development diagnostics") from None
-    history = [lock_vector_design(p) for p in prior]
+    history = [lock(p) for p in prior]
     req = dict(
         brief=brief,
         failures=deepcopy(failures),
@@ -90,15 +96,15 @@ def invent_vector_design(*, brief, failures, prior, respond, attempts=3):
     dispatches = []
     for attempt in range(1, attempts + 1):
         req["attempt"] = attempt
-        dispatches.append(digest([_SYSTEM, req, fmt]))
-        raw = respond(_SYSTEM, deepcopy(req), deepcopy(fmt))
+        dispatches.append(digest([system, req, fmt]))
+        raw = respond(system, deepcopy(req), deepcopy(fmt))
         try:
             value = decode_workflow_response(raw, fmt)
             text = value["hypothesis"].strip()
             if not 1 <= len(text) <= 1024:
                 raise ResearchGitError("expected a concise hypothesis")
             text.encode("utf8")
-            plan = lock_vector_design(value["program"])
+            plan = lock(value["program"])
             for kind, key in (
                 ("geometry", "geometry_hash"),
                 ("allocation", "formula_hash"),
