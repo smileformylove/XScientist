@@ -940,6 +940,18 @@ code length including ownership, the fraction of the real object changed
 and the fraction of changes inside its annotated mask. A clean predicted
 mask check can still miss an error in the segmentation.
 
+To quantify that error after editing, a separate evaluator can use
+`object_reference_hash(source_hash, reference)` from
+`xscientist.research_object_measurement`. Pin the independent native
+boolean annotation for the same source in the evaluation harness. Once
+the original edit report is frozen, call the same module's
+`measure_object_edit(scene, op, masks=masks, render=render,
+expected_report_hash=report_pin, reference=reference,
+expected_reference_hash=annotation_pin)`. This replays a successful edit
+and checks its report before comparing the changed pixels to the annotation.
+Precision measures localization, while coverage measures completeness.
+Record both with the number of excluded or unsuccessful replays.
+
 To reduce bytes after editing, use `compact_object_variants` from
 `xscientist.research_object_compaction`. Pass `[scene["svg"], *edits]`
 where each edit is a standalone SVG from the same original scene, plus
