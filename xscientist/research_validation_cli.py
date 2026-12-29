@@ -137,6 +137,11 @@ def add_validation_commands(commands):
     )
     for cmd in (increment, compare):
         cmd.add_argument(
+            "--counterfactual",
+            action="store_true",
+            help="Model all measured actions, including retaining the baseline. Use on both lock and audit.",
+        )
+        cmd.add_argument(
             "--objective", required=True, help="Frozen net objective JSON."
         )
         cmd.set_defaults(validation_handler=_increment)
@@ -153,7 +158,29 @@ def add_validation_commands(commands):
         "--failures", required=True, help="JSON development diagnostics."
     )
     geometry.add_argument("--prior", help="JSON list of earlier program dictionaries.")
+    geometry.add_argument(
+        "--allocate",
+        action="store_true",
+        help="Propose geometry and a global path allocation formula together.",
+    )
     geometry.set_defaults(validation_handler=_geometry)
+
+    allocate = commands.add_parser(
+        "vector-allocate", help="Choose path variants under a shared drawing budget."
+    )
+    allocate.add_argument(
+        "--design", required=True, help="Result of representation-propose --allocate."
+    )
+    allocate.add_argument(
+        "--design-hash", required=True, help="Independently trusted design hash."
+    )
+    allocate.add_argument(
+        "--groups", required=True, help="JSON groups of measured path variants."
+    )
+    allocate.add_argument(
+        "--budget", type=int, required=True, help="Bytes left after reserving overhead."
+    )
+    allocate.set_defaults(validation_handler=_allocate)
 
     svg = commands.add_parser(
         "svg-inspect",
@@ -163,6 +190,11 @@ def add_validation_commands(commands):
         "--file", required=True, help="Canonical semantic SVG produced by the host."
     )
     inspection = svg.add_mutually_exclusive_group()
+    inspection.add_argument(
+        "--scene",
+        action="store_true",
+        help="Read full instance layers, current paint and background area.",
+    )
     inspection.add_argument(
         "--objects",
         action="store_true",
@@ -216,6 +248,7 @@ def add_validation_commands(commands):
         increment,
         compare,
         geometry,
+        allocate,
         svg,
         lock,
         evaluate,
@@ -226,12 +259,37 @@ def _geometry(args, read):
     from .research_image_representation import invent_representation
     from .research_proposal_agent import proposal_responder
 
-    return invent_representation(
+    design = invent_representation
+    if args.allocate:
+        from .research_vector_design import invent_vector_design
+
+        design = invent_vector_design
+    return design(
         brief=args.brief,
         failures=read(args.failures, "development diagnostics"),
         prior=read(args.prior, "prior programs") if args.prior else [],
         respond=proposal_responder(args.model),
         attempts=args.attempts,
+    )
+
+
+def _allocate(args, read):
+    from .research_vector_allocation import execute_allocation
+    from .research_vector_design import lock_vector_design
+
+    design = read(args.design, "vector design")
+    if type(design) is not dict:
+        raise ResearchGitError("expected vector design")
+    locked = lock_vector_design(design.get("program"))
+    if locked["design_hash"] != args.design_hash or any(
+        design.get(k) != v for k, v in locked.items()
+    ):
+        raise ResearchGitError("vector design pin mismatch")
+    return execute_allocation(
+        locked["allocation"],
+        groups=read(args.groups, "path groups"),
+        byte_budget=args.budget,
+        expected_allocation_hash=locked["allocation"]["allocation_hash"],
     )
 
 
@@ -241,16 +299,24 @@ def _increment(args, read):
         lock_incremental_reuse,
     )
 
+    lock, audit = lock_incremental_reuse, audit_incremental_reuse
+    if args.counterfactual:
+        from .research_counterfactual_reuse import (
+            lock_counterfactual_reuse,
+            audit_counterfactual_reuse,
+        )
+
+        lock, audit = lock_counterfactual_reuse, audit_counterfactual_reuse
     obj = read(args.objective, "net objective")
     if args.method_command == "increment-lock":
-        return lock_incremental_reuse(
+        return lock(
             obj,
             read(args.snapshot, "reuse snapshot"),
             expected_hash=args.protocol_hash,
             examples=read(args.examples, "development outcomes"),
             tasks=read(args.tasks, "unseen task profiles"),
         )
-    return audit_incremental_reuse(
+    return audit(
         obj,
         read(args.plan, "incremental reuse plan"),
         expected_plan_hash=args.plan_hash,
@@ -270,7 +336,11 @@ def _svg_inspect(args, read):
         svg = data.decode("ascii")
     except (OSError, ValueError):
         raise ResearchGitError("invalid semantic SVG file") from None
-    if args.objects:
+    if args.scene:
+        from .research_scene_graph import read_scene_svg
+
+        result = read_scene_svg(svg)
+    elif args.objects:
         from .research_object_edit import read_object_svg
 
         result = read_object_svg(svg)

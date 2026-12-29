@@ -391,3 +391,98 @@ def test_read_hidden_object_ownership(run, tmp_path):
     assert info["objects"][0]["paths"] == [0]
     assert info["objects"][0]["hidden"] is True
     run("svg-inspect", "--file", str(f), code=2)
+
+
+def test_counterfactual_cli_requires_consistent_policy(run, tmp_path):
+    from tests.test_research_counterfactual_reuse import _row
+    from tests.test_research_incremental_reuse import _prepare
+
+    examples = [_row(i, i // 6) for i in range(12)]
+    ctx = _prepare(tmp_path, examples, [_task(20)])
+    obj = _file(tmp_path / "objective.json", ctx["obj"])
+    plan = run(
+        "increment-lock",
+        "--counterfactual",
+        "--objective",
+        obj,
+        "--tasks",
+        _file(tmp_path / "tasks.json", ctx["tasks"]),
+        "--examples",
+        _file(tmp_path / "examples.json", examples),
+        "--snapshot",
+        _file(tmp_path / "snapshot.json", ctx["snapshot"]),
+        "--protocol-hash",
+        ctx["expected_hash"],
+    )
+    args = [
+        "increment-audit",
+        "--objective",
+        obj,
+        "--plan",
+        _file(tmp_path / "pin.json", plan),
+        "--plan-hash",
+        plan["plan_hash"],
+        "--holdouts",
+        _file(tmp_path / "outcomes.json", [_row(20)]),
+    ]
+    out = run(*args, "--counterfactual")
+    assert out["routing"]["selected"]["joint_wins"] == 1
+    assert "leader" in out["by_source"][digest(20)]["alternatives"]
+    run(*args, code=2)
+
+
+def test_global_vector_propose_and_allocate_cli(run, tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    from tests.test_research_vector_design import proposal
+    from tests.test_research_vector_allocation import variant
+    from xscientist import research_proposal_agent
+
+    def respond(system, req, fmt):
+        assert fmt["json_schema"]["name"] == "vector_design"
+        return json.dumps(
+            dict(result=dict(hypothesis="Allocate to edges", program=proposal()))
+        )
+
+    monkeypatch.setattr(
+        research_proposal_agent, "proposal_responder", lambda m: respond
+    )
+    plan = run(
+        "representation-propose",
+        "--allocate",
+        "--model",
+        "stub",
+        "--brief",
+        "fit",
+        "--failures",
+        _file(tmp_path / "obs.json", {"loss": 1}),
+    )
+    args = [
+        "vector-allocate",
+        "--design",
+        _file(tmp_path / "choice.json", plan),
+        "--groups",
+        _file(
+            tmp_path / "paths.json", [[variant(20, 10), variant(9, 8)], [variant(8, 7)]]
+        ),
+        "--budget",
+        "21",
+        "--design-hash",
+        plan["design_hash"],
+    ]
+    result = run(*args)
+    assert result["selected"] == [1, 0]
+    assert result["bytes"] == 17
+    run(*args[:-1], digest("stale"), code=2)
+
+
+def test_inspect_masked_scene(run, tmp_path):
+    from tests.test_research_scene_graph import build, A, np
+
+    mask = np.zeros((16, 24), bool)
+    mask[3:7, 2:8] = True
+    scene = build({A: mask})
+    f = tmp_path / "a.svg"
+    f.write_text(scene["svg"])
+    result = run("svg-inspect", "--scene", "--file", str(f))
+    assert result["objects"][0]["layer_pixels"] == 24
+    assert result["background_pixels"] == 16 * 24 - 24
