@@ -5,7 +5,7 @@ import json
 import pytest
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
-from tests.test_research_asset_reuse import _spec, _task
+from tests.test_research_asset_reuse import _close_rivals, _spec, _task
 from tests.test_research_workflow import _repo
 from xscientist.research_asset_reuse import record_reuse_evidence
 from xscientist.research_cli import main
@@ -95,6 +95,36 @@ def test_committed_reuse_lock_feeds_contribution_evaluate(run, tmp_path):
     _file(tmp_path / "tasks.json", [dict(_task(20), scores={})])
     run(*args, code=2)
     assert repo.status()["worktree_clean"]
+
+
+def test_reuse_lock_guard_changes_route_and_audits_removals(run, tmp_path):
+    repo = _repo(tmp_path)
+    receipt = record_reuse_evidence(repo, _close_rivals())
+    repo.commit(
+        stage="experiment", subject="Compare near-tied local and pooled methods"
+    )
+    flags = [
+        "reuse-lock",
+        "--repo",
+        str(repo.path),
+        "--evidence-id",
+        receipt["evidence_id"],
+        "--tasks",
+        _file(tmp_path / "tasks.json", [_task(20)]),
+        "--min-gain",
+        "0.1",
+    ]
+    plain = run(*flags)
+    assert plain["tasks"][0]["selected"] == "expert"
+    guarded = run(*flags, "--guard-negative-transfer")
+    assert guarded["tasks"][0]["selected"] == "general"
+    assert guarded["protocol_hash"] != plain["protocol_hash"]
+    full = run(*flags, "--guard-negative-transfer", "--explain")
+    assert full["protocol"] == guarded
+    assert full["policy"]["guard_negative_transfer"] is True
+    audit = full["decisions"][digest(20)]["guard"]
+    assert audit["reason"] == "vs_global_unstable_gain"
+    assert audit["without"]["general"]["selected"] == "expert"
 
 
 def test_invalid_local_checkpoint_or_ambiguous_json(run, tmp_path):

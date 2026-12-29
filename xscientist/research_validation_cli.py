@@ -28,6 +28,11 @@ def add_validation_commands(commands):
         help="Minimum supported improvement in the metric's units (default 0).",
     )
     reuse.add_argument(
+        "--guard-negative-transfer",
+        action="store_true",
+        help="Require local overrides to beat both controls in development-only leave-one-source-out checks.",
+    )
+    reuse.add_argument(
         "--explain",
         action="store_true",
         help="Include provenance and decisions. Pass only the protocol field to contribution-evaluate.",
@@ -91,6 +96,7 @@ def _reuse_lock(args, read):
         evidence_ids=args.evidence_id,
         tasks=read(args.tasks, "unseen task profiles"),
         min_gain=args.min_gain,
+        guard_negative_transfer=args.guard_negative_transfer,
     )
     return result if args.explain else result["protocol"]
 

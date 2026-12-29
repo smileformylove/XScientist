@@ -330,6 +330,17 @@ Use `--explain` for details and extract its `protocol` field for evaluation.
 xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" --tasks tasks.json > routes.json
 ```
 
+Add `--guard-negative-transfer` to `reuse-lock` (Python
+`guard_negative_transfer=True`) to screen local overrides on development
+data. Each fold excludes one source and refits the feature scales and both
+choices. At least two thirds of the query's neighbors must reproduce the
+local and pooled choices. On these sources the local method must pass the
+same win and gain checks against both the pooled method and fixed baseline.
+Otherwise routing falls back to the pooled choice, which can itself be the
+baseline. Inspect `decisions[source_hash]["guard"]` with `--explain` for
+folds, reasons and reruns without each asset. Keep this flag consistent
+across snapshots in a growth comparison.
+
 ### Does adding development evidence improve routing?
 
 Freeze two full snapshots (`snapshot_asset_reuse` or `reuse-lock --explain`)
@@ -458,6 +469,25 @@ xscientist research methods semantic-evaluate --protocol semantics.json --protoc
 Add `--review-protocol` and `--review-hash` together for the combined check.
 Exit 0 indicates a match or a candidate for review, 3 means the candidate
 did not pass, and 2 signals an input or validation error.
+
+### Summarize semantic failures during development
+
+Use development images only. Key reports and pinned plans by source hash
+and keep the detector and thresholds fixed across the cohort.
+
+```python
+from xscientist.research_semantic_feedback import summarize_semantic_failures
+
+source = plan["spec"]["source_hash"]
+feedback = summarize_semantic_failures({source: report}, protocols={source: plan})
+print(feedback["regressions"], feedback["unanchored"], feedback["reasons"])
+```
+
+A regression occurs when the candidate loses a baseline match on an
+anchored target. Any regression blocks eligibility even if other targets
+recover. Weak detections can cause a lost match without proving absence.
+An unanchored target lacks a reliable source detection and counts as an
+evidence gap. Check reference coverage before changing the candidate.
 
 ## Bring a video observation into the same study
 
