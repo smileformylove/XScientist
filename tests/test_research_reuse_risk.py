@@ -148,7 +148,7 @@ def test_risk_snapshots_support_growth_and_paired_audit(tmp_path):
     plain = snapshot(ids)
     v2 = snapshot(ids, guard_negative_transfer=True)
     risk = snapshot(ids, risk_policy=True)
-    assert risk["policy"]["risk_version"] == "v1"
+    assert risk["policy"]["risk_version"] == "v1.1"
     for other in (plain, v2):
         report = audit(other, risk)
         assert report["vs_plain"]["macro_delta"] == -2
@@ -160,7 +160,34 @@ def test_risk_snapshots_support_growth_and_paired_audit(tmp_path):
     assert _growth(earlier, risk, scores)["later_learning_sources"] == 5
     with pytest.raises(ResearchGitError, match="identical"):
         _growth(earlier, v2, scores)
+    missing = deepcopy(v2)
+    missing["decisions"][digest(20)]["guard"] = None
+    _repin(missing)
+    with pytest.raises(ResearchGitError, match="guard"):
+        audit(missing, risk)
+    inconsistent = deepcopy(risk)
+    guard = inconsistent["decisions"][digest(20)]["guard"]
+    guard["without"]["expert"]["selected"] = "expert"
+    _repin(inconsistent)
+    with pytest.raises(ResearchGitError, match="removal"):
+        audit(v2, inconsistent)
+    risk["policy"]["risk_version"] = "v1"
+    _repin(risk)
+    audit(plain, risk)
+    with pytest.raises(ResearchGitError, match="identical"):
+        _growth(earlier, risk, scores)
     risk["policy"]["risk_version"] = "other"
     _repin(risk)
     with pytest.raises(ResearchGitError):
         audit(plain, risk)
+
+
+def test_exact_distance_weights_do_not_admit_a_threshold_tie():
+    spec = _trial([0.5, 0.5, 3.6, 3.6])
+    for r in spec["examples"][2:]:
+        r["features"] = [1]
+    # Distances 0.5 and 1.5 give weights 4/5 and 4/13.
+    risk = _decision(spec, x=0.25, min_gain=1)
+    assert risk["candidates"]["expert"]["score"] == 1
+    assert risk["selected"] == "control"
+    assert _decision(spec, x=0.25, min_gain=0.999)["selected"] == "expert"

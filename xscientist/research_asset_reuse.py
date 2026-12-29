@@ -505,7 +505,9 @@ def _growth_routes(snapshot, pin):
         if "guard_version" in policy:
             expected["guard_version"] = _GUARD_VERSION
     elif policy.get("risk_policy") is True:
-        expected.update(risk_policy=True, risk_version=RISK_VERSION)
+        # v1 used rounded weights. Keep it readable, but never mix versions in growth.
+        version = "v1" if policy.get("risk_version") == "v1" else RISK_VERSION
+        expected.update(risk_policy=True, risk_version=version)
     if not (
         _valid(provenance["head"], re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}"))
         and provenance["evidence_ids"]
@@ -529,6 +531,25 @@ def _growth_routes(snapshot, pin):
             or any(choice.get(k) != route[k] for k in ("selected", "global"))
         ):
             raise ResearchGitError("reuse route disagrees with its context")
+        guarded = policy.get("guard_negative_transfer") or policy.get("risk_policy")
+        if not guarded:
+            if "guard" in choice:
+                raise ResearchGitError("unexpected guard on a plain route")
+            continue
+        guard = choice.get("guard")
+        if (
+            type(guard) is not dict
+            or guard.get("selected") != route["selected"]
+            or guard.get("pooled") != route["global"]
+            or not _valid(guard.get("reason"), _NAME)
+            or type(guard.get("without")) is not dict
+            or guard["without"].keys() != route["without"].keys()
+            or any(
+                type(row) is not dict or row.get("selected") != route["without"][method]
+                for method, row in guard["without"].items()
+            )
+        ):
+            raise ResearchGitError("guard disagrees with locked reuse route or removal")
     return routes
 
 

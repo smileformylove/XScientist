@@ -355,7 +355,10 @@ checks even when it improves average performance.
 
 Use `--risk-policy` (Python `risk_policy=True`) to rank all methods by the
 magnitude of their paired gains and losses against the fixed baseline.
-Risk version `v1` keeps the same radius and boundary ties. A neighbor at
+Risk version `v1.1` uses the recorded decimal distance to compute weights as
+exact fractions, so a threshold tie cannot pass due to weight rounding.
+Older `v1` snapshots remain readable. Compare growth within one version.
+The policy keeps the same radius and boundary ties. A neighbor at
 standardized distance `d` gets weight `1 / (1 + d²)`. The remaining
 development sources share a total weight of one. No source counts twice.
 

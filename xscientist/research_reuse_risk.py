@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-RISK_VERSION = "v1"
+RISK_VERSION = "v1.1"
 _LOSS_WEIGHT = Fraction(3, 2)
 
 
@@ -54,7 +54,7 @@ def risk_selector(gains, local, baseline, min_gain):
     the weight of one exact match. Source weights stay fixed for sensitivity
     analysis. Only the available catalog changes under asset removal.
     """
-    neighbors = {r["source_hash"]: Fraction(str(1 / (1 + d * d))) for d, r in local}
+    neighbors = {r["source_hash"]: 1 / (1 + Fraction(str(d)) ** 2) for d, r in local}
     outside = [s for s in gains if s not in neighbors]
     weights = list(neighbors.values())
     if outside:

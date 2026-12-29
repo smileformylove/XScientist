@@ -169,7 +169,7 @@ def test_risk_policy_cli_explains_scores_and_audits_matched_snapshots(run, tmp_p
     plain = run(*lock, "--explain")
     guarded = run(*lock, "--guard-negative-transfer", "--explain")
     risk = run(*lock, "--risk-policy", "--explain")
-    assert risk["policy"]["risk_version"] == "v1"
+    assert risk["policy"]["risk_version"] == "v1.1"
     assert risk["protocol"] == run(*lock, "--risk-policy")
     audit = risk["decisions"][digest(20)]["guard"]
     assert audit["selected"] == "expert"
