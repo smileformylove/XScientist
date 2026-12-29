@@ -73,6 +73,60 @@ def panel(tmp_path_factory):
     return json.loads(json.dumps([ctx, audit]))
 
 
+def test_paired_cli_replays_frozen_plans(panel, tmp_path, capsys):
+    from xscientist.research_cli import main
+
+    ctx, audit = panel
+
+    def save(name, value):
+        path = tmp_path / (name + ".json")
+        path.write_text(json.dumps(value))
+        return str(path)
+
+    def run(command, *args, code=0):
+        capsys.readouterr()
+        actual = main(["methods", command, *args, "--json"])
+        result = capsys.readouterr()
+        assert actual == code, result.err
+        if code == 2:
+            assert result.err and not result.out
+            return
+        return json.loads(result.out)
+
+    common = [
+        "--objective",
+        save("obj", ctx["obj"]),
+        "--examples",
+        save("dev", ctx["examples"]),
+    ]
+    for j, (snapshot, plan) in enumerate(zip(ctx["snapshots"], ctx["plans"])):
+        common.extend(
+            [
+                "--checkpoint",
+                save(f"s{j}", snapshot),
+                ctx["expected_hashes"][j],
+                "--counterfactual-plan",
+                save(f"p{j}", plan),
+                ctx["expected_plan_hashes"][j],
+            ]
+        )
+    tasks = save("tasks", ctx["tasks"])
+    assert run("net-lock", *common, "--tasks", tasks) == audit["trajectory"]
+    run("net-lock", *common[:-3], "--tasks", tasks, code=2)
+    run("net-lock", *common[:-1], digest("wrong"), "--tasks", tasks, code=2)
+    common.extend(
+        ["--holdouts", save("holdouts", audit["holdouts"]), "--trajectory-hash"]
+    )
+    result = run("net-audit", *common, audit["expected_trajectory_hash"])
+    assert result == evaluate_counterfactual_trajectory(**audit)
+    run(
+        "net-audit",
+        *common,
+        audit["trajectory"]["net_trajectory"]["trajectory_hash"],
+        code=2,
+    )
+
+
 def test_common_panel_replays_joint_and_separate_deltas(panel):
     ctx, audit = deepcopy(panel)
     s = evaluate_counterfactual_trajectory(**audit)

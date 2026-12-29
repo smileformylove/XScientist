@@ -747,6 +747,14 @@ and baseline, then inspect adjacent changes, joint wins and `monotone`.
 The panel is shared across rounds. A positive score alone cannot establish
 improvement on every component or sustained learning.
 
+For CLI replay, repeat `--counterfactual-plan FILE HASH` once per
+`--checkpoint FILE HASH` in the same chronological order on both
+`net-lock` and `net-audit`. Each plan comes from `increment-lock
+--counterfactual`. Pass its independently saved `plan_hash` next to the
+file. Use the resulting counterfactual `trajectory_hash` for the audit.
+Dropping a plan, changing its order or using the original net trajectory
+hash fails verification.
+
 ## Check visual fidelity and required parts
 
 Before scoring, pin the distinct source, baseline and candidate file hashes,

@@ -42,7 +42,9 @@ def _paints(layers, size, np):
             and 0 < alpha.min()
             and alpha.max() <= 1
         ):
-            raise ResearchGitError("expected sorted unique pixels with opacity in (0,1]")
+            raise ResearchGitError(
+                "expected sorted unique pixels with opacity in (0,1]"
+            )
         yield cost, loc, alpha.astype(np.float64, copy=False), _color(layer["rgb"])
 
 

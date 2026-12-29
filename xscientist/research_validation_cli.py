@@ -107,6 +107,13 @@ def add_validation_commands(commands):
             metavar=("FILE", "HASH"),
             help="Repeat in chronological order with each full reuse snapshot and trusted protocol hash.",
         )
+        command.add_argument(
+            "--counterfactual-plan",
+            action="append",
+            nargs=2,
+            metavar=("FILE", "HASH"),
+            help="Supply one counterfactual plan and trusted plan hash per checkpoint in the same order.",
+        )
         command.set_defaults(validation_handler=_net)
 
     increment = commands.add_parser(
@@ -361,7 +368,7 @@ def _svg_inspect(args, read):
 
 
 def _net(args, read):
-    from .research_net_reuse import evaluate_net_trajectory, lock_net_trajectory
+    from .research_net_reuse import _tasks, evaluate_net_trajectory, lock_net_trajectory
 
     snapshots = [read(path, "net checkpoint") for path, _ in args.checkpoint]
     args_common = dict(
@@ -370,13 +377,35 @@ def _net(args, read):
         expected_hashes=[pin for _, pin in args.checkpoint],
         examples=read(args.examples, "raw development outcomes"),
     )
+    lock = lock_net_trajectory
+    if args.counterfactual_plan:
+        from .research_counterfactual_trajectory import (
+            evaluate_counterfactual_trajectory,
+            lock_counterfactual_trajectory,
+        )
+
+        lock = lock_counterfactual_trajectory
+        args_common.update(
+            plans=[
+                read(path, "counterfactual plan")
+                for path, _ in args.counterfactual_plan
+            ],
+            expected_plan_hashes=[pin for _, pin in args.counterfactual_plan],
+        )
     if args.method_command == "net-lock":
-        return lock_net_trajectory(
-            **args_common, tasks=read(args.tasks, "unseen task profiles")
+        return lock(**args_common, tasks=read(args.tasks, "unseen task profiles"))
+    holdouts = read(args.holdouts, "paired holdout outcomes")
+    if args.counterfactual_plan:
+        trajectory = lock(**args_common, tasks=_tasks(holdouts))
+        return evaluate_counterfactual_trajectory(
+            args_common["obj"],
+            trajectory,
+            expected_trajectory_hash=args.trajectory_hash,
+            holdouts=holdouts,
         )
     return evaluate_net_trajectory(
         **args_common,
-        holdouts=read(args.holdouts, "paired holdout outcomes"),
+        holdouts=holdouts,
         expected_trajectory_hash=args.trajectory_hash,
     )
 
