@@ -332,7 +332,7 @@ xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" 
 
 ### Choose a transfer policy before scoring
 
-`reuse-lock` accepts at most one of the following options. Omit both for
+`reuse-lock` accepts at most one of the following options. Omit all three for
 the default nearest-neighbor policy. The options also apply to
 `design_asset_reuse` and `snapshot_asset_reuse`.
 
@@ -375,12 +375,53 @@ estimates the positive gains missed by choosing the selected method over
 each alternative. The weights and loss penalty are preset assumptions.
 These development estimates cannot establish gains on new tasks.
 
+### Learn task-specific gain and loss weights
+
+Use `--adaptive-risk` (Python `adaptive_risk=True`) to calibrate the two
+coefficients for each method on each new task. The input contains only
+the source hash, domain and feature vector. Model version `v1` uses the
+fixed risk policy above as a prior.
+
+```bash
+xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" --tasks tasks.json --adaptive-risk --explain > adaptive.json
+```
+
+For each development source, refit the feature scales, neighborhood and
+background estimates without that source. Predict each method's positive
+gain and loss magnitude separately. Skip forecasts with fewer than two
+training neighbors. Compare each forecast with the source's actual gain
+and loss against the fixed baseline, respecting the direction of the metric.
+
+For each comparison, divide each observed minus predicted component by the
+sum of both predicted components and the absolute observed gain. A zero
+denominator contributes zero. Round these bounded errors to six decimal
+places before learning. Only valid forecasts from the query's neighbors
+enter the local fit. Let `w` denote the distance weights above. Add
+`sum(w * error) / (2 * (3 + sum(w)))` to 1 for gains and 1.5 for losses
+using each component's own errors. The three units of prior weight shrink
+noisy estimates toward the fixed values. Fewer than three informative
+forecasts leave both weights unchanged.
+
+Inspect `decisions[source_hash]["guard"]["candidates"][method]` for
+`gain_weight`, `loss_weight`, and `calibration`. Its `missed_gain` and
+`accepted_loss` are weighted averages over the valid neighboring forecasts,
+including zeros. They describe the candidate's independent eligibility in
+each training fold. The paired audit below measures actual route changes.
+
+Utility becomes `gain_weight * rejection_cost - loss_weight * expected_loss`.
+The source deletion check holds the fitted coefficients and distance weights
+fixed. The lowest unpenalized paired mean after a deletion, `raw_score`,
+must also exceed the margin. Asset removal reruns selection with the
+remaining methods, whose calibration is independent of the removed method.
+Keep the same catalog when testing whether new evidence improves routing.
+Assess newly invented methods separately with matched trials.
+
 ### Audit the cost of rejecting a transfer
 
 Freeze two full snapshots at the **same** ARA commit with matching evidence,
-tasks, program versions and gain threshold. Compare the default policy
-with either option, or compare the transfer guard with the risk policy.
-For example, freeze the guard first and the risk policy second.
+tasks, program versions and gain threshold. Choose any two policies
+in the order default, transfer guard, fixed risk, adaptive risk.
+For example, freeze the guard first and the fixed risk policy second.
 
 ```bash
 xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" --tasks tasks.json --guard-negative-transfer --explain > guard.json

@@ -38,6 +38,11 @@ def add_validation_commands(commands):
         action="store_true",
         help="Rank all candidates by development gains, downside and leave-one-source-out stability.",
     )
+    policy.add_argument(
+        "--adaptive-risk",
+        action="store_true",
+        help="Learn per-task gain and loss weights from neighboring out-of-fold development forecasts.",
+    )
     reuse.add_argument(
         "--explain",
         action="store_true",
@@ -53,7 +58,7 @@ def add_validation_commands(commands):
     audit = commands.add_parser(
         "reuse-audit",
         help="Measure a policy change using the same development evidence and holdout scores.",
-        description="Compare default routing with either protection policy, or the transfer guard with the risk policy.",
+        description="Compare two policies ordered by default, transfer guard, fixed risk, then adaptive risk.",
     )
     audit.set_defaults(validation_handler=_audit)
     for command, names in (
@@ -117,6 +122,7 @@ def _reuse_lock(args, read):
         min_gain=args.min_gain,
         guard_negative_transfer=args.guard_negative_transfer,
         risk_policy=args.risk_policy,
+        adaptive_risk=args.adaptive_risk,
     )
     return result if args.explain else result["protocol"]
 

@@ -128,7 +128,15 @@ def test_reuse_lock_guard_changes_route_and_audits_removals(run, tmp_path):
     assert audit["without"]["general"]["selected"] == "expert"
 
 
-def test_reuse_policy_flags_are_mutually_exclusive(capsys):
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ("--guard-negative-transfer", "--risk-policy"),
+        ("--guard-negative-transfer", "--adaptive-risk"),
+        ("--risk-policy", "--adaptive-risk"),
+    ],
+)
+def test_reuse_policy_flags_are_mutually_exclusive(capsys, first, second):
     with pytest.raises(SystemExit) as error:
         main(
             [
@@ -138,13 +146,13 @@ def test_reuse_policy_flags_are_mutually_exclusive(capsys):
                 "tasks.json",
                 "--evidence-id",
                 "sample",
-                "--risk-policy",
-                "--guard-negative-transfer",
+                first,
+                second,
             ]
         )
     assert error.value.code == 2
     message = capsys.readouterr().err
-    assert "--guard-negative-transfer" in message and "--risk-policy" in message
+    assert first in message and second in message
 
 
 def test_risk_policy_cli_explains_scores_and_audits_matched_snapshots(run, tmp_path):
@@ -168,6 +176,12 @@ def test_risk_policy_cli_explains_scores_and_audits_matched_snapshots(run, tmp_p
     ]
     plain = run(*lock, "--explain")
     guarded = run(*lock, "--guard-negative-transfer", "--explain")
+    adaptive = run(*lock, "--adaptive-risk", "--explain")
+    assert adaptive["policy"]["adaptive_version"] == "v1"
+    assert adaptive["protocol"] == run(*lock, "--adaptive-risk")
+    candidate = adaptive["decisions"][digest(20)]["guard"]["candidates"]["expert"]
+    assert candidate["gain_weight"] < 1 and candidate["loss_weight"] > 1.5
+    assert candidate["calibration"]["folds"] == 5
     risk = run(*lock, "--risk-policy", "--explain")
     assert risk["policy"]["risk_version"] == "v1.1"
     assert risk["protocol"] == run(*lock, "--risk-policy")
@@ -181,7 +195,12 @@ def test_risk_policy_cli_explains_scores_and_audits_matched_snapshots(run, tmp_p
         for m, v in (("control", 10), ("expert", 8))
     ]
     common = ["--scores", _file(tmp_path / "scores.json", scores)]
-    for first, second in ((plain, guarded), (plain, risk), (guarded, risk)):
+    for first, second in (
+        (plain, guarded),
+        (plain, risk),
+        (guarded, risk),
+        (risk, adaptive),
+    ):
         args = [
             "reuse-audit",
             *common,
