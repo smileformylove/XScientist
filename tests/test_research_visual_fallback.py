@@ -142,3 +142,35 @@ def test_callback_replacing_incumbent_aborts(tmp_path):
 def test_invalid_policy(tmp_path, options):
     with pytest.raises(ResearchGitError):
         _lock(_fixture(tmp_path), **options)
+
+
+def test_exact_ten_db_margin_does_not_promote_a_tie(tmp_path):
+    args = _fixture(tmp_path)
+    for role, color in {
+        "source": (0, 0, 0),
+        "baseline": (9, 3, 0),
+        "candidate": (3, 0, 0),
+    }.items():
+        path = args["images"][role]
+        Image.new("RGB", (1, 1), color).save(path)
+        args["expected_hashes"][role] = _hash(path)
+
+    def empty(_):
+        return []
+
+    empty.detector_hash = digest("empty")
+    args["detector"] = empty
+    result = _run(args, _lock(args, min_gain_db=10))
+    assert result["gain_db"] == 10
+    assert result["reasons"] == ["insufficient_gain"]
+    assert _run(args, _lock(args, min_gain_db=9.999))["selected"] == "candidate"
+
+
+def test_reencoded_baseline_copy_is_invalid(tmp_path):
+    args = _fixture(tmp_path)
+    paths = args["images"]
+    with Image.open(paths["source"]) as im:
+        im.save(paths["baseline"], compress_level=0)
+    args["expected_hashes"]["baseline"] = _hash(paths["baseline"])
+    with pytest.raises(ResearchGitError, match="baseline"):
+        _run(args)

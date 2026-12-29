@@ -2,14 +2,26 @@
 
 from __future__ import annotations
 
+import math
+
 from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
 
 from .research_git import ResearchGitError
 from .research_local_repair import _detector_cache, _measure
 from .research_transfer_evaluation import _HASH, _fields, _valid
-from .research_visual_measurement import _difference, _read_rgb
+from .research_visual_measurement import _read_rgb
 from .research_visual_review import _number
 from .research_visual_semantics import _ROLES
+
+
+def _reconstruction_error(source, render):
+    from PIL import ImageChops, ImageStat
+
+    total = sum(ImageStat.Stat(ImageChops.difference(source, render)).sum2)
+    if not total:
+        return 0, None
+    mse = total / (3 * source.width * source.height)
+    return total, 10 * math.log10(255**2 / mse)
 
 
 def lock_visual_fallback(
@@ -87,16 +99,20 @@ def evaluate_visual_fallback(
         with _read_rgb(paths["baseline"], expected_hash=pins["baseline"], size=size)[
             0
         ] as base:
-            base_db = _difference(source, base)
+            base_error, base_db = _reconstruction_error(source, base)
+            if not base_error:
+                raise ResearchGitError("baseline cannot be a pixel copy of the source")
         with _read_rgb(paths["candidate"], expected_hash=pins["candidate"], size=size)[
             0
         ] as proposal:
-            if proposal.tobytes() == source.tobytes():
-                new_db = gain = None
+            new_error, new_db = _reconstruction_error(source, proposal)
+            if not new_error:
+                gain = None
                 reasons.append("source_copy")
             else:
-                new_db = _difference(source, proposal)
-                gain = new_db - base_db
+                # Subtracting rounded PSNRs can let a tie clear the margin.
+                # Equal image dimensions cancel in the error ratio.
+                gain = 10 * math.log10(base_error / new_error)
                 if gain <= spec["min_gain_db"]:
                     reasons.append("insufficient_gain")
         rows = [r for r in detect(source) if r["confidence"] >= spec["min_confidence"]]
