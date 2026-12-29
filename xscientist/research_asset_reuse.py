@@ -85,40 +85,42 @@ def _validate(spec):
     return seen
 
 
-def _assess(spec, rows, threshold):
-    """One vote per source. No single outlier can establish a positive gain."""
+def _gain(spec, row, proposal, control):
+    # Compare declared decimals exactly: 22.1 - 21.9 must not clear 0.2.
     sign = 1 if spec["direction"] == "maximize" else -1
+    scores = row["scores"]
+    return sign * (Fraction(str(scores[proposal])) - Fraction(str(scores[control])))
+
+
+def _support(deltas, threshold):
+    """One vote per source. No single outlier can establish a positive gain."""
+    n = len(deltas)
+    wins = sum(x > 0 for x in deltas)
+    total = sum(deltas)
+    worst_loo = (total - max(deltas)) / (n - 1) if n > 1 else None
+    if n < _POLICY["min_sources"]:
+        reason = "insufficient_support"
+    elif 3 * wins < 2 * n:
+        reason = "inconsistent_gain"
+    elif worst_loo <= Fraction(str(threshold)):
+        reason = "unstable_gain"
+    else:
+        reason = "supported"
+    return dict(
+        reason=reason,
+        sources=n,
+        wins=wins,
+        mean_gain=float(total / n) if n else None,
+        min_leave_one_out_gain=float(worst_loo) if worst_loo is not None else None,
+    )
+
+
+def _assess(spec, rows, threshold):
     baseline = spec["baseline"]
-    result = {}
-    for asset in sorted(spec["programs"].keys() - {baseline}):
-        # Compare the declared decimals exactly. A gain of 0.2 from 21.9 to
-        # 22.1 must not clear a strictly greater than 0.2 cutoff.
-        deltas = [
-            sign
-            * (Fraction(str(r["scores"][asset])) - Fraction(str(r["scores"][baseline])))
-            for r in rows
-        ]
-        n = len(deltas)
-        wins = sum(x > 0 for x in deltas)
-        total = sum(deltas)
-        avg = float(total / n) if n else None
-        worst_loo = (total - max(deltas)) / (n - 1) if n > 1 else None
-        if n < _POLICY["min_sources"]:
-            reason = "insufficient_support"
-        elif 3 * wins < 2 * n:
-            reason = "inconsistent_gain"
-        elif worst_loo <= Fraction(str(threshold)):
-            reason = "unstable_gain"
-        else:
-            reason = "supported"
-        result[asset] = dict(
-            reason=reason,
-            sources=n,
-            wins=wins,
-            mean_gain=avg,
-            min_leave_one_out_gain=float(worst_loo) if worst_loo is not None else None,
-        )
-    return result
+    return {
+        asset: _support([_gain(spec, r, asset, baseline) for r in rows], threshold)
+        for asset in sorted(spec["programs"].keys() - {baseline})
+    }
 
 
 def _select(rows, baseline, removed=None):
@@ -127,15 +129,7 @@ def _select(rows, baseline, removed=None):
     return max(eligible, key=lambda m: rows[m]["mean_gain"], default=baseline)
 
 
-def _design(spec, tasks, min_gain, provenance):
-    seen = _validate(spec)
-    _validate_rows(tasks, spec, training=False, seen=seen)
-    if not _number(min_gain) or min_gain < 0:
-        raise ResearchGitError("expected a finite nonnegative min_gain")
-    rows = sorted(spec["examples"], key=lambda r: r["source_hash"])
-    baseline = spec["baseline"]
-    global_rows = _assess(spec, rows, min_gain)
-    pooled = _select(global_rows, baseline)
+def _neighborhood(rows):
     # Compute scale from development only. A constant feature cannot establish
     # support for an unseen level, even if all other dimensions are close.
     scales = []
@@ -156,24 +150,120 @@ def _design(spec, tasks, min_gain, provenance):
             offsets.append((x - y) / scale if scale else 0)
         return math.hypot(*offsets) / math.sqrt(len(scales))
 
-    decisions, routes = {}, []
-    for query in tasks:
-        source = query["source_hash"]
+    def find(query):
         neighbors = sorted(
             ((distance(r, query), r) for r in rows), key=lambda pair: pair[0]
         )
-        local = [(d, r) for d, r in neighbors if d <= _POLICY["max_rms_distance"]][
+        return [(d, r) for d, r in neighbors if d <= _POLICY["max_rms_distance"]][
             : _POLICY["neighbors"]
         ]
+
+    return find
+
+
+def _cross_validate(spec, rows, min_gain):
+    # Refit scales and both choices without the source about to be scored.
+    # Each method's support is independent of the other catalog entries, so
+    # rerouting every ablation can share the same per-method fold statistics.
+    folds = {}
+    for i, held in enumerate(rows):
+        train = rows[:i] + rows[i + 1 :]
+        local = _neighborhood(train)(held)
+        folds[held["source_hash"]] = (
+            _assess(spec, [r for _, r in local], min_gain),
+            _assess(spec, train, min_gain),
+        )
+    return folds
+
+
+def _guard(spec, local, stats, global_rows, folds, threshold, removed=None):
+    baseline = spec["baseline"]
+    proposed = _select(stats, baseline, removed)
+    pooled = _select(global_rows, baseline, removed)
+    audit = dict(
+        proposed=proposed,
+        pooled=pooled,
+        selected=pooled,
+        vs_fixed=None,
+        vs_global=None,
+        folds=[],
+    )
+    if proposed in (baseline, pooled):
+        audit["reason"] = (
+            "no_local_support" if proposed == baseline else "matches_global"
+        )
+        return audit
+
+    fixed, global_gains = [], []
+    for _, row in local:
+        source = row["source_hash"]
+        train_local, train_global = folds[source]
+        pick = _select(train_local, baseline, removed)
+        control = _select(train_global, baseline, removed)
+        vote = dict(source_hash=source, proposed=pick, pooled=control)
+        if pick != proposed:
+            vote["status"] = "different_proposal"
+        elif control != pooled:
+            vote["status"] = "different_global"
+        else:
+            fixed.append(_gain(spec, row, pick, baseline))
+            global_gains.append(_gain(spec, row, pick, control))
+            vote.update(
+                status="included",
+                gain_vs_fixed=float(fixed[-1]),
+                gain_vs_global=float(global_gains[-1]),
+            )
+        audit["folds"].append(vote)
+    audit["vs_fixed"] = _support(fixed, threshold)
+    audit["vs_global"] = _support(global_gains, threshold)
+    if 3 * len(fixed) < 2 * len(local):
+        audit["reason"] = "unstable_neighborhood"
+    elif audit["vs_global"]["reason"] != "supported":
+        audit["reason"] = "vs_global_" + audit["vs_global"]["reason"]
+    elif audit["vs_fixed"]["reason"] != "supported":
+        audit["reason"] = "vs_fixed_" + audit["vs_fixed"]["reason"]
+    else:
+        audit.update(reason="supported", selected=proposed)
+    return audit
+
+
+def _design(spec, tasks, min_gain, provenance, guard_negative_transfer):
+    if type(guard_negative_transfer) is not bool:
+        raise ResearchGitError("expected boolean guard_negative_transfer")
+    seen = _validate(spec)
+    _validate_rows(tasks, spec, training=False, seen=seen)
+    if not _number(min_gain) or min_gain < 0:
+        raise ResearchGitError("expected a finite nonnegative min_gain")
+    rows = sorted(spec["examples"], key=lambda r: r["source_hash"])
+    baseline = spec["baseline"]
+    global_rows = _assess(spec, rows, min_gain)
+    pooled = _select(global_rows, baseline)
+    find = _neighborhood(rows)
+    folds = _cross_validate(spec, rows, min_gain) if guard_negative_transfer else None
+    decisions, routes = {}, []
+    for query in tasks:
+        source = query["source_hash"]
+        local = find(query)
         stats = _assess(spec, [r for _, r in local], min_gain)
-        selected = _select(stats, baseline)
+        if guard_negative_transfer:
+
+            def check(removed=None):
+                return _guard(spec, local, stats, global_rows, folds, min_gain, removed)
+
+            audit = check()
+            audit["without"] = {m: check(m) for m in stats}
+            selected = audit["selected"]
+            without = {m: row["selected"] for m, row in audit["without"].items()}
+        else:
+            selected = _select(stats, baseline)
+            without = {m: _select(stats, baseline, m) for m in stats}
         routes.append(
             {
                 "source_hash": source,
                 "fixed": baseline,
                 "global": pooled,
                 "selected": selected,
-                "without": {m: _select(stats, baseline, m) for m in stats},
+                "without": without,
             }
         )
         decisions[source] = {
@@ -191,9 +281,14 @@ def _design(spec, tasks, min_gain, provenance):
                 for d, r in local
             ],
         }
+        if guard_negative_transfer:
+            decisions[source]["guard"] = audit
+    policy = dict(_POLICY, min_gain=min_gain)
+    if guard_negative_transfer:
+        policy["guard_negative_transfer"] = True
     context = {
         "protocol_kind": _KIND,
-        "policy": dict(_POLICY, min_gain=min_gain),
+        "policy": policy,
         "settings": {k: deepcopy(spec[k]) for k in _SETTINGS},
         "examples_hash": digest(rows),
         "tasks_hash": digest(tasks),
@@ -214,16 +309,17 @@ def _design(spec, tasks, min_gain, provenance):
     return {**context, "protocol": protocol}
 
 
-def design_asset_reuse(spec, tasks, *, min_gain=0.0):
+def design_asset_reuse(spec, tasks, *, min_gain=0.0, guard_negative_transfer=False):
     """Lock routes from caller-supplied development measurements.
 
     spec binds a metric, direction, baseline, programs (name to code digest),
     feature_names and examples. Each example has source_hash, domain, features
     and scores (one per program). Tasks have the same fields except scores.
     Save the returned protocol and pin its hash before evaluating any task
-    with evaluate_asset_contribution.
+    with evaluate_asset_contribution. Optionally guard local overrides by
+    checking both controls in development-only leave-one-source-out folds.
     """
-    return _design(spec, tasks, min_gain, None)
+    return _design(spec, tasks, min_gain, None, guard_negative_transfer)
 
 
 def _records(spec):
@@ -275,7 +371,9 @@ def _read(graph, ref):
     return spec
 
 
-def snapshot_asset_reuse(repo, *, evidence_ids, tasks, min_gain=0.0):
+def snapshot_asset_reuse(
+    repo, *, evidence_ids, tasks, min_gain=0.0, guard_negative_transfer=False
+):
     """Replay active committed batches, rejecting even secondary source exposure."""
     if not _distinct(evidence_ids, _REF) or not evidence_ids:
         raise ResearchGitError("expected distinct evidence IDs")
@@ -299,6 +397,7 @@ def snapshot_asset_reuse(repo, *, evidence_ids, tasks, min_gain=0.0):
         tasks,
         min_gain,
         {"head": head, "evidence_ids": sorted(evidence_ids)},
+        guard_negative_transfer,
     )
 
 
@@ -341,8 +440,13 @@ def _growth_routes(snapshot, pin):
     routes = {t["source_hash"]: t for t in plan["tasks"]}
     _fields(context["decisions"], *routes)
     _fields(context["global_rows"], *plan["assets"])
-    _fields(context["policy"], *_POLICY, "min_gain")
-    threshold = context["policy"]["min_gain"]
+    policy = context["policy"]
+    if type(policy) is not dict:
+        raise ResearchGitError("invalid reuse policy")
+    threshold = policy.get("min_gain")
+    expected = dict(_POLICY, min_gain=threshold)
+    if policy.get("guard_negative_transfer") is True:
+        expected["guard_negative_transfer"] = True
     if not (
         _valid(provenance["head"], re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}"))
         and provenance["evidence_ids"]
@@ -352,7 +456,7 @@ def _growth_routes(snapshot, pin):
         and _valid(context["examples_hash"], _HASH)
         and _number(threshold)
         and threshold >= 0
-        and context["policy"] == dict(_POLICY, min_gain=threshold)
+        and policy == expected
         and plan["metric"] == settings["metric"]
         and plan["direction"] == settings["direction"]
         and set(plan["assets"]) == settings["programs"].keys() - {settings["baseline"]}

@@ -364,3 +364,129 @@ def test_growth_rejects_incomparable_but_pinned_snapshots(growth, change):
     _repin(new)
     with pytest.raises(ResearchGitError):
         _growth(old, new, scores)
+
+
+def _close_rivals(n=6):
+    spec = _spec()
+    spec["examples"] = [
+        dict(
+            _task(i, int(i >= n)),
+            scores=dict(control=21, general=24.9, expert=25 if i < n else 14),
+        )
+        for i in range(2 * n)
+    ]
+    return spec
+
+
+def test_guard_optional_and_scores_forbidden():
+    args = _spec(), [_task(20), _task(21, 1)]
+    default = design_asset_reuse(*args)
+    assert default == design_asset_reuse(*args, guard_negative_transfer=False)
+    assert (
+        default["protocol"]["protocol_hash"]
+        == "sha256:c6aaed35226873ecbb01e9ca6b0386b9355eac4c3c95b0a70b7620ce86cad30c"
+    )
+    with pytest.raises(ResearchGitError, match="boolean"):
+        design_asset_reuse(*args, guard_negative_transfer=1)
+    with pytest.raises(ResearchGitError):
+        design_asset_reuse(
+            _spec(), [dict(_task(20), scores={})], guard_negative_transfer=True
+        )
+    with pytest.raises(ResearchGitError, match="previously used"):
+        design_asset_reuse(_spec(), [_task(1)], guard_negative_transfer=True)
+
+
+@pytest.mark.parametrize("direction", ["maximize", "minimize"])
+def test_guard_requires_margin_over_global_and_reruns_every_removal(direction):
+    spec = _close_rivals()
+    if direction == "minimize":
+        spec["direction"] = direction
+        for row in spec["examples"]:
+            row["scores"] = {k: -v for k, v in row["scores"].items()}
+
+    def run(batch):
+        return design_asset_reuse(
+            batch, [_task(20)], min_gain=0.1, guard_negative_transfer=True
+        )
+
+    guarded = run(spec)
+    guard = guarded["decisions"][digest(20)]["guard"]
+    assert (
+        guard["proposed"] == "expert"
+        and guard["selected"] == guard["pooled"] == "general"
+    )
+    assert guard["reason"] == "vs_global_unstable_gain"
+    assert guard["vs_fixed"]["reason"] == "supported"
+    assert guard["vs_global"]["min_leave_one_out_gain"] == 0.1
+    assert all(
+        f["gain_vs_global"] == 0.1 and f["gain_vs_fixed"] == 4 for f in guard["folds"]
+    )
+    route = guarded["protocol"]["tasks"][0]
+    assert route["without"] == {"expert": "general", "general": "expert"}
+    for removed, audit in guard["without"].items():
+        reduced = deepcopy(spec)
+        del reduced["programs"][removed]
+        for row in reduced["examples"]:
+            del row["scores"][removed]
+        rerun = run(reduced)["decisions"][digest(20)]["guard"]
+        rerun.pop("without")
+        assert rerun == audit and audit["selected"] == route["without"][removed]
+    spec["examples"].reverse()
+    assert run(spec) == guarded
+
+
+def test_guard_recomputes_each_vote_without_its_source():
+    spec = _close_rivals(5)
+    result = design_asset_reuse(
+        spec, [_task(20), _task(21, 10)], guard_negative_transfer=True
+    )
+    guard = result["decisions"][digest(20)]["guard"]
+    assert guard["reason"] == "unstable_neighborhood"
+    assert guard["vs_global"]["sources"] == 0
+    assert guard["selected"] == "general"
+    assert result["decisions"][digest(21)]["guard"]["reason"] == "no_local_support"
+    for vote in guard["folds"]:
+        held = next(
+            r for r in spec["examples"] if r["source_hash"] == vote["source_hash"]
+        )
+        query = {k: v for k, v in held.items() if k != "scores"}
+        train = [r for r in spec["examples"] if r is not held]
+        fold = design_asset_reuse(dict(spec, examples=train), [query])["protocol"][
+            "tasks"
+        ][0]
+        assert vote["status"] == "different_proposal"
+        assert vote["proposed"] == fold["selected"] and vote["pooled"] == fold["global"]
+        assert "gain_vs_global" not in vote
+
+
+def test_guard_growth_must_compare_same_policy(tmp_path):
+    repo = _repo(tmp_path)
+    spec = _close_rivals()
+    refs = []
+    for batch in [spec["examples"][6:], spec["examples"][:6]]:
+        refs.append(
+            record_reuse_evidence(repo, dict(spec, examples=batch))["evidence_id"]
+        )
+    repo.commit(stage="experiment", subject="Paired scores from two neighborhoods")
+
+    def snapshot(ids, enabled):
+        return snapshot_asset_reuse(
+            repo, evidence_ids=ids, tasks=[_task(20)], guard_negative_transfer=enabled
+        )
+
+    old, new = snapshot(refs[:1], True), snapshot(refs, True)
+    assert new["decisions"][digest(20)]["guard"]["reason"] == "supported"
+    scores = [
+        dict(source_hash=digest(20), method=m, score=v)
+        for m, v in dict(control=21, general=23, expert=25).items()
+    ]
+    result = _growth(old, new, scores)
+    assert (
+        result["vs_earlier"]["macro_delta"] == 2
+        and result["vs_global"]["macro_delta"] == 2
+    )
+    with pytest.raises(ResearchGitError, match="identical"):
+        _growth(snapshot(refs[:1], False), new, scores)
+    new["decisions"][digest(20)]["guard"]["reason"] = "changed"
+    with pytest.raises(ResearchGitError, match="context hash"):
+        _growth(old, new, scores)
