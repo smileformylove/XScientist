@@ -676,6 +676,12 @@ to freeze per-task choices from committed ARA evidence before measuring
 new tasks. For photos, [check object retention](docs/RESEARCH_TRIALS.md#check-object-retention-automatically)
 with local detector weights. A missing or uncertain detection calls for review.
 
+With [visual operation search](docs/RESEARCH_PROPOSALS.md#compose-vector-operations-and-learn-from-visual-failures),
+the coordinator can compose several outputs from host-defined operations and
+revise the next experiment after a lost object match. Run
+`methods reuse-lock --guard-negative-transfer` to check local choices against
+pooled and fixed controls on development data before opening holdout scores.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or

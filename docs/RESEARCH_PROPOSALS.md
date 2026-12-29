@@ -145,6 +145,74 @@ baseline so far and avoid any source regression against that baseline.
 Keep the [held-out comparison](RESEARCH_TRIALS.md#reuse-committed-development-scores)
 separate from this selection.
 
+## Compose vector operations and learn from visual failures
+
+Use a graph when several outputs share a calculation. This example measures
+how each region's contrast differs from the image mean and ranks regions by
+the magnitude of that difference.
+
+```python
+import numpy as np
+from xscientist.research_operation_graph import (
+    validate_operation_graph, execute_operation_graph,
+)
+
+contract = dict(inputs=["contrast"], outputs=["delta", "priority"],
+                arities={"mean": 1, "sub": 2, "abs": 1}, max_nodes=8)
+ops = {"mean": np.mean, "sub": np.subtract, "abs": np.abs}
+graph = {
+    "nodes": [
+        {"id": "avg", "op": "mean", "args": ["contrast"]},
+        {"id": "diff", "op": "sub", "args": ["contrast", "avg"]},
+        {"id": "size", "op": "abs", "args": ["diff"]},
+    ],
+    "outputs": {"delta": "diff", "priority": "size"},
+}
+plan = validate_operation_graph(graph, **contract)
+pin = plan["graph_hash"]  # Store separately for later replay.
+result = execute_operation_graph(plan, {"contrast": np.array([1, 2, 6])},
+                                 operations=ops, expected_graph_hash=pin)
+assert result["priority"].tolist() == [2, 1, 3]
+```
+
+The hash ignores node renaming and declaration order. The host must pin
+input data and operation implementations separately, bound resource use
+and check dimensions and finite values. Only registered functions run.
+
+For a search, supply `baseline_scores` keyed by development photo hash.
+Implement `evaluate_graph(plan)` to execute each proposed graph on those
+photos, render under identical constraints and return one receipt per hash.
+Each receipt contains `score`, `protocol` from `lock_visual_semantics` and
+`report` from [automatic object review](RESEARCH_TRIALS.md#check-object-retention-automatically).
+Keep the detector, targets, thresholds and reference observations fixed.
+
+```python
+from xscientist.research_operation_search import run_visual_operation_search
+from xscientist.research_proposal_agent import proposal_responder
+
+search = run_visual_operation_search(
+    **contract, controls=baseline_scores, rounds=4, metric="psnr_db", min_gain=0.05,
+    brief="Use RGB8 contrast to rank regions and adjust detail under 96 KiB.",
+    respond=proposal_responder(model), evaluate=evaluate_graph,
+)
+print(search["status"], search["selected"])
+```
+
+Optionally pass `feasible(plan)` to check a detached proposal on fixed,
+non-sensitive probes before spending an evaluation. Return `True` to admit
+the proposal. Any other return value requests a repair within the attempt
+budget. Exceptions stop the run. A probe can detect ineffective operations
+on its inputs, but it cannot prove equivalence on every image.
+
+The model proposes a hypothesis and a complete graph each round. The next
+request carries aggregate score and detection feedback plus the incumbent.
+Selection requires a better paired mean, the target gain, at least one
+anchored candidate match, no spatial mismatch and all baseline and incumbent
+matches retained. A lost detection blocks selection even when the object's
+presence remains uncertain. Inspect `trace` for individual score regression
+counts. A winning graph still needs independent evaluation. Keep private
+data and held-out observations out of the brief.
+
 ## Execution and evidence boundaries
 
 Expressions are bounded syntax trees over numbers, symbols, arithmetic and

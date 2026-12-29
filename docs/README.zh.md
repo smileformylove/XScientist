@@ -257,6 +257,12 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 [`methods semantic-lock` 和 `semantic-evaluate`](RESEARCH_TRIALS.md#check-object-retention-automatically)
 用本地检测器复核原图与渲染图的类别和位置。漏检、低置信度或歧义均需补充证据。
 
+[视觉操作搜索](RESEARCH_PROPOSALS.md#compose-vector-operations-and-learn-from-visual-failures)
+允许主 Agent 用宿主已注册的运算组合新的多输出操作图。每轮从开发集获得匹配丢失、恢复、
+定位和置信度的汇总反馈。高分候选如果丢失基线或当前最佳方案已匹配的主体，就无法取代它。
+`methods reuse-lock --guard-negative-transfer` 会逐个留出历史来源，检验近邻建议能否稳定胜过
+全局策略和固定基线。全局策略在当前邻域持续有害时，系统保留固定基线。
+
 ### 对照实验的结构化判断
 
 `--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。
