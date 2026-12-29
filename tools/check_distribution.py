@@ -57,6 +57,7 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_incremental_reuse.py",
     "xscientist/research_image_representation.py",
     "xscientist/research_object_edit.py",
+    "xscientist/research_object_compaction.py",
     "xscientist/research_visual_consensus.py",
     "xscientist/research_semantic_svg.py",
     "xscientist/research_svg_compaction.py",
@@ -462,6 +463,7 @@ from xscientist.research_net_reuse import (
 from xscientist.research_visual_consensus import lock_visual_consensus, evaluate_visual_consensus, consensus_objects
 from xscientist.research_semantic_svg import encode_semantic_svg, read_semantic_svg
 from xscientist.research_svg_compaction import compact_semantic_svg
+from xscientist.research_object_compaction import compact_object_variants
 from xscientist.research_continual_search import start_continual_search, advance_continual_search
 from xscientist.research_micro_repair import run_micro_repair
 from xscientist.research_reuse_evolution import compare_reuse_evolution
@@ -492,6 +494,7 @@ assert all(callable(x) for x in (
     lock_incremental_reuse, audit_incremental_reuse,
     invent_representation, lock_representation, execute_representation,
     build_object_scene, read_object_svg, lock_object_edit, apply_object_edit,
+    compact_object_variants,
     lock_net_trajectory, evaluate_net_trajectory, lock_visual_consensus, evaluate_visual_consensus,
     consensus_objects, encode_semantic_svg, read_semantic_svg, compact_semantic_svg,
     float32_boundary_detector, summarize_semantic_failures, audit_transfer_guard,

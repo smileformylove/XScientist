@@ -940,6 +940,15 @@ code length including ownership, the fraction of the real object changed
 and the fraction of changes inside its annotated mask. A clean predicted
 mask check can still miss an error in the segmentation.
 
+To reduce bytes after editing, use `compact_object_variants` from
+`xscientist.research_object_compaction`. Pass `[scene["svg"], *edits]`
+where each edit is a standalone SVG from the same original scene, plus
+the same `render=render` callback. It tries shorter starting vertices and
+line commands without changing the ordered paint indices. A pixel or
+channel mismatch on any variant restores the entire family. Keep the
+original receipts and compare both arms with the same compaction pass.
+The new files have their own hashes.
+
 ## Bring a video observation into the same study
 
 Use a [pinned action search and second review](VIDEO_ACTIONS.md) over committed
