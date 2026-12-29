@@ -32,8 +32,7 @@ designs without measurements are untested. If a strategy lost to the baseline,
 reason about the failure. In particular, do not intensify a losing factor.
 When multiple changes failed together, prefer a fresh, isolated mechanism
 and keep other parent components unchanged. Avoid prior interventions and their
-single-component ablations. Respond in result. For each component give a NEW
-mathematical expression or null to keep it. Change at least one component.
+single-component ablations. Respond in result. Use a fresh mathematical expression for every change.
 Use only numbers, symbols, + - * / **, parentheses and named mathematical
 functions. Avoid zero denominators. No imports, commands or executable code."""
 
@@ -47,18 +46,26 @@ def _object(fields):
     }
 
 
-def _format(context):
+def _format(context, isolate):
     fields = {
         key: {"type": "string", "enum": [context[key]]}
         for key in ("parent", "baseline", "metric", "stratum")
     }
     fields["hypothesis"] = {"type": "string"}
-    fields["changes"] = _object(
-        {
-            name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
-            for name in context["components"]
-        }
-    )
+    if isolate:
+        fields["changes"] = _object(
+            {
+                "component": {"type": "string", "enum": list(context["components"])},
+                "expression": {"type": "string"},
+            }
+        )
+    else:
+        fields["changes"] = _object(
+            {
+                name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+                for name in context["components"]
+            }
+        )
     return {
         "type": "json_schema",
         "json_schema": {
@@ -111,6 +118,24 @@ def proposal_responder(model):
     return respond
 
 
+def _isolate_component(context, history, scores):
+    """After two matched multi-factor losses, ask for an identifiable contrast."""
+    if len(history) < 2:
+        return False
+    for design in history[-2:]:
+        previous = design["context"]
+        outcome = scores.get(design["proposal_hash"])
+        if (
+            any(previous[k] != context[k] for k in context if k != "min_gain")
+            or len(design["proposal"]["changes"]) < 2
+            or not outcome
+            or outcome["mean_gain_vs_parent"] >= 0
+            or outcome["mean_gain_vs_baseline"] >= 0
+        ):
+            return False
+    return True
+
+
 def propose_intervention(
     context, *, respond, history=(), observations=(), attempts=3, feasible=None
 ):
@@ -143,16 +168,37 @@ def propose_intervention(
         }
         for row in history[-4:]
     ]
-    request = {"context": context, "recent": recent, "correction": None}
-    schema = _format(context)
+    isolate = _isolate_component(context, history, scores)
+    instruction = _SYSTEM
+    if isolate:
+        instruction += (
+            " Both recent joint changes lost to both controls. This is a "
+            "single-factor trial. Give exactly one component name and one new "
+            "expression for it. Avoid previous single changes."
+        )
+    else:
+        instruction += " For each component give its new formula or null to keep it. Change at least one."
+    request = {
+        "context": context,
+        "recent": recent,
+        "correction": None,
+        "design_mode": "single_factor" if isolate else "open",
+    }
+    schema = _format(context, isolate)
     trace = []
     design = None
     for attempt in range(1, attempts + 1):
         request["attempt"] = attempt
-        entry = {"attempt": attempt, "request_hash": digest(request)}
-        raw = respond(_SYSTEM, deepcopy(request), deepcopy(schema))
+        entry = {
+            "attempt": attempt,
+            "request_hash": digest([instruction, schema, request]),
+        }
+        raw = respond(instruction, deepcopy(request), deepcopy(schema))
         try:
             candidate = decode_workflow_response(raw, schema)
+            if isolate:
+                change = candidate["changes"]
+                candidate["changes"] = {change["component"]: change["expression"]}
             result = validate_research_proposal(
                 candidate, context=context, history=history
             )
@@ -170,6 +216,7 @@ def propose_intervention(
         request["correction"] = issue
     report = {
         "protocol_kind": "xscientist.research-proposal-round.v1",
+        "design_mode": request["design_mode"],
         "attempts": trace,
         "design": design,
         "feedback": feedback,

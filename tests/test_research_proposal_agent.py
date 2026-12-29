@@ -109,3 +109,51 @@ def test_model_cli_and_offline_replay(monkeypatch, tmp_path, capsys):
     assert report["design"] == expected and not report["feasibility_checked"]
     assert main(generate) == 3
     assert json.loads(capsys.readouterr().out)["next_action"] == "reconsider_design"
+
+
+def test_two_matched_losses_change_design_but_unmeasured_or_unrelated_trials_do_not():
+    previous = _accept()
+    another = _accept(
+        history=[previous], changes={"priority": "sqrt(area)", "tolerance": "1.1"}
+    )
+    history = [previous, another]
+    paired = [
+        dict(
+            proposal_hash=d["proposal_hash"],
+            source_hash=digest("dev"),
+            parent_score=21,
+            baseline_score=21,
+            candidate_score=20,
+        )
+        for d in history
+    ]
+    replies = iter(
+        [
+            _wire(changes={"priority": "area*edge", "tolerance": "0.7"}),
+            _wire(changes={"component": "priority", "expression": "area*edge"}),
+        ]
+    )
+    result = agent.propose_intervention(
+        _context(),
+        history=history,
+        observations=paired,
+        respond=lambda *a: next(replies),
+    )
+    assert result["design_mode"] == "single_factor"
+    assert "schema" in result["attempts"][0]["reason"]
+    assert result["design"]["proposal"]["changes"] == {"priority": "area*edge"}
+    for ctx, scores in [
+        (_context(), paired[:1]),
+        (_context(stratum="other"), paired),
+        (_context(), [paired[0], dict(paired[1], candidate_score=22)]),
+    ]:
+        trial = agent.propose_intervention(
+            ctx,
+            history=history,
+            observations=scores,
+            respond=lambda *a: _wire(
+                stratum=ctx["stratum"],
+                changes={"priority": "area*edge", "tolerance": "0.7"},
+            ),
+        )
+        assert trial["design_mode"] == "open" and trial["design"]
