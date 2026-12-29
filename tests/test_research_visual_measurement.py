@@ -135,9 +135,14 @@ def test_asset_bytes_must_match_pinned_identity(tmp_path, name):
         _measure(spec, images)
 
 
-@pytest.mark.parametrize(
-    "key", ["https://example.invalid/unsafe.png", "file:///tmp/bad.png", "", None]
-)
+def test_even_pinned_source_requires_path_not_file_uri(tmp_path):
+    spec, images = _case(tmp_path)
+    images["source"] = Path(images["source"]).as_uri()
+    with pytest.raises(ResearchGitError, match="local visual image"):
+        _measure(spec, images)
+
+
+@pytest.mark.parametrize("key", ["https://example.invalid/unsafe.png", "", None])
 def test_local_paths_only(tmp_path, key):
     spec, images = _case(tmp_path)
     images["source"] = key
