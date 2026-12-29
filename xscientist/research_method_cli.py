@@ -50,6 +50,27 @@ def add_method_commands(subparsers):
     check.add_argument("--protocol", required=True)
     check.add_argument("--protocol-hash", required=True)
     check.add_argument("--scores", required=True)
+    proposal = commands.add_parser(
+        "proposal-check",
+        help="Check a new hypothetical intervention without running it.",
+    )
+    proposal.add_argument("--proposal", required=True)
+    generate = commands.add_parser(
+        "propose", help="Ask a structured-output model to design a novel intervention."
+    )
+    generate.add_argument("--model", required=True)
+    generate.add_argument("--attempts", type=int, default=3)
+    generate.add_argument(
+        "--observations", help="Paired measurements keyed by proposal hash."
+    )
+    for cmd in (proposal, generate):
+        cmd.add_argument(
+            "--context", required=True, help="Host-defined comparison and components."
+        )
+        cmd.add_argument("--history", help="JSON array of preceding validated designs.")
+        cmd.add_argument(
+            "--json", action="store_true", help="JSON is the default output."
+        )
     contribution = commands.add_parser(
         "contribution-lock", help="Freeze all forced and leave-one-asset-out choices."
     )
@@ -172,6 +193,35 @@ def _read_pairs(path, label="research trial observations"):
 
 
 def run_method_command(args):
+    if args.method_command in ("proposal-check", "propose"):
+        from .research_proposals import validate_research_proposal
+
+        context = _read_pairs(args.context, "proposal context")
+        history = (
+            _read_pairs(args.history, "proposal history")
+            if args.history is not None
+            else []
+        )
+        if args.method_command == "proposal-check":
+            return validate_research_proposal(
+                _read_pairs(args.proposal, "research proposal"),
+                context=context,
+                history=history,
+            )
+        from .research_proposal_agent import proposal_responder, propose_intervention
+
+        observations = (
+            _read_pairs(args.observations, "paired observations")
+            if args.observations is not None
+            else []
+        )
+        return propose_intervention(
+            context,
+            history=history,
+            observations=observations,
+            attempts=args.attempts,
+            respond=proposal_responder(args.model),
+        )
     if args.method_command == "contribution-lock":
         from .research_asset_contribution import lock_asset_contribution
         from .research_transfer_study import snapshot_asset_contribution
