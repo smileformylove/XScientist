@@ -73,6 +73,25 @@ def test_committed_reuse_lock_feeds_contribution_evaluate(run, tmp_path):
     )
     assert report["vs_global"]["macro_delta"] == 2
     assert report["assets"]["expert"]["realized"]["macro_delta"] == 2
+    earlier = run(*args[:-2], "--explain")
+    compare = [
+        "reuse-growth",
+        "--earlier",
+        _file(tmp_path / "earlier.json", earlier),
+        "--later",
+        _file(tmp_path / "later.json", detail),
+        "--scores",
+        str(tmp_path / "scores.json"),
+        "--earlier-hash",
+        earlier["protocol"]["protocol_hash"],
+        "--later-hash",
+        plan["protocol_hash"],
+    ]
+    growth = run(*compare)
+    assert growth["recommendation"] == "retain_incumbent"
+    assert growth["changed_routes"] == 0
+    assert growth["vs_earlier"]["ties"] == 1
+    run(*compare[:-1], digest("wrong pin"), code=2)
     _file(tmp_path / "tasks.json", [dict(_task(20), scores={})])
     run(*args, code=2)
     assert repo.status()["worktree_clean"]

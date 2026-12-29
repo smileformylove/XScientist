@@ -9,6 +9,7 @@ from ai_scientist.protocol.canonical_json import canonical_content_hash as diges
 from tests.test_research_workflow import _repo
 from xscientist.research_asset_contribution import evaluate_asset_contribution
 from xscientist.research_asset_reuse import (
+    compare_reuse_growth,
     design_asset_reuse,
     record_reuse_evidence,
     snapshot_asset_reuse,
@@ -225,3 +226,141 @@ def test_threshold_is_strict_for_decimal_scores():
     plan = design_asset_reuse(spec, [_task(20)], min_gain=0.2)
     assert plan["decisions"][digest(20)]["selected"] == "control"
     assert plan["global_rows"]["expert"]["min_leave_one_out_gain"] == 0.2
+
+
+@pytest.fixture(scope="module")
+def growth(tmp_path_factory):
+    repo = _repo(tmp_path_factory.mktemp("growth"))
+    spec = _spec()
+    tasks = [_task(i) for i in range(20, 30)]
+    batches = [spec["examples"][5:], spec["examples"][:5]]
+    refs, snapshots = [], []
+    for batch in batches:
+        receipt = record_reuse_evidence(repo, dict(spec, examples=batch))
+        refs.append(receipt["evidence_id"])
+        repo.commit(stage="experiment", subject="Add an independent batch")
+        snapshots.append(snapshot_asset_reuse(repo, evidence_ids=refs, tasks=tasks))
+    scores = [
+        dict(source_hash=t["source_hash"], method=m, score=v)
+        for t in tasks
+        for m, v in (("control", 20), ("general", 21), ("expert", 23))
+    ]
+    return (*snapshots, scores)
+
+
+def _growth(old, new, scores):
+    return compare_reuse_growth(
+        old,
+        new,
+        scores,
+        earlier_hash=old["protocol"]["protocol_hash"],
+        later_hash=new["protocol"]["protocol_hash"],
+    )
+
+
+def test_growth_against_both_controls_and_no_promotion(growth):
+    old, new, scores = growth
+    result = _growth(*growth)
+    assert result == _growth(old, new, scores[::-1])
+    assert result["changed_routes"] == 10
+    assert (result["earlier_learning_sources"], result["later_learning_sources"]) == (
+        5,
+        10,
+    )
+    assert result["vs_earlier"]["macro_delta"] == 3
+    assert result["vs_earlier"]["sign_p"] == 2 / 1024
+    effects = evaluate_asset_contribution(
+        new["protocol"], scores, expected_protocol_hash=result["later_hash"]
+    )
+    assert result["vs_global"] == effects["vs_global"]
+    assert result["scores_hash"] == effects["scores_hash"]
+    assert result["recommendation"] == "candidate_for_review"
+    assert result["scientific_promotion_allowed"] is False
+    assert result.pop("report_hash") == digest(result)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [19] * 10,  # regression
+        [21] * 10,  # improves over the incumbent but ties global
+        [23] * 5 + [21] * 5,  # positive but too few wins against global
+        [50] + [22] * 8 + [10],  # one improvement drives the positive average
+    ],
+)
+def test_retain_incumbent_if_either_comparison_fails(growth, values):
+    old, new, scores = deepcopy(growth)
+    for row, value in zip(scores[2::3], values):
+        row["score"] = value
+    assert _growth(old, new, scores)["recommendation"] == "retain_incumbent"
+
+
+def _repin(snapshot):
+    plan = snapshot.pop("protocol")
+    plan["context_hash"] = digest(snapshot)
+    plan.pop("protocol_hash")
+    plan["protocol_hash"] = digest(plan)
+    snapshot["protocol"] = plan
+
+
+def test_growth_normalizes_minimized_scores(growth):
+    old, new, scores = deepcopy(growth)
+    for snapshot in (old, new):
+        snapshot["settings"]["direction"] = snapshot["protocol"]["direction"] = (
+            "minimize"
+        )
+        _repin(snapshot)
+    for row in scores:
+        row["score"] *= -1
+    assert _growth(old, new, scores)["vs_earlier"] == _growth(*growth)["vs_earlier"]
+
+
+def test_growth_requires_two_independent_pins_and_verified_scores(growth):
+    old, new, scores = deepcopy(growth)
+    with pytest.raises(ResearchGitError, match="pinned"):
+        compare_reuse_growth(
+            old,
+            new,
+            scores,
+            earlier_hash=digest(1),
+            later_hash=new["protocol"]["protocol_hash"],
+        )
+    with pytest.raises(ResearchGitError, match="one score"):
+        _growth(old, new, scores[:-1])
+    with pytest.raises(ResearchGitError, match="superset"):
+        _growth(new, new, scores)
+    old["examples_hash"] = digest("replaced")
+    with pytest.raises(ResearchGitError, match="context hash"):
+        _growth(old, new, scores)
+    new["protocol"]["tasks"][0]["selected"] = "control"
+    with pytest.raises(ResearchGitError, match="protocol hash"):
+        _growth(growth[0], new, scores)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["program", "features", "policy", "tasks", "source", "learning", "provenance"],
+)
+def test_growth_rejects_incomparable_but_pinned_snapshots(growth, change):
+    old, new, scores = deepcopy(growth)
+    if change == "program":
+        new["settings"]["programs"]["expert"] = digest("revised")
+    if change == "features":
+        new["settings"]["feature_names"] = ["other"]
+    if change == "policy":
+        new["policy"]["min_gain"] = 0.1
+    if change == "tasks":
+        new["tasks_hash"] = digest("other inputs")
+    if change == "source":
+        row = new["protocol"]["tasks"][0]
+        new["decisions"][digest(70)] = new["decisions"].pop(row["source_hash"])
+        row["source_hash"] = digest(70)
+    if change == "learning":
+        new["protocol"]["learning_sources"].remove(
+            old["protocol"]["learning_sources"][0]
+        )
+    if change == "provenance":
+        new["provenance"] = None
+    _repin(new)
+    with pytest.raises(ResearchGitError):
+        _growth(old, new, scores)

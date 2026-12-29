@@ -423,7 +423,9 @@ from xscientist.research_transfer_evaluation import lock_transfer_protocol, eval
 from xscientist.research_transfer_study import snapshot_transfer, lock_transfer_snapshots
 from xscientist.research_campaign import run_research_campaign
 from xscientist.research_intervention_loop import run_intervention_loop
-from xscientist.research_asset_reuse import design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse
+from xscientist.research_asset_reuse import (
+    design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse, compare_reuse_growth,
+)
 from xscientist.research_visual_semantics import (
     lock_visual_semantics, evaluate_visual_semantics, measure_semantic_review, ssdlite_detector,
 )
@@ -436,7 +438,7 @@ from xscientist.research_visual_review import lock_visual_review, evaluate_visua
 from xscientist.research_visual_measurement import measure_visual_review
 assert all(callable(x) for x in (
     lock_asset_contribution, evaluate_asset_contribution, snapshot_asset_contribution,
-    run_intervention_loop, design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse,
+    run_intervention_loop, design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse, compare_reuse_growth,
     lock_visual_semantics, evaluate_visual_semantics, measure_semantic_review, ssdlite_detector,
     propose_intervention, summarize_proposal_feedback, validate_research_proposal,
     lock_visual_review, evaluate_visual_review, measure_visual_review,

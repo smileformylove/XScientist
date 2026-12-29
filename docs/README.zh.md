@@ -251,7 +251,9 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 
 [`methods reuse-lock`](RESEARCH_TRIALS.md#reuse-committed-development-scores)
 从已提交的 ARA 证据读取开发结果，根据新输入的特征锁定逐任务决策和移除资产后的替代方案。
-用全局选择作额外对照，可单独估计按任务检索的收益。照片还可通过
+用全局选择作额外对照，可单独估计按任务检索的收益。固定策略和测试任务后，
+`methods reuse-growth` 可以比较扩充前后的两份完整快照，判断新增证据能否改善选择。
+照片还可通过
 [`methods semantic-lock` 和 `semantic-evaluate`](RESEARCH_TRIALS.md#check-object-retention-automatically)
 用本地检测器复核原图与渲染图的类别和位置。漏检、低置信度或歧义均需补充证据。
 

@@ -330,6 +330,39 @@ Use `--explain` for details and extract its `protocol` field for evaluation.
 xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" --tasks tasks.json > routes.json
 ```
 
+### Does adding development evidence improve routing?
+
+Freeze two full snapshots (`snapshot_asset_reuse` or `reuse-lock --explain`)
+and keep each protocol hash independently before opening holdout scores.
+Use the same programs, baseline, features, metric, direction, policy and
+ordered input tasks. The later learning sources must strictly contain the
+earlier set. Audit the underlying records for unchanged historical measurements
+and source independence. Snapshot hashes alone cannot establish either.
+
+```python
+from xscientist.research_asset_reuse import compare_reuse_growth
+
+growth = compare_reuse_growth(
+    earlier, later, scores, earlier_hash=first_pin, later_hash=second_pin
+)
+print(growth["vs_earlier"], growth["vs_global"], growth["recommendation"])
+```
+
+To compare saved snapshots at the command line, supply the two full JSON
+reports from `reuse-lock --explain` and their separately recorded pins.
+
+```bash
+xscientist research methods reuse-growth --earlier first.json --earlier-hash "$FIRST_PIN" --later second.json --later-hash "$SECOND_PIN" --scores scores.json
+```
+
+Both contrasts use one contribution score table. Positive deltas favor the
+later route over the earlier route and the later pooled choice respectively.
+Each comparison needs more wins than losses, a two-sided sign-test p-value
+at most 0.05 and a positive mean after dropping any one holdout to return
+`candidate_for_review`. Otherwise retain the incumbent. This diagnostic
+never promotes a policy. Repeated comparisons on the same holdout are
+exploratory and require fresh independent confirmation.
+
 ## Check visual fidelity and required parts
 
 Before scoring, pin the distinct source, baseline and candidate file hashes,

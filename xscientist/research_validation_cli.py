@@ -34,6 +34,19 @@ def add_validation_commands(commands):
     )
     reuse.set_defaults(validation_handler=_reuse_lock)
 
+    growth = commands.add_parser(
+        "reuse-growth", help="Compare two frozen ARA snapshots on the same tasks."
+    )
+    for name in ("earlier", "later"):
+        growth.add_argument(
+            "--" + name, required=True, help="Full JSON from reuse-lock --explain."
+        )
+        growth.add_argument(
+            "--" + name + "-hash", required=True, help="Trusted protocol hash."
+        )
+    growth.add_argument("--scores", required=True, help="Shared paired score table.")
+    growth.set_defaults(validation_handler=_growth)
+
     lock = commands.add_parser(
         "semantic-lock",
         help="Pin a local detector, image identities and target labels.",
@@ -66,7 +79,7 @@ def add_validation_commands(commands):
             required=True,
             help="Local SSDLite320 MobileNet V3 COCO V1 checkpoint, verified before loading.",
         )
-    return reuse, lock, evaluate
+    return reuse, growth, lock, evaluate
 
 
 def _reuse_lock(args, read):
@@ -80,6 +93,18 @@ def _reuse_lock(args, read):
         min_gain=args.min_gain,
     )
     return result if args.explain else result["protocol"]
+
+
+def _growth(args, read):
+    from .research_asset_reuse import compare_reuse_growth
+
+    return compare_reuse_growth(
+        read(args.earlier, "earlier snapshot"),
+        read(args.later, "later snapshot"),
+        read(args.scores, "paired scores"),
+        earlier_hash=args.earlier_hash,
+        later_hash=args.later_hash,
+    )
 
 
 def _semantic_lock(args, read):
