@@ -29,6 +29,7 @@ from .research_transfer_evaluation import (
 _KIND = "xscientist.research-asset-reuse.v1"
 _SETTINGS = ("metric", "direction", "baseline", "programs", "feature_names")
 _POLICY = dict(neighbors=5, max_rms_distance=2.5, min_sources=2, min_win_fraction="2/3")
+_GUARD_VERSION = "v2"
 
 
 def _number(x):
@@ -129,7 +130,7 @@ def _select(rows, baseline, removed=None):
     return max(eligible, key=lambda m: rows[m]["mean_gain"], default=baseline)
 
 
-def _neighborhood(rows):
+def _neighborhood(rows, *, include_ties):
     # Compute scale from development only. A constant feature cannot establish
     # support for an unseen level, even if all other dimensions are close.
     scales = []
@@ -154,9 +155,12 @@ def _neighborhood(rows):
         neighbors = sorted(
             ((distance(r, query), r) for r in rows), key=lambda pair: pair[0]
         )
-        return [(d, r) for d, r in neighbors if d <= _POLICY["max_rms_distance"]][
-            : _POLICY["neighbors"]
-        ]
+        k, cutoff = _POLICY["neighbors"], _POLICY["max_rms_distance"]
+        if include_ties and len(neighbors) >= k:
+            # A source hash must never break a tie at the guarded boundary.
+            cutoff = min(cutoff, neighbors[k - 1][0])
+        local = [(d, r) for d, r in neighbors if d <= cutoff]
+        return local if include_ties else local[:k]
 
     return find
 
@@ -168,7 +172,7 @@ def _cross_validate(spec, rows, min_gain):
     folds = {}
     for i, held in enumerate(rows):
         train = rows[:i] + rows[i + 1 :]
-        local = _neighborhood(train)(held)
+        local = _neighborhood(train, include_ties=True)(held)
         folds[held["source_hash"]] = (
             _assess(spec, [r for _, r in local], min_gain),
             _assess(spec, train, min_gain),
@@ -180,6 +184,23 @@ def _guard(spec, local, stats, global_rows, folds, threshold, removed=None):
     baseline = spec["baseline"]
     proposed = _select(stats, baseline, removed)
     pooled = _select(global_rows, baseline, removed)
+    audit = _local_override(spec, local, folds, threshold, proposed, pooled, removed)
+    audit["fixed_vs_global"] = None
+    if proposed != pooled and audit["selected"] == pooled and pooled != baseline:
+        # A rejected override is not evidence for the pooled method here.
+        reverse = [_gain(spec, row, baseline, pooled) for _, row in local]
+        audit["fixed_vs_global"] = _support(reverse, threshold)
+        if audit["fixed_vs_global"]["reason"] == "supported":
+            audit.update(
+                selected=baseline,
+                proposal_reason=audit["reason"],
+                reason="harmful_global",
+            )
+    return audit
+
+
+def _local_override(spec, local, folds, threshold, proposed, pooled, removed):
+    baseline = spec["baseline"]
     audit = dict(
         proposed=proposed,
         pooled=pooled,
@@ -238,7 +259,7 @@ def _design(spec, tasks, min_gain, provenance, guard_negative_transfer):
     baseline = spec["baseline"]
     global_rows = _assess(spec, rows, min_gain)
     pooled = _select(global_rows, baseline)
-    find = _neighborhood(rows)
+    find = _neighborhood(rows, include_ties=guard_negative_transfer)
     folds = _cross_validate(spec, rows, min_gain) if guard_negative_transfer else None
     decisions, routes = {}, []
     for query in tasks:
@@ -285,7 +306,7 @@ def _design(spec, tasks, min_gain, provenance, guard_negative_transfer):
             decisions[source]["guard"] = audit
     policy = dict(_POLICY, min_gain=min_gain)
     if guard_negative_transfer:
-        policy["guard_negative_transfer"] = True
+        policy.update(guard_negative_transfer=True, guard_version=_GUARD_VERSION)
     context = {
         "protocol_kind": _KIND,
         "policy": policy,
@@ -447,6 +468,9 @@ def _growth_routes(snapshot, pin):
     expected = dict(_POLICY, min_gain=threshold)
     if policy.get("guard_negative_transfer") is True:
         expected["guard_negative_transfer"] = True
+        # Unversioned guarded snapshots remain comparable only to each other.
+        if "guard_version" in policy:
+            expected["guard_version"] = _GUARD_VERSION
     if not (
         _valid(provenance["head"], re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}"))
         and provenance["evidence_ids"]

@@ -315,7 +315,7 @@ pin = plan["protocol_hash"]
 Save the plan and pin separately before measuring contributions as above.
 The snapshot checks committed evidence and rejects task hashes exposed in
 experiment provenance. The host must still check related sources and code
-versions. Selection uses up to five nearest sources within a standardized
+versions. By default, routing uses up to five nearest sources within a standardized
 RMS distance of 2.5. Domains support auditing only. A challenger needs at
 least two sources, wins on at least two thirds and a mean gain strictly
 above `min_gain` after dropping any one source. Otherwise it is ineligible.
@@ -333,13 +333,18 @@ xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" 
 Add `--guard-negative-transfer` to `reuse-lock` (Python
 `guard_negative_transfer=True`) to screen local overrides on development
 data. Each fold excludes one source and refits the feature scales and both
-choices. At least two thirds of the query's neighbors must reproduce the
-local and pooled choices. On these sources the local method must pass the
-same win and gain checks against both the pooled method and fixed baseline.
-Otherwise routing falls back to the pooled choice, which can itself be the
-baseline. Inspect `decisions[source_hash]["guard"]` with `--explain` for
-folds, reasons and reruns without each asset. Keep this flag consistent
-across snapshots in a growth comparison.
+choices. Guard version `v2` includes every neighbor tied at the fifth
+distance in both the query and each training fold. At least two thirds of
+the query's neighbors must reproduce the local and pooled choices. On
+these sources the local method must pass the same win and gain checks
+against both the pooled method and fixed baseline.
+
+Before falling back to a pooled method, the guard tests the fixed baseline
+against it across all local neighbors. If the baseline passes the same
+checks, routing keeps it and records `harmful_global`. Inspect
+`decisions[source_hash]["guard"]` with `--explain` for `fixed_vs_global`,
+the original `proposal_reason` on a veto, folds and reruns without each
+asset. Growth comparisons require matching guard settings and versions.
 
 ### Does adding development evidence improve routing?
 

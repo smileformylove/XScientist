@@ -487,6 +487,80 @@ def test_guard_growth_must_compare_same_policy(tmp_path):
     )
     with pytest.raises(ResearchGitError, match="identical"):
         _growth(snapshot(refs[:1], False), new, scores)
+    assert new["policy"]["guard_version"] == "v2"
+    legacy = deepcopy(old)
+    del legacy["policy"]["guard_version"]
+    _repin(legacy)
+    with pytest.raises(ResearchGitError, match="identical"):
+        _growth(legacy, new, scores)
     new["decisions"][digest(20)]["guard"]["reason"] = "changed"
     with pytest.raises(ResearchGitError, match="context hash"):
         _growth(old, new, scores)
+
+
+@pytest.mark.parametrize("direction", ["maximize", "minimize"])
+def test_guard_vetoes_harmful_global_even_after_removal(direction):
+    spec = _spec()
+    spec["direction"] = direction
+    sign = 1 if direction == "maximize" else -1
+    spec["examples"] = [
+        dict(
+            _task(i, int(i >= 5)),
+            scores=dict(
+                control=sign * 0.50,
+                expert=sign * (0.45 if i < 5 else 0.55),
+                general=sign * (0.54 if i < 5 else 0.30),
+            ),
+        )
+        for i in range(16)
+    ]
+
+    def route():
+        return design_asset_reuse(spec, [_task(20)], guard_negative_transfer=True)
+
+    result = route()
+    audit = result["decisions"][digest(20)]["guard"]
+    assert audit["proposal_reason"] == "unstable_neighborhood"
+    assert audit["reason"] == "harmful_global"
+    assert result["protocol"]["tasks"][0]["without"]["general"] == "control"
+    del spec["programs"]["general"]
+    for row in spec["examples"]:
+        del row["scores"]["general"]
+    reduced = route()["decisions"][digest(20)]["guard"]
+    reduced.pop("without")
+    assert reduced == audit["without"]["general"]
+    assert reduced["pooled"] == "expert" and reduced["selected"] == "control"
+    assert reduced["proposal_reason"] == "no_local_support"
+    assert reduced["fixed_vs_global"]["wins"] == 5
+    assert reduced["fixed_vs_global"]["min_leave_one_out_gain"] == 0.05
+
+
+@pytest.mark.parametrize("losses", [[-8], [-1.9, -1.9]])
+def test_guard_keeps_boundary_ties_in_query_and_leave_one_out_folds(losses):
+    # Five wins sort first by source hash. Later ties change either the
+    # original proposal (six sources) or its fold support (seven sources).
+    spec = _spec()
+    del spec["programs"]["general"]
+    near = sorted(
+        [_task(i) for i in range(5 + len(losses))], key=lambda r: r["source_hash"]
+    )
+    far = [_task(i, 1) for i in range(7, 17)]
+    spec["examples"] = [
+        dict(row, scores=dict(control=0, expert=score))
+        for row, score in zip(near + far, [1] * 5 + losses + [-2] * len(far))
+    ]
+    plain = design_asset_reuse(spec, [_task(20)])["decisions"][digest(20)]
+    assert len(plain["neighbors"]) == 5 and plain["selected"] == "expert"
+    guarded = design_asset_reuse(spec, [_task(20)], guard_negative_transfer=True)
+    decision = guarded["decisions"][digest(20)]
+    assert len(decision["neighbors"]) == len(near)
+    assert decision["selected"] == "control"
+    audit = decision["guard"]
+    if len(losses) == 1:
+        assert audit["reason"] == "no_local_support"
+    else:
+        assert audit["proposed"] == "expert"
+        assert audit["reason"] == "unstable_neighborhood"
+        assert [v["status"] for v in audit["folds"]] == ["different_proposal"] * 5 + [
+            "included"
+        ] * 2
