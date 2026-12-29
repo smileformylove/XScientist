@@ -208,6 +208,47 @@ def run_local_repair(
     Write new files without modifying inputs. Region and outside fractions
     use the whole image area. Misses motivate experiments, not absence claims.
     """
+    paths, detect, request, before, reasons = _prepare_repair(
+        images,
+        detector,
+        repair,
+        expected_hashes,
+        min_confidence=min_confidence,
+        min_iou=min_iou,
+        max_targets=max_targets,
+        padding=padding,
+        max_region_fraction=max_region_fraction,
+        max_outside_fraction=max_outside_fraction,
+        max_psnr_drop_db=max_psnr_drop_db,
+        byte_budget=byte_budget,
+    )
+    return _attempt_repair(
+        paths,
+        detector,
+        detect,
+        repair,
+        request,
+        before,
+        reasons,
+        kind="xscientist.local-repair.v1",
+    )
+
+
+def _prepare_repair(
+    images,
+    detector,
+    repair,
+    expected_hashes,
+    *,
+    min_confidence,
+    min_iou,
+    max_targets,
+    padding,
+    max_region_fraction,
+    max_outside_fraction,
+    max_psnr_drop_db,
+    byte_budget,
+):
     _fields(images, *_ROLES)
     _fields(expected_hashes, *_ROLES)
     if not (
@@ -276,9 +317,14 @@ def run_local_repair(
         targets=targets,
         before_hash=before["report_hash"] if before else None,
     )
+    return paths, detect, request, before, reasons
+
+
+def _attempt_repair(paths, detector, detect, repair, request, before, reasons, *, kind):
+    pins = request["image_hashes"]
     request["request_hash"] = digest(request)
     report = dict(
-        protocol_kind="xscientist.local-repair.v1",
+        protocol_kind=kind,
         request=request,
         before=before,
         after=None,
@@ -287,7 +333,7 @@ def run_local_repair(
         lost=0,
         scientific_promotion_allowed=False,
     )
-    if targets:
+    if request["targets"]:
         try:
             receipt = repair(deepcopy(request))
         except Exception:
@@ -310,7 +356,9 @@ def run_local_repair(
                     reasons = ["invalid_receipt"]
         # Never report a successful rollback to an input replaced by the host.
         for role in _ROLES:
-            _read_rgb(paths[role], expected_hash=pins[role], size=size)[0].close()
+            _read_rgb(
+                paths[role], expected_hash=pins[role], size=tuple(request["size"])
+            )[0].close()
     if getattr(detector, "detector_hash", None) != detect.detector_hash:
         raise ResearchGitError("repair detector changed")
     report.update(

@@ -396,6 +396,49 @@ image and retain `request`, `reasons`, `metrics` and `report_hash` for review.
 Changed input identities or a changed detector abort verification. Selection
 does not restore files, prove standalone execution or promote a scientific claim.
 
+### Repair smaller regions inside a detected object
+
+When a full box would replace useful geometry, opt into
+`run_micro_repair`. It uses the same three pinned images, detector and
+receipt as `run_local_repair`. The callback must render a fresh artifact
+from the **original candidate** at every attempt. Use
+`request["attempt"]` (starting at 1) in the output filenames and apply
+each half-open `box` in `request["targets"]`. Several rectangles may
+refer to the same `part`. No annotated boxes are needed.
+
+```python
+from xscientist.research_micro_repair import run_micro_repair
+
+def try_details(paths, pins, detector, render_tiles):
+    return run_micro_repair(
+        paths, expected_hashes=pins, detector=detector, repair=render_tiles,
+        max_attempts=4, max_targets=3, max_target_fraction=0.5,
+        max_region_fraction=0.25, max_psnr_drop_db=0.05, byte_budget=98304,
+    )
+```
+
+The planner rounds the source detection inward to whole pixels, partitions
+it into up to four rows and four columns, and ignores tiles whose candidate
+and baseline pixels agree. Each remaining tile records the squared RGB
+difference between renders, the projected reductions in RGB and edge
+error relative to the source, and its priority. The ranking rewards
+changes that improve reconstruction and discounts expected RGB loss.
+These estimates only guide the host. Acceptance uses the rendered pixels.
+
+Successive attempts consider the top 1, 2, 4 and 8 tiles per object.
+The planner skips duplicate proposals and requests at most 32 rectangles
+per attempt. By default their union covers at most 25% of the image and
+50% of each proposed object's interior, including overlapping tiles.
+Even one changed pixel outside the requested union fails. Every requested
+tile must change, every requested object must recover and existing
+candidate matches must survive. The same byte and PSNR checks apply.
+
+The first passing attempt wins. The report retains the individual
+`attempts` in order, each with its own request, measurements and hash.
+The next request binds the previous report hash. A zero
+`selected_attempt` means the original candidate remains selected.
+If no usable region fits, the callback never runs.
+
 ## Execution and evidence boundaries
 
 Expressions are bounded syntax trees over numbers, symbols, arithmetic and
