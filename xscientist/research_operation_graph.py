@@ -82,15 +82,7 @@ def _canonical_graph(graph, inputs, arities, outputs, max_nodes):
     return dict(nodes=ordered, outputs=mapping)
 
 
-def validate_operation_graph(graph, *, inputs, arities, outputs, max_nodes=32):
-    """Validate a graph and return a detached JSON plan in execution order.
-
-    Each node is {"id": symbol, "op": name, "args": [symbol or number, ...]}.
-    A symbol names an input or any node. The graph's outputs map host output
-    names to node IDs. The host supplies input/output name sequences and a
-    map from operation name to fixed positional arity. The hash binds this
-    contract and the graph independently of node aliases and declaration order.
-    """
+def _contract(inputs, arities, outputs, max_nodes):
     inputs, outputs = _names(inputs), _names(outputs)
     if set(inputs) & set(outputs):
         raise ResearchGitError("conflicting graph input and output names")
@@ -109,13 +101,25 @@ def validate_operation_graph(graph, *, inputs, arities, outputs, max_nodes=32):
         )
     ):
         raise ResearchGitError("expected 1 to 64 named operations of arity 1 to 16")
+    return dict(
+        inputs=inputs, outputs=outputs, arities=arities.copy(), max_nodes=max_nodes
+    )
+
+
+def validate_operation_graph(graph, *, inputs, arities, outputs, max_nodes=32):
+    """Validate a graph and return a detached JSON plan in execution order.
+
+    Each node is {"id": symbol, "op": name, "args": [symbol or number, ...]}.
+    A symbol names an input or any node. The graph's outputs map host output
+    names to node IDs. The host supplies input/output name sequences and a
+    map from operation name to fixed positional arity. The hash binds this
+    contract and the graph independently of node aliases and declaration order.
+    """
+    contract = _contract(inputs, arities, outputs, max_nodes)
     plan = dict(
         protocol_kind=_KIND,
-        inputs=inputs,
-        outputs=outputs,
-        arities=arities.copy(),
-        max_nodes=max_nodes,
-        graph=_canonical_graph(graph, inputs, arities, outputs, max_nodes),
+        **contract,
+        graph=_canonical_graph(graph, **contract),
     )
     return {**plan, "graph_hash": digest(plan)}
 
