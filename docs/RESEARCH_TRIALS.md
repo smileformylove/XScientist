@@ -488,6 +488,50 @@ at most 0.05 and a positive mean after dropping any one holdout to return
 never promotes a policy. Repeated comparisons on the same holdout are
 exploratory and require fresh independent confirmation.
 
+### Separate new evidence from new methods
+
+Freeze four full `snapshot_asset_reuse` results before measuring holdouts.
+Keep the same policy, thresholds, task profiles, baseline, metric, feature
+order and existing program versions throughout. The later history must add
+independent development sources. The expanded catalog must add at least
+one method. Measure every added method on the earlier sources as well.
+
+| Snapshot key | Development sources | Available programs |
+| --- | --- | --- |
+| `initial` | Earlier | Original |
+| `history` | Expanded | Original |
+| `catalog` | Earlier | Expanded |
+| `both` | Expanded | Expanded |
+
+Save each `protocol.protocol_hash` independently under the same key in
+`pins`. Supply the complete paired development `examples` from `both`.
+The evaluator projects those rows down to the source set and method
+columns of each cell and checks the corresponding evidence hash. A
+revised historical score, feature or domain invalidates this comparison.
+
+```python
+from xscientist.research_reuse_evolution import compare_reuse_evolution
+
+report = compare_reuse_evolution(
+    snapshots, scores, expected_hashes=pins, examples=examples
+)
+for effect in ("total", "history_only", "catalog_only",
+               "history_on_new_catalog", "catalog_on_new_history", "interaction"):
+    row = report[effect]
+    print(effect, row["macro_delta"], row["wins"], row["ties"], row["losses"])
+```
+
+Use one complete holdout score table for the expanded catalog and the
+fixed baseline. Positive effects favor expansion for either metric direction.
+`history_only` and `catalog_only` compare each change to `initial`.
+`history_on_new_catalog` compares `both` to `catalog`.
+`catalog_on_new_history` compares `both` to `history`.
+The interaction is the difference between the two history effects computed
+within each holdout before averaging. `total` compares `both` to `initial`.
+`mean_scores` keeps the metric's original direction. Verify chronology,
+source independence and execution costs separately. The report cannot
+promote an asset or establish a causal effect on future tasks.
+
 ## Check visual fidelity and required parts
 
 Before scoring, pin the distinct source, baseline and candidate file hashes,
