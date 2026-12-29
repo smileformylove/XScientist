@@ -706,6 +706,47 @@ source when the policy chose the baseline despite an alternative above
 gains. Repeat on prespecified checkpoints to distinguish an improvement over
 the baseline from an improvement over the first round.
 
+## Forecast the joint benefit of reuse
+
+Add `--counterfactual` to **both** `increment-lock` and `increment-audit`
+above to reconsider every method, including existing selections. The
+corresponding functions in `xscientist.research_counterfactual_reuse` are
+`lock_counterfactual_reuse` and `audit_counterfactual_reuse`.
+
+This requires paired outcomes for every method on every source, including
+repairs and fallback. Selected-only logs leave the other outcomes unknown.
+The policy predicts differences from the baseline in net score and each
+component. It measures how often a shorter file, a gain over the margin
+and retention of PSNR, SSIM, code and visual scores occurred **together**.
+At least two local successes and a stable forecast are required. Calibration
+excludes each development source in turn and discounts the best activation.
+If calibration or local support is insufficient the baseline may be selected
+every time. Check missed gains and forecast errors alongside avoided harm.
+
+For a longitudinal test, save each snapshot and plan with its own trusted
+hash. Keep the objective and ordered, unscored tasks fixed. Provide the
+full final matrix of raw development outcomes in `examples`.
+
+```python
+from xscientist.research_counterfactual_trajectory import (
+    lock_counterfactual_trajectory, evaluate_counterfactual_trajectory,
+)
+
+history = lock_counterfactual_trajectory(
+    objective, snapshots, expected_hashes=protocol_hashes, examples=examples,
+    tasks=tasks, plans=plans, expected_plan_hashes=plan_hashes,
+)
+# Store history["trajectory_hash"] independently before measuring holdouts.
+report = evaluate_counterfactual_trajectory(
+    objective, history, expected_trajectory_hash=trusted_hash, holdouts=holdouts,
+)
+```
+
+Each round uses only its own catalog. Compare the last round with the first
+and baseline, then inspect adjacent changes, joint wins and `monotone`.
+The panel is shared across rounds. A positive score alone cannot establish
+improvement on every component or sustained learning.
+
 ## Check visual fidelity and required parts
 
 Before scoring, pin the distinct source, baseline and candidate file hashes,
@@ -960,6 +1001,42 @@ line commands without changing the ordered paint indices. A pixel or
 channel mismatch on any variant restores the entire family. Keep the
 original receipts and compare both arms with the same compaction pass.
 The new files have their own hashes.
+
+## Edit a visible instance
+
+Use `xscientist.research_scene_graph` when the same paint path crosses
+object boundaries. Supply the semantic SVG, native boolean masks keyed by
+view ID, and a versioned RGBA renderer. Keep the source, model and renderer
+identities stable throughout the edit.
+
+```python
+from xscientist.research_scene_graph import (
+    build_scene_graph, lock_scene_edit, apply_scene_edit,
+)
+
+scene = build_scene_graph(
+    svg, masks, segmenter_hash=model_hash, source_hash=photo_hash,
+    render=render, byte_cap=65536,
+)
+# Choose an editable view and pin the scene and operation separately.
+op = lock_scene_edit(scene, view_id, expected_scene_hash=scene_pin, color="#06a4cd")
+edited = apply_scene_edit(
+    scene, op, masks=masks, render=render, expected_edit_hash=edit_pin,
+)
+```
+
+Read the resulting file with `xscientist research methods svg-inspect --scene
+--file scene.svg --json`. The graph records visible layers above the
+background and ambiguous mask overlaps. Overlaps and unassigned competing
+views are protected. When the budget is tight, a layer can cover only part
+of the prediction. Inspect `reason`, `mask_pixels`, `exclusive_pixels` and
+`layer_pixels` on the original scene record. A complete predicted mask can
+still miss the real object. Measure precision and coverage on independent
+annotations, counting missed instances in the denominator.
+
+The base render must remain pixel-identical. A recolor verifies the target
+RGBA on the entire layer and unchanged pixels outside it. Use `color=None`
+to make the layer transparent. Hidden background content stays unknown.
 
 ## Bring a video observation into the same study
 

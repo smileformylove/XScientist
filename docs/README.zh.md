@@ -284,6 +284,11 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 ARA 用同图配对的净分差[复查原策略拒绝的资产](RESEARCH_TRIALS.md#reconsider-rejected-assets)，
 在留出集上分别统计真实挽回、误拒和新增损失。需要独立编辑时，
 用实例分割和重渲染[核对每个对象可控制的路径](RESEARCH_TRIALS.md#verify-an-object-edit)。
+
+主研究代理可以[一起设计几何表示和全图字节分配规则](RESEARCH_PROPOSALS.md#allocate-bytes-across-the-whole-drawing)。
+[对象场景图](RESEARCH_TRIALS.md#edit-a-visible-instance)支持独立改色和透明挖空，并记录每个对象的可编辑范围。
+要验证长期进化，先[锁定各轮的反事实收益预测](RESEARCH_TRIALS.md#forecast-the-joint-benefit-of-reuse)，
+再用同一组未参与学习的照片逐轮比较基线和各候选的交付结果。
 命名、可编辑面积和实际越界率应分别报告。
 
 ### 对照实验的结构化判断

@@ -747,3 +747,47 @@ that margin with the size-adjusted comparison while preserving semantic
 vetoes. Inspect `objects` by role and `lost_consensus`. Keep an independent
 reviewer or withheld annotations outside deployment and report disagreements
 even when the gate accepts a smaller file.
+
+## Allocate bytes across the whole drawing
+
+When a drawing is already full, let the investigator propose geometry and
+a rule for what to remove. Supply development diagnostics and a chronological
+list of earlier joint programs (initially `[]`). Keep the evaluation panel
+out of both files.
+
+```bash
+xscientist research methods representation-propose --allocate --model "$MODEL" \
+  --brief "Recover fine boundaries by replacing low-value paths" \
+  --failures failures.json --prior programs.json --json > design.json
+# Record design_hash separately before measuring alternatives.
+xscientist research methods vector-allocate --design design.json \
+  --design-hash "$DESIGN_HASH" --groups groups.json --budget 48000 --json
+```
+
+In Python, `invent_vector_design` in `xscientist.research_vector_design`
+uses the same arguments as `invent_representation`. Append the returned
+`program` to the history. Both the tiling and the utility formula must change.
+The bounded expression scores a whole path variant. The solver handles
+its cost. The model also sets the usable fraction of the drawing budget
+between 0.05 and 1.
+
+The host generates candidates with `execute_representation` on the design's
+`geometry`. Measure old paths as well as new detail. For example, compare
+error before and after omitting a path while retaining later paints.
+Reserve background, metadata and editing overhead first. Pass the remaining
+bytes and an ordered array of groups to `execute_allocation` in
+`xscientist.research_vector_allocation`, with the design's `allocation`
+and the independently saved `expected_allocation_hash`.
+
+Each group contains 1–32 mutually exclusive variants. Each variant records
+`bytes` (positive integer), `gain` (estimated RGB squared error saved over
+omission), `area` in pixels, and eight values in [0, 1]. Use `error` for
+local RGB RMSE divided by 255, `edge` and `focus` for boundary and attention
+strengths, `x` and `y` for position, `hidden` for occlusion, `detail` for
+new residual detail and `fidelity` for shape agreement.
+
+Each `selected` index is zero-based within its group. A value of -1 drops
+that group. Pin the actual path data and paint order alongside the table.
+Overlapping paths can interact, and the solver can use an approximation.
+Render and score the assembled SVG again, including the final byte count
+and independent checks of object retention.

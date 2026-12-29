@@ -59,6 +59,11 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_object_edit.py",
     "xscientist/research_object_compaction.py",
     "xscientist/research_object_measurement.py",
+    "xscientist/research_scene_graph.py",
+    "xscientist/research_vector_design.py",
+    "xscientist/research_vector_allocation.py",
+    "xscientist/research_counterfactual_reuse.py",
+    "xscientist/research_counterfactual_trajectory.py",
     "xscientist/research_visual_consensus.py",
     "xscientist/research_semantic_svg.py",
     "xscientist/research_svg_compaction.py",
@@ -466,6 +471,15 @@ from xscientist.research_semantic_svg import encode_semantic_svg, read_semantic_
 from xscientist.research_svg_compaction import compact_semantic_svg
 from xscientist.research_object_compaction import compact_object_variants
 from xscientist.research_object_measurement import object_reference_hash, measure_object_edit
+from xscientist.research_scene_graph import (
+    build_scene_graph, read_scene_svg, lock_scene_edit, apply_scene_edit,
+)
+from xscientist.research_vector_design import invent_vector_design, lock_vector_design
+from xscientist.research_vector_allocation import invent_allocation, lock_allocation, execute_allocation
+from xscientist.research_counterfactual_reuse import lock_counterfactual_reuse, audit_counterfactual_reuse
+from xscientist.research_counterfactual_trajectory import (
+    lock_counterfactual_trajectory, evaluate_counterfactual_trajectory,
+)
 from xscientist.research_continual_search import start_continual_search, advance_continual_search
 from xscientist.research_micro_repair import run_micro_repair
 from xscientist.research_reuse_evolution import compare_reuse_evolution
@@ -498,6 +512,10 @@ assert all(callable(x) for x in (
     build_object_scene, read_object_svg, lock_object_edit, apply_object_edit,
     compact_object_variants,
     object_reference_hash, measure_object_edit,
+    build_scene_graph, read_scene_svg, lock_scene_edit, apply_scene_edit,
+    invent_vector_design, lock_vector_design, invent_allocation, lock_allocation, execute_allocation,
+    lock_counterfactual_reuse, audit_counterfactual_reuse,
+    lock_counterfactual_trajectory, evaluate_counterfactual_trajectory,
     lock_net_trajectory, evaluate_net_trajectory, lock_visual_consensus, evaluate_visual_consensus,
     consensus_objects, encode_semantic_svg, read_semantic_svg, compact_semantic_svg,
     float32_boundary_detector, summarize_semantic_failures, audit_transfer_guard,

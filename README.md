@@ -711,6 +711,12 @@ to test whether revisiting rejected assets helps. For editable artwork,
 [verify object edits](docs/RESEARCH_TRIALS.md#verify-an-object-edit) by rendering
 the changed SVG and measuring which pixels moved.
 
+The investigator can also [design geometry and allocate bytes together](docs/RESEARCH_PROPOSALS.md#allocate-bytes-across-the-whole-drawing).
+Measure [independently editable layers](docs/RESEARCH_TRIALS.md#edit-a-visible-instance)
+against a separate mask. To test whether experience improves delivery,
+[freeze counterfactual forecasts](docs/RESEARCH_TRIALS.md#forecast-the-joint-benefit-of-reuse)
+and replay every checkpoint on the same unseen photos.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or
