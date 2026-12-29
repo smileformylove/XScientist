@@ -109,6 +109,52 @@ def add_validation_commands(commands):
         )
         command.set_defaults(validation_handler=_net)
 
+    increment = commands.add_parser(
+        "increment-lock",
+        help="Forecast paired net gains and reconsider rejected assets.",
+    )
+    increment.add_argument(
+        "--snapshot", required=True, help="Full reuse-lock --explain result."
+    )
+    increment.add_argument(
+        "--protocol-hash", required=True, help="Trusted reuse protocol hash."
+    )
+    increment.add_argument(
+        "--examples", required=True, help="Paired development outcomes."
+    )
+    increment.add_argument(
+        "--tasks", required=True, help="Unscored evaluation profiles."
+    )
+    compare = commands.add_parser(
+        "increment-audit", help="Audit recovered gains and newly introduced losses."
+    )
+    compare.add_argument("--plan", required=True, help="Full increment-lock result.")
+    compare.add_argument(
+        "--plan-hash", required=True, help="Trusted hash from increment-lock."
+    )
+    compare.add_argument(
+        "--holdouts", required=True, help="Paired outcomes in task order."
+    )
+    for cmd in (increment, compare):
+        cmd.add_argument(
+            "--objective", required=True, help="Frozen net objective JSON."
+        )
+        cmd.set_defaults(validation_handler=_increment)
+
+    geometry = commands.add_parser(
+        "representation-propose", help="Ask a model for a new polygon dictionary."
+    )
+    geometry.add_argument("--model", required=True)
+    geometry.add_argument("--attempts", type=int, default=3)
+    geometry.add_argument(
+        "--brief", required=True, help="Objective and available resources."
+    )
+    geometry.add_argument(
+        "--failures", required=True, help="JSON development diagnostics."
+    )
+    geometry.add_argument("--prior", help="JSON list of earlier program dictionaries.")
+    geometry.set_defaults(validation_handler=_geometry)
+
     svg = commands.add_parser(
         "svg-inspect",
         help="Read named regions in a standalone research SVG without a detector.",
@@ -116,7 +162,13 @@ def add_validation_commands(commands):
     svg.add_argument(
         "--file", required=True, help="Canonical semantic SVG produced by the host."
     )
-    svg.add_argument(
+    inspection = svg.add_mutually_exclusive_group()
+    inspection.add_argument(
+        "--objects",
+        action="store_true",
+        help="Read exclusive path indices and hidden flags.",
+    )
+    inspection.add_argument(
         "--compact",
         action="store_true",
         help="Include equivalent shorter path code in the JSON response.",
@@ -155,7 +207,55 @@ def add_validation_commands(commands):
             required=True,
             help="Local SSDLite320 MobileNet V3 COCO V1 checkpoint, verified before loading.",
         )
-    return reuse, growth, audit, net_lock, net_audit, svg, lock, evaluate
+    return (
+        reuse,
+        growth,
+        audit,
+        net_lock,
+        net_audit,
+        increment,
+        compare,
+        geometry,
+        svg,
+        lock,
+        evaluate,
+    )
+
+
+def _geometry(args, read):
+    from .research_image_representation import invent_representation
+    from .research_proposal_agent import proposal_responder
+
+    return invent_representation(
+        brief=args.brief,
+        failures=read(args.failures, "development diagnostics"),
+        prior=read(args.prior, "prior programs") if args.prior else [],
+        respond=proposal_responder(args.model),
+        attempts=args.attempts,
+    )
+
+
+def _increment(args, read):
+    from .research_incremental_reuse import (
+        audit_incremental_reuse,
+        lock_incremental_reuse,
+    )
+
+    obj = read(args.objective, "net objective")
+    if args.method_command == "increment-lock":
+        return lock_incremental_reuse(
+            obj,
+            read(args.snapshot, "reuse snapshot"),
+            expected_hash=args.protocol_hash,
+            examples=read(args.examples, "development outcomes"),
+            tasks=read(args.tasks, "unseen task profiles"),
+        )
+    return audit_incremental_reuse(
+        obj,
+        read(args.plan, "incremental reuse plan"),
+        expected_plan_hash=args.plan_hash,
+        holdouts=read(args.holdouts, "paired holdout outcomes"),
+    )
 
 
 def _svg_inspect(args, read):
@@ -170,7 +270,12 @@ def _svg_inspect(args, read):
         svg = data.decode("ascii")
     except (OSError, ValueError):
         raise ResearchGitError("invalid semantic SVG file") from None
-    result = read_semantic_svg(svg)
+    if args.objects:
+        from .research_object_edit import read_object_svg
+
+        result = read_object_svg(svg)
+    else:
+        result = read_semantic_svg(svg)
     result["sha256"] = hashlib.sha256(data).hexdigest()
     if args.compact:
         from .research_svg_compaction import compact_semantic_svg

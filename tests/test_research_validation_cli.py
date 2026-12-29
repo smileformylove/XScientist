@@ -311,3 +311,83 @@ def test_semantic_and_joint_review_require_independent_pins(run, tmp_path, monke
         manifest, {name: images[name] for name in ("source", "baseline", "candidate")}
     )
     assert run(*flags, code=3)["decision"] == "needs_evidence"
+
+
+def test_increment_routes_are_frozen_and_audited_from_cli(run, tmp_path):
+    from tests.test_research_incremental_reuse import _prepare, _row
+    from xscientist.research_incremental_reuse import lock_incremental_reuse
+
+    examples = [_row(i, i // 6, 0.2 if i < 6 else -5) for i in range(12)]
+    ctx = _prepare(tmp_path, examples, [_task(20), _task(21)])
+    obj = _file(tmp_path / "objective.json", ctx["obj"])
+    args = [
+        "increment-lock",
+        "--objective",
+        obj,
+        "--tasks",
+        _file(tmp_path / "tasks.json", ctx["tasks"]),
+        "--snapshot",
+        _file(tmp_path / "snapshot.json", ctx["snapshot"]),
+        "--examples",
+        _file(tmp_path / "outcomes.json", examples),
+        "--protocol-hash",
+        ctx["expected_hash"],
+    ]
+    plan = run(*args)
+    assert plan == lock_incremental_reuse(**ctx)
+    run(*args[:-1], digest("other"), code=2)
+    audit = [
+        "increment-audit",
+        "--objective",
+        obj,
+        "--plan",
+        _file(tmp_path / "plan.json", plan),
+        "--holdouts",
+        _file(tmp_path / "holdouts.json", [_row(20, 0, 1), _row(21, 0, -1)]),
+        "--plan-hash",
+        plan["plan_hash"],
+    ]
+    report = run(*audit)
+    assert report["routing"]["introduced_harm"] == report["routing"]["recovered"] == 1
+    run(*audit[:-1], digest("wrong plan"), code=2)
+
+
+def test_invent_geometry_from_failure_file(run, tmp_path, monkeypatch):
+    from tests.test_research_image_representation import _program
+    from xscientist import research_proposal_agent
+
+    def respond(system, request, format):
+        assert request["failures"] == {"miss": 3}
+        assert request["prior"] == []
+        assert format["json_schema"]["strict"]
+        return json.dumps(
+            dict(result=dict(hypothesis="Improve edges", program=_program()))
+        )
+
+    monkeypatch.setattr(
+        research_proposal_agent, "proposal_responder", lambda m: respond
+    )
+    result = run(
+        "representation-propose",
+        "--model",
+        "stub",
+        "--brief",
+        "Fit residuals",
+        "--failures",
+        _file(tmp_path / "failure.json", {"miss": 3}),
+    )
+    assert result["program"] == _program()
+    assert not result["scientific_promotion_allowed"]
+
+
+def test_read_hidden_object_ownership(run, tmp_path):
+    f = tmp_path / "scene.svg"
+    f.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="6" height="8" fill-rule="evenodd">'
+        '<title>lamp</title><view id="lamp-1" viewBox="0 0 6 8" data-paths="0"/>'
+        '<path fill="none" d="M0 0H6V8H0Z"/></svg>'
+    )
+    info = run("svg-inspect", "--file", str(f), "--objects")
+    assert info["objects"][0]["paths"] == [0]
+    assert info["objects"][0]["hidden"] is True
+    run("svg-inspect", "--file", str(f), code=2)
