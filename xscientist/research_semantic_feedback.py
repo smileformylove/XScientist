@@ -150,6 +150,10 @@ def _verify_report(source, report, protocols):
         target = spec["targets"][i] if spec is not None else None
         if target is not None:
             _require(all(row[k] == target[k] for k in ("part", "label")))
+            # Identical bytes under the same detector and anchors are a tie.
+            # Equal aggregate match counts can conceal a subject swap.
+            if spec["baseline_hash"] == spec["candidate_hash"]:
+                _require(row["baseline"] == row["candidate"])
         for role in _ROLES:
             _check_hit(row, role, spec, target)
             hit = row[role]

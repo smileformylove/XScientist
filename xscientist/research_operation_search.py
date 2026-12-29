@@ -55,7 +55,7 @@ def _format(contract):
     }
 
 
-def _propose(request, respond, attempts, seen, entry):
+def _propose(request, respond, attempts, seen, entry, feasible):
     grammar = _format(request["contract"])
     for attempt in range(1, attempts + 1):
         request["attempt"] = attempt
@@ -66,9 +66,20 @@ def _propose(request, respond, attempts, seen, entry):
             hypothesis = proposal["hypothesis"].strip()
             if not 1 <= len(hypothesis) <= 1024:
                 raise ResearchGitError("expected 1 to 1024 characters of hypothesis")
+            hypothesis.encode("utf-8")
             plan = validate_operation_graph(proposal["graph"], **request["contract"])
             if plan["graph_hash"] in seen:
                 raise ResearchGitError("duplicate operation graph")
+            if feasible is not None:
+                try:
+                    accepted = feasible(deepcopy(plan))
+                except Exception:
+                    raise RuntimeError("preflight failed") from None
+                if accepted is not True:
+                    raise ResearchGitError(
+                        "Host preflight rejected this graph. Check output domains "
+                        "and propose a nontrivial mechanism distinct from the control."
+                    )
             entry.update(plan=plan, hypothesis=hypothesis)
             seen.add(plan["graph_hash"])
             return plan
@@ -129,6 +140,7 @@ def run_visual_operation_search(
     direction="maximize",
     metric="score",
     min_gain=0.0,
+    feasible=None,
 ):
     """Propose and execute at most one validated graph per round.
 
@@ -136,6 +148,8 @@ def run_visual_operation_search(
     keys, each mapping to score, protocol and report from the visual evaluator.
     respond(system, request, schema) returns strict JSON text, as provided by
     proposal_responder. The brief must exclude private or holdout information.
+    An optional, side-effect-free feasible(plan) can reject proposals on fixed
+    probes before dispatch. It must not access scores or held-out inputs.
     """
     contract = _contract(inputs, arities, outputs, max_nodes)
     if not (
@@ -155,6 +169,7 @@ def run_visual_operation_search(
         and min_gain >= 0
         and callable(respond)
         and callable(evaluate)
+        and (feasible is None or callable(feasible))
     ):
         raise ResearchGitError("invalid visual search settings or cohort")
     settings = dict(
@@ -166,11 +181,18 @@ def run_visual_operation_search(
         rounds=rounds,
         attempts=attempts,
     )
+    try:
+        brief.encode("utf-8")
+    except UnicodeError:
+        raise ResearchGitError("invalid visual search brief") from None
+    if feasible is not None:
+        settings["preflight"] = True
     controls = controls.copy()
     sign = 1 if direction == "maximize" else -1
     seen, trace = set(), []
     incumbent = previous = reference = None
     protected = set()
+    observed = {}
     best = Fraction(0)
     spent = completed = 0
     status = "completed"
@@ -189,7 +211,7 @@ def run_visual_operation_search(
         entry = dict(round=step, dispatches=[], plan=None, diagnosis=None)
         trace.append(entry)
         try:
-            plan = _propose(request, respond, attempts, seen, entry)
+            plan = _propose(request, respond, attempts, seen, entry, feasible)
         except Exception:
             status = "proposal_failed"
             break
@@ -206,6 +228,11 @@ def run_visual_operation_search(
             scores, semantics, pin, matches = _measure(receipts, controls)
             if reference is not None and reference != pin:
                 raise ResearchGitError("changed reference measurements")
+            for source, item in receipts.items():
+                key = (source, item["protocol"]["spec"]["candidate_hash"])
+                hits = digest([row["candidate"] for row in item["report"]["rows"]])
+                if observed.setdefault(key, hits) != hits:
+                    raise ResearchGitError("same candidate changed detection evidence")
             reference = pin
             entry["measurement_hash"] = digest(receipts)
         except (

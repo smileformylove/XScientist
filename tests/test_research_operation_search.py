@@ -185,3 +185,38 @@ def test_reject_relabelled_or_corrupt_evidence(tmp_path):
     assert _search(replaced)["status"] == "invalid_measurement"
     trial[key]["report"]["decision"] = "reject"
     assert _search(trial)["status"] == "invalid_measurement"
+
+
+def test_preflight_refuses_inert_graph_and_repairs_encoding(tmp_path):
+    calls = []
+    bad = json.loads(_wire())
+    bad["result"]["hypothesis"] = chr(0xD800)
+    replies = iter([json.dumps(bad), _wire(), _wire("neg")])
+
+    def probe(plan):
+        op = plan["graph"]["nodes"][0]["op"]
+        calls.append(op)
+        plan.clear()
+        return op == "neg"
+
+    trial = _receipt(tmp_path, 11)
+    result = _search(trial, feasible=probe, respond=lambda *_: next(replies))
+    assert result["spent"] == result["completed"] == 1
+    assert calls == ["abs", "neg"]
+    assert result["trace"][0]["plan"]["graph"]["nodes"][0]["op"] == "neg"
+    assert _search(trial, feasible=lambda _: False)["spent"] == 0
+    with pytest.raises(RuntimeError):
+        _search(trial, brief=chr(0xDC00))
+
+
+def test_same_candidate_cannot_change_its_observed_matches(tmp_path):
+    trial = _receipt(tmp_path, 11)
+    changed = _receipt(tmp_path, 12, candidate=3)
+    r = next(iter(changed.values()))
+    r["protocol"]["spec"]["candidate_hash"] = next(iter(trial.values()))["protocol"][
+        "spec"
+    ]["candidate_hash"]
+    for obj, key in [(r["protocol"], "protocol_hash"), (r["report"], "report_hash")]:
+        obj[key] = digest({k: v for k, v in obj.items() if k != key})
+        r["report"]["protocol_hash"] = r["protocol"]["protocol_hash"]
+    assert _search(trial, changed)["status"] == "invalid_measurement"
