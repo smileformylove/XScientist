@@ -455,3 +455,99 @@ retention with [visual review](RESEARCH_TRIALS.md#check-visual-fidelity-and-requ
 and freeze [asset replacements](RESEARCH_TRIALS.md#measure-each-assets-contribution)
 before scoring new tasks. Only the trusted host callback runs experiments.
 Generated proposals cannot update the catalog or promote a scientific claim.
+## Continue invention across development batches
+
+Use `start_continual_search` and `advance_continual_search` to let the
+coordinator invent one program per fresh development batch. Every existing
+program is remeasured on the new sources before the coordinator proposes
+a change. The prompt includes gains, average downside, localization,
+confidence and coverage by public group, along with the last three
+experiments' diagnoses. It omits image identifiers, paths, target labels
+and individual receipts. Groups with only one source are omitted.
+
+```python
+from xscientist.research_continual_search import (
+    start_continual_search, advance_continual_search,
+)
+
+# seed is a validated program. Pin this checkpoint outside the working copy.
+state = start_continual_search(
+    seeds=[seed], brief=brief, inputs=seed["inputs"], outputs=seed["outputs"],
+    arities=seed["arities"], max_nodes=seed["max_nodes"],
+    program_steps=seed["max_steps"], batches=4, metric="rgb_psnr_db",
+)
+pin = state["state_hash"]
+
+for controls, groups, evaluate in development_batches:
+    state = advance_continual_search(
+        state, expected_state_hash=pin, controls=controls, groups=groups,
+        evaluate=evaluate, respond=respond,
+    )
+    pin = state["state_hash"]
+    # Persist this checkpoint and pin before starting another batch.
+    if state["status"] != "completed":
+        break
+    candidate = state["catalog"][-1]
+    evidence = state["trace"][-1]
+```
+
+Supply a fresh dictionary of source hashes to control scores on each call.
+Optional `groups` uses the same keys and public bucket names. The responder
+and evaluator have the same signatures as in visual operation search.
+The host must keep the detector, thresholds, operators, baseline
+implementation and scoring rule fixed. Identical renders of the same
+source must have the same score and detections. The host is responsible
+for authenticating receipts, withholding evaluation inputs, and checking
+source independence beyond file hashes.
+
+`spent` counts whole-cohort evaluations, including replays and failed
+callbacks. With one seed and four successful batches the budget is
+2 + 3 + 4 + 5 = 14 evaluations. At most 32 programs fit in a search
+including its seeds. Canonical schedules prevent repeats under renamed
+nodes or equivalent stage splitting. To reject equivalent behavior on
+host probes, pin `preflight=True` at creation and supply `feasible` on
+each advance. A failed batch stops the search. The returned trace
+retains dispatch and receipt hashes and the previous checkpoint hash.
+
+The catalog records every successfully measured proposal for future
+retesting, including failures. The trace's `selected` is the best eligible
+program on that batch or `None` for the control. Re-evaluate later additions
+on earlier development batches before comparing the full catalog.
+Freeze any transfer policies separately before measuring holdout outcomes.
+
+## Fall back to a trusted render
+
+When the original photo is available at inference, freeze a known good render
+before running a new method. Give the verifier the input photo and two RGB
+renders. No human labels or precomputed quality scores enter this decision.
+
+```python
+from xscientist.research_visual_fallback import (
+    lock_visual_fallback, evaluate_visual_fallback,
+)
+
+policy = lock_visual_fallback(
+    source_hash=pin(source), baseline_hash=pin(baseline), detector=detector,
+    min_gain_db=0.0, min_confidence=0.5, min_iou=0.35,
+)
+trusted = policy["protocol_hash"]  # Save separately before the trial.
+# Render the selected asset, optionally accepting an independently verified edit.
+paths = dict(source=source, baseline=baseline, candidate=candidate)
+decision = evaluate_visual_fallback(
+    policy, paths, detector=detector, expected_protocol_hash=trusted,
+    candidate_hash=pin(candidate),
+)
+chosen = paths[decision["selected"]]
+```
+
+Use string paths and the SHA-256 helper above. The candidate must strictly
+exceed the locked PSNR margin and retain all source-anchored matches of
+the baseline. An exact source copy, a tie, or more than 32 source anchors
+retains the baseline. With no high-confidence source anchor, `pixel_only`
+records the absence of a semantic check. Invalid pins and invalid detector
+output abort verification. The caller retains both versioned artifacts,
+verifies rendering and checks `selected_hash` when consuming the choice.
+
+Report pre-fallback and deployed results separately, including the cost
+of computing the baseline. An observable reconstruction score can support
+this deployment decision. Never substitute a withheld test label.
