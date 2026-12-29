@@ -62,6 +62,7 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_scene_graph.py",
     "xscientist/research_vector_design.py",
     "xscientist/research_vector_allocation.py",
+    "xscientist/research_vector_measurement.py",
     "xscientist/research_counterfactual_reuse.py",
     "xscientist/research_counterfactual_trajectory.py",
     "xscientist/research_visual_consensus.py",
@@ -475,6 +476,7 @@ from xscientist.research_scene_graph import (
     build_scene_graph, read_scene_svg, lock_scene_edit, apply_scene_edit,
 )
 from xscientist.research_vector_design import invent_vector_design, lock_vector_design
+from xscientist.research_vector_measurement import measure_vector_paths
 from xscientist.research_vector_allocation import invent_allocation, lock_allocation, execute_allocation
 from xscientist.research_counterfactual_reuse import lock_counterfactual_reuse, audit_counterfactual_reuse
 from xscientist.research_counterfactual_trajectory import (
@@ -514,6 +516,7 @@ assert all(callable(x) for x in (
     object_reference_hash, measure_object_edit,
     build_scene_graph, read_scene_svg, lock_scene_edit, apply_scene_edit,
     invent_vector_design, lock_vector_design, invent_allocation, lock_allocation, execute_allocation,
+    measure_vector_paths,
     lock_counterfactual_reuse, audit_counterfactual_reuse,
     lock_counterfactual_trajectory, evaluate_counterfactual_trajectory,
     lock_net_trajectory, evaluate_net_trajectory, lock_visual_consensus, evaluate_visual_consensus,

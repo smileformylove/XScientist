@@ -779,6 +779,33 @@ bytes and an ordered array of groups to `execute_allocation` in
 `xscientist.research_vector_allocation`, with the design's `allocation`
 and the independently saved `expected_allocation_hash`.
 
+With a solid background and source-over paints, the host can compute
+these groups directly from rasterized coverage. Supply the RGB8 source
+and complete draft. For each color path, pass its serialized byte cost,
+RGB bytes, sorted unique flat pixel indices and corresponding nonzero
+opacity values as shown below. The two arrays are one-dimensional.
+
+```python
+import numpy as np
+from xscientist.research_vector_measurement import measure_vector_paths
+
+def footprint(alpha8, rgb, cost):
+    indices = np.flatnonzero(alpha8)
+    return dict(bytes=cost, rgb=list(map(int, rgb)), indices=indices,
+                opacity=alpha8.ravel()[indices] / 255.0)
+
+groups = measure_vector_paths(
+    source=photo_rgb, draft=draft_rgb, background=[245, 245, 245],
+    paths=existing_in_paint_order, details=proposed_overlays,
+)
+```
+
+The output has one group per existing path followed by one per new detail.
+Each deletion accounts for occlusion by later paths. Each addition is
+measured independently on the draft. Two individually expendable paints
+can jointly hide a large error. Always rerender after dropping paths.
+The limit is 8,192 groups and 4,194,304 nonzero samples in total.
+
 Each group contains 1–32 mutually exclusive variants. Each variant records
 `bytes` (positive integer), `gain` (estimated RGB squared error saved over
 omission), `area` in pixels, and eight values in [0, 1]. Use `error` for
