@@ -2456,6 +2456,8 @@ def main(
 
             result = run_method_command(args)
             _print_json(result)
+            if args.method_command == "visual-evaluate":
+                return 0 if result["decision"] == "candidate_for_review" else 3
             return 3 if result.get("needs_review") else 0
 
         if args.command == "skill":

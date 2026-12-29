@@ -69,6 +69,22 @@ def add_method_commands(subparsers):
     effects.add_argument("--protocol", required=True)
     effects.add_argument("--protocol-hash", required=True)
     effects.add_argument("--scores", required=True)
+    visual_lock = commands.add_parser(
+        "visual-lock",
+        help="Pin render identities, required parts and edit constraints.",
+    )
+    visual_lock.add_argument("--spec", required=True)
+    visual = commands.add_parser(
+        "visual-evaluate",
+        help="Check object retention, edit locality and RGB fidelity.",
+    )
+    visual.add_argument("--protocol", required=True)
+    visual.add_argument("--protocol-hash", required=True)
+    evidence = visual.add_mutually_exclusive_group(required=True)
+    evidence.add_argument("--observations", help="Trusted JSON visual measurements.")
+    evidence.add_argument(
+        "--images", help="JSON manifest of local images and part checks."
+    )
     rank = commands.add_parser(
         "rank", help="Rank a closed catalog using committed evidence."
     )
@@ -128,7 +144,18 @@ def add_method_commands(subparsers):
     cite.add_argument("--confirmation-hash")
     for cmd in (rank, trial, cite):
         cmd.add_argument("--repo", default=".")
-    for cmd in (rank, trial, cite, profile, lock, check, contribution, effects):
+    for cmd in (
+        rank,
+        trial,
+        cite,
+        profile,
+        lock,
+        check,
+        contribution,
+        effects,
+        visual_lock,
+        visual,
+    ):
         cmd.add_argument(
             "--json", action="store_true", help="JSON is the default output."
         )
@@ -174,6 +201,26 @@ def run_method_command(args):
         return evaluate_asset_contribution(
             _read_pairs(args.protocol, "asset contribution protocol"),
             _read_pairs(args.scores, "asset scores"),
+            expected_protocol_hash=args.protocol_hash,
+        )
+    if args.method_command == "visual-lock":
+        from .research_visual_review import lock_visual_review
+
+        return lock_visual_review(_read_pairs(args.spec, "visual review criteria"))
+    if args.method_command == "visual-evaluate":
+        from .research_visual_measurement import measure_visual_review
+        from .research_visual_review import evaluate_visual_review
+
+        protocol = _read_pairs(args.protocol, "visual review protocol")
+        if args.images is not None:
+            return measure_visual_review(
+                protocol,
+                _read_pairs(args.images, "visual image manifest"),
+                expected_protocol_hash=args.protocol_hash,
+            )
+        return evaluate_visual_review(
+            protocol,
+            _read_pairs(args.observations, "visual observations"),
             expected_protocol_hash=args.protocol_hash,
         )
     if args.method_command == "profile":
