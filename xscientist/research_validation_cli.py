@@ -109,6 +109,20 @@ def add_validation_commands(commands):
         )
         command.set_defaults(validation_handler=_net)
 
+    svg = commands.add_parser(
+        "svg-inspect",
+        help="Read named regions in a standalone research SVG without a detector.",
+    )
+    svg.add_argument(
+        "--file", required=True, help="Canonical semantic SVG produced by the host."
+    )
+    svg.add_argument(
+        "--compact",
+        action="store_true",
+        help="Include equivalent shorter path code in the JSON response.",
+    )
+    svg.set_defaults(validation_handler=_svg_inspect)
+
     lock = commands.add_parser(
         "semantic-lock",
         help="Pin a local detector, image identities and target labels.",
@@ -141,7 +155,34 @@ def add_validation_commands(commands):
             required=True,
             help="Local SSDLite320 MobileNet V3 COCO V1 checkpoint, verified before loading.",
         )
-    return reuse, growth, audit, net_lock, net_audit, lock, evaluate
+    return reuse, growth, audit, net_lock, net_audit, svg, lock, evaluate
+
+
+def _svg_inspect(args, read):
+    import hashlib
+
+    from ai_scientist.utils.safe_files import read_bounded_regular_file
+
+    from .research_semantic_svg import read_semantic_svg
+
+    try:
+        data = read_bounded_regular_file(args.file, maximum=2**20, label="semantic SVG")
+        svg = data.decode("ascii")
+    except (OSError, ValueError):
+        raise ResearchGitError("invalid semantic SVG file") from None
+    result = read_semantic_svg(svg)
+    result["sha256"] = hashlib.sha256(data).hexdigest()
+    if args.compact:
+        from .research_svg_compaction import compact_semantic_svg
+
+        code = compact_semantic_svg(svg)
+        result["compact"] = dict(
+            svg=code,
+            bytes=len(code),
+            saved=len(data) - len(code),
+            sha256=hashlib.sha256(code.encode("ascii")).hexdigest(),
+        )
+    return result
 
 
 def _net(args, read):

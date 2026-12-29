@@ -78,3 +78,31 @@ def test_unexpected_svg(fragment):
 def test_reject_changed_summary(a, b):
     with pytest.raises(ResearchGitError):
         read_semantic_svg(code([A, B]).replace(a, b))
+
+
+def test_read_regions_and_shorter_code_through_cli(tmp_path, capsys):
+    import hashlib
+    import json
+    from xscientist.research_cli import main
+
+    path = tmp_path / "code.svg"
+    src = code([A], svg=DRAW.replace("M0 0H10V10H0Z", "M5 5 6 5 6 8 5 8Z"))
+    path.write_bytes(src.encode("ascii"))
+    args = ["methods", "svg-inspect", "--file", str(path), "--json"]
+    assert main(args) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary == dict(
+        read_semantic_svg(src), sha256=hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+    assert main(args + ["--compact"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    short = result.pop("compact")
+    assert summary == result
+    assert 0 < short["saved"] == len(src) - len(short["svg"])
+    assert short["bytes"] == len(short["svg"])
+    assert short["sha256"] == hashlib.sha256(short["svg"].encode("ascii")).hexdigest()
+    assert read_semantic_svg(short["svg"])["objects"] == summary["objects"]
+    assert path.read_text() == src
+    path.write_bytes(b"\xff")
+    assert main(args) == 2
+    assert "invalid semantic SVG" in capsys.readouterr().err

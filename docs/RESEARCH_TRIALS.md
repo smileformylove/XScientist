@@ -824,6 +824,22 @@ assert decoded["objects"][0]["view_id"] == "green_rectangle-1"
 assert decoded["objects"][0]["box"] == [3, 2, 16, 18]
 ```
 
+Read the dimensions, exclusive object bounds, view IDs and SHA-256 directly
+from a generated file with no detector or source photo. Add `--compact` to
+return the rewritten document under `compact.svg` and the number of saved
+bytes under `compact.saved`. The input file stays intact.
+
+```bash
+xscientist research methods svg-inspect --file drawing.svg --compact --json
+```
+
+The Python equivalent, `compact_semantic_svg` in
+`xscientist.research_svg_compaction`, chooses short integer line commands
+while keeping vertices, paint order and semantic views. Verify the rendered
+pixels and parsed views against the original before taking credit for file
+savings. Report optional postprocessing separately if it was introduced
+after freezing the experiment.
+
 The encoder accepts the host's narrow path dialect and optional rectangular
 repair layer. It strips temporary path IDs and shortens exact colors. Supply
 at most 32 objects. Each label contains up to 48 lowercase ASCII letters,
