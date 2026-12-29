@@ -99,7 +99,11 @@ def _box(box, size=(2**53 - 1, 2**53 - 1)):
 
 
 def lock_visual_semantics(spec, *, detector):
-    """Pin three image identities, detector identity and required object anchors."""
+    """Pin the images, detector and anchors.
+
+    Boxed targets require both renders to match the supplied box as well as
+    the source detection. Re-lock older boxed plans before recomputing them.
+    """
     _fields(spec, *_IMAGES, "targets", "min_confidence", "min_iou")
     targets = spec["targets"]
     identity = getattr(detector, "detector_hash", None)
@@ -123,8 +127,10 @@ def lock_visual_semantics(spec, *, detector):
             raise ResearchGitError("invalid semantic label")
     if not _distinct([t["part"] for t in targets], _NAME):
         raise ResearchGitError("expected distinct semantic part identities")
+    # A boxed plan must not share its hash with the former source-only rule.
+    version = "v2" if any("box" in t for t in targets) else "v1"
     plan = dict(
-        protocol_kind="xscientist.visual-semantics-protocol.v1",
+        protocol_kind=f"xscientist.visual-semantics-protocol.{version}",
         spec=deepcopy(spec),
         detector_hash=identity,
     )
@@ -156,8 +162,8 @@ def _detect(detector, image):
     return deepcopy(rows)
 
 
-def _match(spec, detections, label, anchor):
-    same = [row for row in detections if row["label"] == label]
+def _match(spec, detections, target, source_box):
+    same = [row for row in detections if row["label"] == target["label"]]
     if not same:
         return {"status": "undetected"}
     strong = [row for row in same if row["confidence"] >= spec["min_confidence"]]
@@ -166,23 +172,32 @@ def _match(spec, detections, label, anchor):
             "status": "low_confidence",
             "confidence": max(row["confidence"] for row in same),
         }
-    eligible = [
-        row
-        for row in strong
-        if anchor is None or _iou(anchor, row["box"]) >= spec["min_iou"]
-    ]
+    target_box = target.get("box")
+
+    def aligned(row):
+        # IoU is not transitive. Filter on both anchors before deciding
+        # whether multiple detections are ambiguous or one can be used.
+        return all(
+            _iou(box, row["box"]) >= spec["min_iou"]
+            for box in (source_box, target_box)
+            if box is not None
+        )
+
+    eligible = [row for row in strong if aligned(row)]
     if len(eligible) > 1 or not eligible and len(strong) > 1:
         return {"status": "ambiguous"}
-    if not eligible and any(
-        _iou(anchor, row["box"]) >= spec["min_iou"] for row in same
-    ):
+    if not eligible and any(aligned(row) for row in same):
         return {"status": "low_confidence"}
     best = (eligible or strong)[0]
-    return dict(
+    anchor = source_box if source_box is not None else target_box
+    hit = dict(
         **best,
         status="matched" if eligible else "spatial_mismatch",
         iou=_iou(anchor, best["box"]) if anchor is not None else None,
     )
+    if target_box is not None:
+        hit["target_iou"] = _iou(target_box, best["box"])
+    return hit
 
 
 def _matches(spec, detections, anchors=None):
@@ -192,8 +207,8 @@ def _matches(spec, detections, anchors=None):
         if anchors is not None and anchors[i]["status"] != "matched":
             hits.append({"status": "unanchored"})
             continue
-        anchor = anchors[i]["box"] if anchors is not None else target.get("box")
-        hit = _match(spec, detections, target["label"], anchor)
+        source_box = anchors[i]["box"] if anchors is not None else None
+        hit = _match(spec, detections, target, source_box)
         hits.append(hit)
         if hit["status"] == "matched":
             key = (target["label"], *hit["box"])

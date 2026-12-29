@@ -402,8 +402,10 @@ report = vision.evaluate_visual_semantics(
     plan, paths, detector=detector, expected_protocol_hash=pin)
 ```
 
-The source detection anchors both renders. A candidate spatial mismatch
-causes `reject`. Missing, ambiguous or weak detections require more evidence.
+The source detection anchors both renders. With an explicit target box,
+the source must match that box and each render must match both boxes.
+Re-lock older boxed plans to obtain a v2 pin before recomputing. Plans
+without boxes keep v1 behavior. A candidate spatial mismatch causes `reject`. Missing, ambiguous or weak detections require more evidence.
 `matched` confirms class and location for all targets. Check `rows` for
 baseline results. Object identity and editability need separate tests.
 For a combined check, `measure_semantic_review` also takes `review_protocol`

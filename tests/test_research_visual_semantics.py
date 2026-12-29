@@ -35,11 +35,11 @@ def _fixture(tmp_path):
     return spec, images
 
 
-def _detector(*, source=None, candidate=None):
+def _detector(*, source=None, baseline=None, candidate=None):
     def detect(image):
         return (
             [_hit()] if source is None else source,
-            [],
+            [] if baseline is None else baseline,
             [_hit()] if candidate is None else candidate,
         )[image.getpixel((0, 0))[0]]
 
@@ -59,9 +59,71 @@ def test_independent_recognition(tmp_path):
     report = _review(spec, images, _detector(candidate=[_hit(box=[1, 0, 4, 3])]))
     assert report["decision"] == "matched"
     assert report["rows"][0]["candidate"]["iou"] == 0.5
+    assert "target_iou" not in report["rows"][0]["candidate"]
     assert report["candidate_matches"] == 1 and report["baseline_matches"] == 0
     assert report.pop("report_hash") == digest(report)
     assert str(tmp_path) not in json.dumps(report)
+
+
+@pytest.mark.parametrize("target,source", [(LEFT, [1, 0, 4, 3]), ([1, 0, 4, 3], LEFT)])
+def test_renders_must_match_both_target_and_source(tmp_path, target, source):
+    spec, images = _fixture(tmp_path)
+    spec["targets"][0]["box"] = target
+    spec["min_iou"] = 0.5
+    drift = [_hit(box=[2, 0, 5, 3])]
+    detector = _detector(source=[_hit(box=source)], baseline=drift, candidate=drift)
+    report = _review(spec, images, detector)
+    row = report["rows"][0]
+    assert row["source"]["target_iou"] == 0.5
+    for role in ("baseline", "candidate"):
+        assert row[role]["status"] == "spatial_mismatch"
+        assert row[role]["target_iou"] == (0.2 if target == LEFT else 0.5)
+        assert row[role]["iou"] == (0.2 if source == LEFT else 0.5)
+    assert report["decision"] == "reject"
+    assert report["candidate_matches"] == report["baseline_matches"] == 0
+
+
+def test_filter_both_anchors_before_resolving_ambiguity(tmp_path):
+    spec, images = _fixture(tmp_path)
+    spec["targets"][0]["box"] = LEFT
+    drift = _hit(box=[2, 0, 5, 3])
+    detector = _detector(
+        source=[_hit(box=[1, 0, 4, 3])],
+        baseline=[drift, _hit(confidence=0.1)],
+        candidate=[drift, _hit()],
+    )
+    report = _review(spec, images, detector)
+    row = report["rows"][0]
+    assert row["baseline"]["status"] == "low_confidence"
+    assert row["candidate"]["target_iou"] == 1
+    assert report["decision"] == "matched"
+
+
+@pytest.mark.parametrize("source", [[], [_hit(confidence=0.4)], [_hit(box=RIGHT)]])
+def test_unverified_source_cannot_anchor_either_render(tmp_path, source):
+    spec, images = _fixture(tmp_path)
+    spec["targets"][0]["box"] = LEFT
+    report = _review(spec, images, _detector(source=source, baseline=[_hit()]))
+    assert report["decision"] == "needs_evidence"
+    for role in ("baseline", "candidate"):
+        assert report["rows"][0][role]["status"] == "unanchored"
+
+
+def test_dual_anchor_rule_requires_a_new_pin_for_boxed_plans(tmp_path):
+    spec, images = _fixture(tmp_path)
+    detector = _detector()
+    original = lock_visual_semantics(spec, detector=detector)
+    assert original["protocol_kind"] == "xscientist.visual-semantics-protocol.v1"
+    spec["targets"][0]["box"] = LEFT
+    boxed = lock_visual_semantics(spec, detector=detector)
+    old = dict(boxed, protocol_kind=original["protocol_kind"])
+    old.pop("protocol_hash")
+    old["protocol_hash"] = digest(old)
+    assert boxed["protocol_hash"] != old["protocol_hash"]
+    with pytest.raises(ResearchGitError, match="protocol hash mismatch"):
+        evaluate_visual_semantics(
+            old, images, detector=detector, expected_protocol_hash=old["protocol_hash"]
+        )
 
 
 @pytest.mark.parametrize(
