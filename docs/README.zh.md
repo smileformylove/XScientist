@@ -274,6 +274,12 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 可在漏检目标内部逐步尝试更小的区域。随后[复核是否需要回退](RESEARCH_PROPOSALS.md#fall-back-to-a-trusted-render)，
 并分别报告回退前后的质量，避免把保底效果当作持续学习的收益。
 
+照片转代码时，主研究流程可根据开发失败[提出新的邻域算子](RESEARCH_PROPOSALS.md#invent-a-neighborhood-operator)，
+用[多个检测器](RESEARCH_PROPOSALS.md#check-a-render-with-multiple-detectors)验收重建结果，并把确认的类别与位置
+写成[可从 SVG 直接读取的命名视图](RESEARCH_TRIALS.md#read-object-labels-from-svg-code)。
+按修复与回退后的实际交付结果[计算净收益](RESEARCH_TRIALS.md#measure-net-benefit-after-delivery)，
+计入语义标记的字节数和失败尝试的成本，再与使用同等预算的基准[逐轮比较](RESEARCH_TRIALS.md#audit-learning-across-checkpoints)。
+
 ### 对照实验的结构化判断
 
 `--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。

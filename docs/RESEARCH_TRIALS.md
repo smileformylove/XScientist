@@ -532,6 +532,132 @@ within each holdout before averaging. `total` compares `both` to `initial`.
 source independence and execution costs separately. The report cannot
 promote an asset or establish a causal effect on future tasks.
 
+## Measure net benefit after delivery
+
+Define the competing assets as complete delivery procedures. For example,
+compare a fixed N1 reconstruction with a new spatial program under the same
+input resolution, code limit, compute budget, optional repair and
+[detector checks](RESEARCH_PROPOSALS.md#check-a-render-with-multiple-detectors).
+Both procedures get the same fallback and the same access to the original
+photo. Record which program actually supplied the delivered file. Keep
+the discarded candidates and the reasons for withdrawing them.
+
+Freeze a shared scoring contract before collecting paired measurements.
+Use a JSON record called `measurement_contract` to describe the measurement
+rules, detector and renderer versions, fallback, and cost accounting. Pin its
+digest as `context_hash`. Set the weights in advance. Adaptive routing learns from the resulting scores while these
+weights stay fixed.
+
+```python
+from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
+from xscientist.research_net_reuse import lock_net_objective, net_score
+
+objective = lock_net_objective(
+    byte_cap=98304, cost_cap=10, context_hash=digest(measurement_contract),
+)
+delivery = dict(psnr=24.0, ssim=0.8, bytes=49152, code=0.75,
+                visual=0.75, cost=5, failed=False)
+assert net_score(objective, delivery) == 32.45
+```
+
+The default net score is
+`psnr + 10*ssim + code + visual - 2*bytes/byte_cap - 0.1*cost/cost_cap - 0.05*failed`.
+Its units depend on the chosen weights. To change them pass a `weights`
+dictionary with all seven keys and nonnegative magnitudes, at least one
+positive. The scorer applies the penalty signs. A cap violation invalidates
+the row, even for a component with zero weight.
+
+| Outcome | What the host measures |
+| --- | --- |
+| `psnr`, `ssim` | Re-render the delivered file. Report finite nonnegative dB and SSIM in [−1, 1]. |
+| `bytes` | Positive integer size of the complete standalone code, including titles and views. |
+| `code` | A score in [0, 1] for [objects read from the code](#read-object-labels-from-svg-code). |
+| `visual` | A separate score in [0, 1] for content retained in the rendered pixels. |
+| `cost` | Nonnegative total work, including rejected attempts, verification, repair and fallback, in the units of `cost_cap`. |
+| `failed` | A boolean marking a failed or withdrawn attempt, even if fallback delivered a usable file. |
+
+Define both semantic scores, the treatment of uncertain objects and the
+denominator for empty scenes in the measurement contract. For example,
+match class and box one-to-one against reserved annotations and report
+precision and recall along with the chosen score. Keep annotation access
+out of generation, routing and acceptance. Bound each attempt so a fallback
+can fit. If delivery is impossible, record the failure and flag the
+incomplete trial. Never drop a source or invent an outcome.
+
+## Audit learning across checkpoints
+
+A development record has `source_hash`, `domain`, numeric `features` and an
+`outcomes` dictionary mapping every program name to a delivery like the one
+above. The task table contains the first three fields only. Use distinct
+sources for proposing new methods, calibrating reuse and final evaluation.
+Preselect the number of checkpoints and retain the raw records.
+
+This example uses one cumulative ARA batch per checkpoint. Each pair in
+`checkpoints` contains the current name-to-version-hash mapping and its
+paired development records. Include the fixed baseline and at least one
+challenger. When adding methods, measure them on all earlier development
+sources too. Keep the existing versions, feature order, measurement rules
+and routing policy unchanged.
+
+```python
+from xscientist.research_asset_reuse import record_reuse_evidence, snapshot_asset_reuse
+from xscientist.research_net_reuse import (
+    net_reuse_batch, lock_net_trajectory, evaluate_net_trajectory,
+)
+
+snapshots, pins = [], []
+for versions, examples in checkpoints:
+    batch = net_reuse_batch(
+        objective, baseline="n1", programs=versions,
+        feature_names=["edge_fraction", "contrast"], examples=examples,
+    )
+    eid = record_reuse_evidence(repo, batch)["evidence_id"]
+    repo.commit(stage="experiment", subject="Record paired net scores")
+    snapshot = snapshot_asset_reuse(
+        repo, evidence_ids=[eid], tasks=tasks, adaptive_risk=True,
+    )
+    snapshots.append(snapshot)
+    pins.append(snapshot["protocol"]["protocol_hash"])
+
+trajectory = lock_net_trajectory(
+    objective, snapshots, expected_hashes=pins, examples=examples, tasks=tasks,
+)
+trajectory_pin = trajectory["trajectory_hash"]
+```
+
+Save each snapshot and its protocol pin independently. Supply at least
+two checkpoints with strictly growing development source sets. The lock
+recomputes earlier routes from the last checkpoint's complete development
+records and the unlabeled tasks. Its pin also binds the raw components,
+so offsetting changes with identical net scores can be detected. Save
+that pin before opening the holdout results.
+
+Measure all methods in the final catalog on the same holdouts once.
+Supply `holdouts` in the original task order, adding only `outcomes` to each
+task. Use the final checkpoint even if an earlier one scores better.
+
+```python
+audit = evaluate_net_trajectory(
+    objective, snapshots, expected_hashes=pins, examples=examples,
+    holdouts=holdouts, expected_trajectory_hash=trajectory_pin,
+)
+print(audit["vs_first"], audit["vs_baseline"], audit["regressions"])
+```
+
+Inspect `rounds` for raw means and paired changes. In `components`, positive
+deltas favor the final route over the fixed baseline, so positive bytes mean
+bytes saved. Review requires a pinned trajectory, strictly increasing net
+means and no mean component regressions against the baseline. Against both
+the first checkpoint and the baseline, the final checkpoint needs more wins
+than losses, a two-sided sign-test p-value at most 0.025 and positive mean
+gain after dropping any one holdout. Without the trajectory pin the report
+is diagnostic only. A recommendation never promotes a method.
+
+Report raw and delivered comparisons separately. Use the
+[four-snapshot comparison](#separate-new-evidence-from-new-methods) to
+separate changes to the catalog from changes to the evidence. Retuning
+on these results requires a fresh holdout to test the revised policy.
+
 ## Check visual fidelity and required parts
 
 Before scoring, pin the distinct source, baseline and candidate file hashes,
@@ -660,6 +786,48 @@ anchored target. Any regression blocks eligibility even if other targets
 recover. Weak detections can cause a lost match without proving absence.
 An unanchored target lacks a reliable source detection and counts as an
 evidence gap. Check reference coverage before changing the candidate.
+
+## Read object labels from SVG code
+
+Measure what can be read from the file separately from what a detector
+sees after rendering. The host generates a compact ASCII path drawing
+and supplies approved objects. A `title` lists the distinct labels and each
+`view` names an object's viewport. The reader recovers class and location
+without consulting the original photo or a detector.
+
+```python
+from xscientist.research_semantic_svg import encode_semantic_svg, read_semantic_svg
+
+drawing = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20" fill-rule="evenodd">'
+    '<path id="b1" fill="#aaffaa" d="M3 2H16V18H3Z"/></svg>'
+)
+objects = [dict(label="green rectangle", box=[3, 2, 16, 18], confidence=0.9)]
+code = encode_semantic_svg(drawing, objects, byte_cap=512)
+decoded = read_semantic_svg(code)
+assert decoded["bytes"] == len(code.encode("ascii"))
+assert decoded["objects"][0]["view_id"] == "green_rectangle-1"
+assert decoded["objects"][0]["box"] == [3, 2, 16, 18]
+```
+
+The encoder accepts the host's narrow path dialect and optional rectangular
+repair layer. It strips temporary path IDs and shortens exact colors. Supply
+at most 32 objects. Each label contains up to 48 lowercase ASCII letters,
+digits and single spaces between words. Use integer boxes with exclusive
+right and bottom coordinates and confidence in [0, 1]. Objects compete for room by area times confidence.
+The byte cap includes every tag and cannot exceed 1,048,576 bytes. A drawing
+that exceeds the cap after compaction raises an error. When space runs out,
+whole views may be omitted. Count omissions and check the decoded list.
+
+For an unlabeled render, `consensus_objects` from
+`xscientist.research_visual_consensus` accepts the image path,
+`expected_hash` and `detectors` and returns object records for this encoder.
+An empty list is inconclusive. For source verification, compare the decoded
+views with the [multi-detector report](RESEARCH_PROPOSALS.md#check-a-render-with-multiple-detectors)
+for the selected role. Re-render the encoded file and verify its pixels,
+byte count and hash. A viewport can include background and other objects.
+Check independent part edits separately if the goal requires editable
+object geometry.
 
 ## Bring a video observation into the same study
 

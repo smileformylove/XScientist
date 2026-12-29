@@ -455,6 +455,7 @@ retention with [visual review](RESEARCH_TRIALS.md#check-visual-fidelity-and-requ
 and freeze [asset replacements](RESEARCH_TRIALS.md#measure-each-assets-contribution)
 before scoring new tasks. Only the trusted host callback runs experiments.
 Generated proposals cannot update the catalog or promote a scientific claim.
+
 ## Continue invention across development batches
 
 Use `start_continual_search` and `advance_continual_search` to let the
@@ -515,6 +516,104 @@ program on that batch or `None` for the control. Re-evaluate later additions
 on earlier development batches before comparing the full catalog.
 Freeze any transfer policies separately before measuring holdout outcomes.
 
+## Invent a neighborhood operator
+
+When a development diagnosis points to a missing spatial operation, ask for
+its definition and a program that exercises it together. `invent_operator`
+takes the original host arities, a validated incumbent, earlier definitions
+and a nonempty dictionary of aggregate failures. It sends the brief and
+diagnostics to `respond(system, request, response_format)`. Omit holdout
+scores, labels, source identities and private data from these inputs.
+
+This small NumPy example uses a saved response in place of a provider. It
+tests a change in horizontal contrast on a signed residual field. Replace
+`respond` with the model callback for a live proposal.
+
+```python
+import json
+import numpy as np
+from xscientist.research_operation_program import (
+    validate_operation_program, execute_operation_program,
+)
+from xscientist.research_operator_invention import (
+    invent_operator, bind_invented_operators,
+)
+
+def program(operation):
+    node = dict(id="detail", op=operation, args=["residual"])
+    graph = dict(nodes=[node], outputs={"signal": "detail"})
+    return dict(stages=[dict(graph=graph, repeat=1, stop_on_no_gain=False)])
+
+arities = {"abs": 1}
+seed = validate_operation_program(
+    program("abs"), inputs=["residual"], outputs=["signal"],
+    arities=arities, max_nodes=4, max_steps=1,
+)
+
+def respond(system, request, response_format):
+    op = dict(name="east", source="identity", reducer="sum", taps=[
+        dict(dx=1, dy=0, weight=1), dict(dx=0, dy=0, weight=-1),
+    ])
+    return json.dumps(dict(result=dict(
+        hypothesis="An eastward difference may separate nearby vertical edges.",
+        operator=op, program=program("east"),
+    )))
+
+proposal = invent_operator(
+    brief="Recover vertical boundaries in a signed residual field.",
+    failures={"lost_vertical_edges": 3, "sources": 8},
+    incumbent=seed, prior=[], arities=arities, respond=respond,
+)
+trusted = proposal["invention_hash"]  # Store separately before execution.
+registry = bind_invented_operators(
+    proposal, operations={"abs": np.abs}, expected_invention_hash=trusted,
+)
+plan = proposal["plan"]
+fields = []
+
+def apply(outputs):
+    fields.append(outputs["signal"])
+    return 0.0
+
+run = execute_operation_program(
+    plan, expected_program_hash=plan["program_hash"], operations=registry,
+    observe=lambda: {"residual": np.array([[0., 1., 1.]])},
+    apply=apply,
+)
+np.testing.assert_array_equal(fields[0], [[1., 0., 0.]])
+```
+
+Each tap reads `field[y + dy, x + dx]`, clamping indices to the image
+boundary, and multiplies the sample by its weight. The operator combines
+these samples per pixel with `sum`, `median`, `min` or `max`. A sum uses
+the supplied weights without normalization. A source of `identity` reads
+the input directly. Naming an earlier operator applies it first.
+
+- Use 2–12 distinct integer offsets with coordinates in [−6, 6]. Each
+  nonzero weight has magnitude at most 4, with total magnitude at most 16.
+- A program can spend at most 192 taps per pixel including every ancestor
+  call and scheduled repeat. The library holds up to 16 inventions with
+  dependency chains up to eight deep. The full registry fits 64 names.
+- At execution each new operator consumes a finite, real 2D NumPy array of
+  at most 1,048,576 elements. Input and output magnitudes cannot exceed
+  one million. The host bounds the costs of its other operations and renders.
+
+For another round, verify the saved invention and pass its `operators` as
+`prior`. Keep the original host arities and callables. Use the seed or an
+earlier plan as incumbent. The program hash binds the operation names and
+arities. Pin the invention hash to include the bodies and dependency chain,
+and retain the host implementation versions. Renaming or reordering taps
+does not create a new stencil. Inspect `operator_hashes`, `max_taps` and
+`dispatches` for the structural identities, cost bound and request hashes.
+
+The example's constant score only checks execution. In a trial, have
+`apply` render and measure each intervention. Run the new program and
+incumbent on the same development sources under equal limits. Include the
+full cost of added operations and send the next proposal the observed
+failures. Keep the registry fixed within each continual search. An expanded
+registry starts a new contract. Use [paired delivery measurements](RESEARCH_TRIALS.md#measure-net-benefit-after-delivery)
+to test whether new methods improve outcomes.
+
 ## Fall back to a trusted render
 
 When the original photo is available at inference, freeze a known good render
@@ -551,3 +650,57 @@ verifies rendering and checks `selected_hash` when consuming the choice.
 Report pre-fallback and deployed results separately, including the cost
 of computing the baseline. An observable reconstruction score can support
 this deployment decision. Never substitute a withheld test label.
+
+## Check a render with multiple detectors
+
+Use this gate when the task provides the source image and at least two
+detectors. Pin their order, implementations, weights and thresholds. Each
+callable must have a distinct `detector_hash`. Check the models' actual
+independence separately. Give the baseline and candidate the same rendering,
+repair and [semantic encoding](RESEARCH_TRIALS.md#read-object-labels-from-svg-code)
+rules. Count the complete files after encoding.
+
+```python
+from xscientist.research_visual_consensus import (
+    lock_visual_consensus, evaluate_visual_consensus,
+)
+
+def choose_render(paths, image_hashes, detectors, baseline_code, candidate_code):
+    gate = lock_visual_consensus(
+        source_hash=image_hashes["source"], baseline_hash=image_hashes["baseline"],
+        detectors=detectors, min_confidence=0.5, min_iou=0.35,
+        baseline_bytes=len(baseline_code.encode("utf-8")),
+        min_gain_db=0.0, db_per_kib=0.01, max_loss_db=0.02,
+        require_anchors=True,
+    )
+    gate_pin = gate["protocol_hash"]  # Persist independently.
+    return evaluate_visual_consensus(
+        gate, paths, detectors=detectors, expected_protocol_hash=gate_pin,
+        candidate_hash=image_hashes["candidate"],
+        candidate_bytes=len(candidate_code.encode("utf-8")),
+    )
+```
+
+Use the same three path keys and independently verified image hashes as in
+the single-detector example. Fix the policy before measuring any challenger.
+The example permits at most 0.02 dB of reconstruction loss. The adjusted
+gain must strictly exceed `min_gain_db`. It equals the RGB PSNR gain plus
+`db_per_kib * (baseline_bytes - candidate_bytes) / 1024`. Omit both byte
+counts and leave `db_per_kib` at zero for a quality-only margin. Enforce the
+total code cap separately.
+
+Any detector can veto the candidate for losing a baseline match. Losing
+a shared match also triggers fallback, even when each detector still finds
+a plausible object at a different location. A source copy or more than 32
+source anchors in one detector also retains the baseline. Shared objects
+require unambiguous same-class matches and pairwise spatial agreement.
+With `require_anchors=True`, no shared source object means fallback. By
+default the gate can decide without shared objects. `pixel_only` is true
+only when every detector lacks source anchors.
+
+Read the overall `selected`, `selected_hash` and `reasons`. The reports in
+`models` retain their individual pixel margins. The overall gate replaces
+that margin with the size-adjusted comparison while preserving semantic
+vetoes. Inspect `objects` by role and `lost_consensus`. Keep an independent
+reviewer or withheld annotations outside deployment and report disagreements
+even when the gate accepts a smaller file.

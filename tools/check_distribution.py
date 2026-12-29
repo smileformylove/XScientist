@@ -52,6 +52,10 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_reuse_evolution.py",
     "xscientist/research_micro_repair.py",
     "xscientist/research_visual_fallback.py",
+    "xscientist/research_operator_invention.py",
+    "xscientist/research_net_reuse.py",
+    "xscientist/research_visual_consensus.py",
+    "xscientist/research_semantic_svg.py",
     "xscientist/research_local_repair.py",
     "xscientist/research_detector_adapter.py",
     "xscientist/research_reuse_risk.py",
@@ -440,6 +444,12 @@ from xscientist.research_operation_graph import validate_operation_graph, execut
 from xscientist.research_operation_search import run_visual_operation_search
 from xscientist.research_operation_program import validate_operation_program, execute_operation_program
 from xscientist.research_local_repair import run_local_repair
+from xscientist.research_operator_invention import invent_operator, bind_invented_operators
+from xscientist.research_net_reuse import (
+    lock_net_objective, net_score, net_reuse_batch, lock_net_trajectory, evaluate_net_trajectory,
+)
+from xscientist.research_visual_consensus import lock_visual_consensus, evaluate_visual_consensus, consensus_objects
+from xscientist.research_semantic_svg import encode_semantic_svg, read_semantic_svg
 from xscientist.research_continual_search import start_continual_search, advance_continual_search
 from xscientist.research_micro_repair import run_micro_repair
 from xscientist.research_reuse_evolution import compare_reuse_evolution
@@ -466,6 +476,9 @@ assert all(callable(x) for x in (
     validate_operation_program, execute_operation_program, run_local_repair,
     start_continual_search, advance_continual_search, run_micro_repair, compare_reuse_evolution,
     lock_visual_fallback, evaluate_visual_fallback,
+    invent_operator, bind_invented_operators, lock_net_objective, net_score, net_reuse_batch,
+    lock_net_trajectory, evaluate_net_trajectory, lock_visual_consensus, evaluate_visual_consensus,
+    consensus_objects, encode_semantic_svg, read_semantic_svg,
     float32_boundary_detector, summarize_semantic_failures, audit_transfer_guard,
     run_intervention_loop, design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse, compare_reuse_growth,
     lock_visual_semantics, evaluate_visual_semantics, measure_semantic_review, ssdlite_detector,

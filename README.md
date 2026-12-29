@@ -698,6 +698,14 @@ For a visible source photo, try `run_micro_repair` inside a lost object's box,
 then [fall back to a trusted render](docs/RESEARCH_PROPOSALS.md#fall-back-to-a-trusted-render)
 if quality or object retention fails. Report results before and after fallback.
 
+For a compact image-to-code study, [invent a neighborhood operator](docs/RESEARCH_PROPOSALS.md#invent-a-neighborhood-operator)
+from development failures and [check the render with multiple detectors](docs/RESEARCH_PROPOSALS.md#check-a-render-with-multiple-detectors).
+[Named SVG views](docs/RESEARCH_TRIALS.md#read-object-labels-from-svg-code)
+make confirmed labels and regions readable from the file. Include their bytes
+when [measuring net benefit](docs/RESEARCH_TRIALS.md#measure-net-benefit-after-delivery).
+[Audit checkpoints](docs/RESEARCH_TRIALS.md#audit-learning-across-checkpoints)
+against the same control with identical repair and fallback budgets.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or
