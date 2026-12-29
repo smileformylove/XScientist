@@ -54,6 +54,9 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_visual_fallback.py",
     "xscientist/research_operator_invention.py",
     "xscientist/research_net_reuse.py",
+    "xscientist/research_incremental_reuse.py",
+    "xscientist/research_image_representation.py",
+    "xscientist/research_object_edit.py",
     "xscientist/research_visual_consensus.py",
     "xscientist/research_semantic_svg.py",
     "xscientist/research_svg_compaction.py",
@@ -446,6 +449,13 @@ from xscientist.research_operation_search import run_visual_operation_search
 from xscientist.research_operation_program import validate_operation_program, execute_operation_program
 from xscientist.research_local_repair import run_local_repair
 from xscientist.research_operator_invention import invent_operator, bind_invented_operators
+from xscientist.research_incremental_reuse import lock_incremental_reuse, audit_incremental_reuse
+from xscientist.research_image_representation import (
+    invent_representation, lock_representation, execute_representation,
+)
+from xscientist.research_object_edit import (
+    build_object_scene, read_object_svg, lock_object_edit, apply_object_edit,
+)
 from xscientist.research_net_reuse import (
     lock_net_objective, net_score, net_reuse_batch, lock_net_trajectory, evaluate_net_trajectory,
 )
@@ -479,6 +489,9 @@ assert all(callable(x) for x in (
     start_continual_search, advance_continual_search, run_micro_repair, compare_reuse_evolution,
     lock_visual_fallback, evaluate_visual_fallback,
     invent_operator, bind_invented_operators, lock_net_objective, net_score, net_reuse_batch,
+    lock_incremental_reuse, audit_incremental_reuse,
+    invent_representation, lock_representation, execute_representation,
+    build_object_scene, read_object_svg, lock_object_edit, apply_object_edit,
     lock_net_trajectory, evaluate_net_trajectory, lock_visual_consensus, evaluate_visual_consensus,
     consensus_objects, encode_semantic_svg, read_semantic_svg, compact_semantic_svg,
     float32_boundary_detector, summarize_semantic_failures, audit_transfer_guard,

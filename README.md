@@ -705,6 +705,11 @@ make confirmed labels and regions readable from the file. Include their bytes
 when [measuring net benefit](docs/RESEARCH_TRIALS.md#measure-net-benefit-after-delivery).
 [Audit checkpoints](docs/RESEARCH_TRIALS.md#audit-learning-across-checkpoints)
 against the same control with identical repair and fallback budgets.
+The agent can also [design polygon dictionaries](docs/RESEARCH_PROPOSALS.md#invent-a-vector-representation)
+from residual failures. Use [paired gain forecasts](docs/RESEARCH_TRIALS.md#reconsider-rejected-assets)
+to test whether revisiting rejected assets helps. For editable artwork,
+[verify object edits](docs/RESEARCH_TRIALS.md#verify-an-object-edit) by rendering
+the changed SVG and measuring which pixels moved.
 
 ### Reuse a reviewed procedure
 

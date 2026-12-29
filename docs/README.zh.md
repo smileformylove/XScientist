@@ -280,6 +280,12 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 按修复与回退后的实际交付结果[计算净收益](RESEARCH_TRIALS.md#measure-net-benefit-after-delivery)，
 计入语义标记的字节数和失败尝试的成本，再与使用同等预算的基准[逐轮比较](RESEARCH_TRIALS.md#audit-learning-across-checkpoints)。
 
+主 agent 可以从失败摘要[设计新的多边形、尺度和铺排方式](RESEARCH_PROPOSALS.md#invent-a-vector-representation)。
+ARA 用同图配对的净分差[复查原策略拒绝的资产](RESEARCH_TRIALS.md#reconsider-rejected-assets)，
+在留出集上分别统计真实挽回、误拒和新增损失。需要独立编辑时，
+用实例分割和重渲染[核对每个对象可控制的路径](RESEARCH_TRIALS.md#verify-an-object-edit)。
+命名、可编辑面积和实际越界率应分别报告。
+
 ### 对照实验的结构化判断
 
 `--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。

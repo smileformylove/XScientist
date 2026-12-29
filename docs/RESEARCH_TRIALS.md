@@ -672,6 +672,40 @@ Report raw and delivered comparisons separately. Use the
 separate changes to the catalog from changes to the evidence. Retuning
 on these results requires a fresh holdout to test the revised policy.
 
+## Reconsider rejected assets
+
+An incumbent can miss a useful method when it predicts high risk. Take one
+full `reuse-lock --explain` snapshot from a committed net-benefit comparison.
+Provide the exact examples, versions, objective and unscored tasks used by
+that snapshot. Keep program, repair, fallback and delivery budgets comparable.
+
+```bash
+xscientist research methods increment-lock --objective objective.json \
+  --snapshot snapshot.json --protocol-hash "$PROTOCOL_HASH" \
+  --examples examples.json --tasks tasks.json --json > routes.json
+# Save the returned plan_hash independently before collecting holdouts.
+xscientist research methods increment-audit --objective objective.json \
+  --plan routes.json --plan-hash "$PLAN_HASH" --holdouts holdouts.json --json
+```
+
+The Python equivalents are `lock_incremental_reuse` and
+`audit_incremental_reuse` in `xscientist.research_incremental_reuse`.
+Each training target is the delivered net score of a method minus the
+baseline on the same source. Only input features enter the neighbor search.
+For each method, held-source-out forecasts calibrate the penalty for loss
+and sensitivity to dropping a neighbor. A new selection needs at least two
+neighbors, support after removing any one of them and enough gain after the
+penalty. Existing nonbaseline selections stay fixed.
+
+Keep evaluation sources independent and supply every method's outcome in
+each task, in the original task order. Count a false rejection once per
+source when the policy chose the baseline despite an alternative above
+`min_gain`. This count can fall even when the replacement loses. Check
+`routing.recovered`, `routing.introduced_harm`, `vs_incumbent` and
+`vs_baseline` together. Use `forecast_error` to test bias against measured
+gains. Repeat on prespecified checkpoints to distinguish an improvement over
+the baseline from an improvement over the first round.
+
 ## Check visual fidelity and required parts
 
 Before scoring, pin the distinct source, baseline and candidate file hashes,
@@ -858,6 +892,53 @@ for the selected role. Re-render the encoded file and verify its pixels,
 byte count and hash. A viewport can include background and other objects.
 Check independent part edits separately if the goal requires editable
 object geometry.
+
+## Verify an object edit
+
+For a standalone semantic SVG, supply native boolean instance masks keyed by
+the view IDs from `read_semantic_svg`. Use a fixed segmenter and assignment
+rule that only see the source and its predicted objects. Preserve test
+annotations for a separate check. The renderer must return a native RGB8
+or RGBA8 NumPy array and expose a `renderer_hash` including its settings.
+
+```python
+from xscientist.research_object_edit import (
+    build_object_scene, read_object_svg, lock_object_edit, apply_object_edit,
+)
+
+scene = build_object_scene(
+    code, masks, segmenter_hash=segmenter_hash, render=render,
+    source_hash=source_hash, byte_cap=65536,
+)
+objects = read_object_svg(scene["svg"])["objects"]
+for obj in objects:
+    if not obj["paths"]:
+        continue
+    for fill in ("#00ffff", None):
+        op = lock_object_edit(
+            scene, obj["view_id"], expected_scene_hash=scene["scene_hash"],
+            color=fill,
+        )
+        report = apply_object_edit(
+            scene, op, expected_edit_hash=op["edit_hash"], masks=masks, render=render,
+        )
+        print(obj["view_id"], fill, report["changed_pixels"], report["svg_hash"])
+```
+
+Save each scene and edit hash before the next stage. A view's `data-paths`
+lists zero-based paint indices, excluding clip definitions. The host
+requires a visible witness and exclusive ownership within the mask.
+Use `xscientist research methods svg-inspect --objects --file scene.svg --json`
+to read the assignments or hidden flags offline. Reading alone cannot
+verify the assignments.
+
+Each edit starts from the unmodified scene. A null color hides the owned
+paint. It can expose underlying paths and does not reconstruct a hidden
+background. Empty, over-budget or nonlocal changes raise `ResearchGitError`.
+Count failed and unassigned objects when reporting coverage. Report
+code length including ownership, the fraction of the real object changed
+and the fraction of changes inside its annotated mask. A clean predicted
+mask check can still miss an error in the segmentation.
 
 ## Bring a video observation into the same study
 

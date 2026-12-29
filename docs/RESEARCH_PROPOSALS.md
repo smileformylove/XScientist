@@ -614,6 +614,49 @@ failures. Keep the registry fixed within each continual search. An expanded
 registry starts a new contract. Use [paired delivery measurements](RESEARCH_TRIALS.md#measure-net-benefit-after-delivery)
 to test whether new methods improve outcomes.
 
+## Invent a vector representation
+
+Give the research agent aggregate failures on development photos, such as a
+high fallback count on fine textures and a loss of subject matches. A model
+can change the vertices, orientation, spacing, offset and priority of a
+dictionary of polygon motifs. Use the same proposal provider as other
+research methods. Pass only development diagnostics to the model.
+
+```bash
+xscientist research methods representation-propose --model "$MODEL" \
+  --brief "Recover thin edges within the remaining SVG budget" \
+  --failures failures.json --prior programs.json --json > proposal.json
+```
+
+Use an empty array for the initial history. Append each accepted
+`proposal["program"]` to it in chronological order. In Python,
+`invent_representation(brief=..., failures=..., prior=..., respond=...)`
+accepts an injected structured responder. Invalid or repeated tilings get
+bounded correction attempts. A validated program contains at most six
+simple polygons and twelve layers. The host alone implements the raster
+operations. It can check an existing program with `lock_representation`.
+
+```python
+from xscientist.research_image_representation import execute_representation
+
+fit = execute_representation(
+    proposal, expected_representation_hash=trusted_hash,
+    source=photo_rgb, draft=draft_rgb, interest=source_attention,
+    byte_budget=remaining_bytes,
+)
+candidate = draft_paths[:-6] + fit["paths"] + "</svg>"
+```
+
+Pin the representation hash before execution. Supply equally sized RGB8
+NumPy arrays, up to 1,048,576 pixels, and optionally a source-only H×W
+interest map in [0, 1]. Start from a host path drawing ending in
+`</svg>` without clips or named views. Reserve the temporary path ID range
+starting at `r900000`. Budget for the whole SVG including later labels and
+ownership. The fit estimates color error reduction using approximate
+coverage. Measure the actual rendering and recheck subject retention
+before accepting it. Use common reconstruction and repair limits across
+arms. If a router sees a preliminary rendering, charge that step to both.
+
 ## Fall back to a trusted render
 
 When the original photo is available at inference, freeze a known good render
