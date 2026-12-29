@@ -27,30 +27,49 @@ def add_validation_commands(commands):
         default=0.0,
         help="Minimum supported improvement in the metric's units (default 0).",
     )
-    reuse.add_argument(
+    policy = reuse.add_mutually_exclusive_group()
+    policy.add_argument(
         "--guard-negative-transfer",
         action="store_true",
         help="Require local overrides to beat both controls in development-only leave-one-source-out checks.",
     )
+    policy.add_argument(
+        "--risk-policy",
+        action="store_true",
+        help="Rank all candidates by development gains, downside and leave-one-source-out stability.",
+    )
     reuse.add_argument(
         "--explain",
         action="store_true",
-        help="Include provenance and decisions. Pass only the protocol field to contribution-evaluate.",
+        help="Include provenance, decision reasons and removal checks for reuse-audit or reuse-growth.",
     )
     reuse.set_defaults(validation_handler=_reuse_lock)
 
     growth = commands.add_parser(
-        "reuse-growth", help="Compare two frozen ARA snapshots on the same tasks."
+        "reuse-growth",
+        help="Compare the same policy after adding development evidence.",
     )
-    for name in ("earlier", "later"):
-        growth.add_argument(
-            "--" + name, required=True, help="Full JSON from reuse-lock --explain."
-        )
-        growth.add_argument(
-            "--" + name + "-hash", required=True, help="Trusted protocol hash."
-        )
-    growth.add_argument("--scores", required=True, help="Shared paired score table.")
     growth.set_defaults(validation_handler=_growth)
+    audit = commands.add_parser(
+        "reuse-audit",
+        help="Measure a policy change using the same development evidence and holdout scores.",
+        description="Compare default routing with either protection policy, or the transfer guard with the risk policy.",
+    )
+    audit.set_defaults(validation_handler=_audit)
+    for command, names in (
+        (growth, ("earlier", "later")),
+        (audit, ("plain", "guarded")),
+    ):
+        for name in names:
+            command.add_argument(
+                "--" + name, required=True, help="Full JSON from reuse-lock --explain."
+            )
+            command.add_argument(
+                "--" + name + "-hash", required=True, help="Trusted protocol hash."
+            )
+        command.add_argument(
+            "--scores", required=True, help="Shared paired score table."
+        )
 
     lock = commands.add_parser(
         "semantic-lock",
@@ -84,7 +103,7 @@ def add_validation_commands(commands):
             required=True,
             help="Local SSDLite320 MobileNet V3 COCO V1 checkpoint, verified before loading.",
         )
-    return reuse, growth, lock, evaluate
+    return reuse, growth, audit, lock, evaluate
 
 
 def _reuse_lock(args, read):
@@ -97,6 +116,7 @@ def _reuse_lock(args, read):
         tasks=read(args.tasks, "unseen task profiles"),
         min_gain=args.min_gain,
         guard_negative_transfer=args.guard_negative_transfer,
+        risk_policy=args.risk_policy,
     )
     return result if args.explain else result["protocol"]
 
@@ -110,6 +130,18 @@ def _growth(args, read):
         read(args.scores, "paired scores"),
         earlier_hash=args.earlier_hash,
         later_hash=args.later_hash,
+    )
+
+
+def _audit(args, read):
+    from .research_transfer_guard import audit_transfer_guard
+
+    return audit_transfer_guard(
+        read(args.plain, "incumbent snapshot"),
+        read(args.guarded, "challenger snapshot"),
+        read(args.scores, "paired scores"),
+        plain_hash=args.plain_hash,
+        guarded_hash=args.guarded_hash,
     )
 
 

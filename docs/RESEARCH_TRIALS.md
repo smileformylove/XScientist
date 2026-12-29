@@ -330,7 +330,13 @@ Use `--explain` for details and extract its `protocol` field for evaluation.
 xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" --tasks tasks.json > routes.json
 ```
 
-Add `--guard-negative-transfer` to `reuse-lock` (Python
+### Choose a transfer policy before scoring
+
+`reuse-lock` accepts at most one of the following options. Omit both for
+the default nearest-neighbor policy. The options also apply to
+`design_asset_reuse` and `snapshot_asset_reuse`.
+
+Use `--guard-negative-transfer` (Python
 `guard_negative_transfer=True`) to screen local overrides on development
 data. Each fold excludes one source and refits the feature scales and both
 choices. Guard version `v2` includes every neighbor tied at the fifth
@@ -344,13 +350,50 @@ against it across all local neighbors. If the baseline passes the same
 checks, routing keeps it and records `harmful_global`. Inspect
 `decisions[source_hash]["guard"]` with `--explain` for `fixed_vs_global`,
 the original `proposal_reason` on a veto, folds and reruns without each
-asset. Growth comparisons require matching guard settings and versions.
+asset. A specialist with occasional large gains can fail these frequency
+checks even when it improves average performance.
+
+Use `--risk-policy` (Python `risk_policy=True`) to rank all methods by the
+magnitude of their paired gains and losses against the fixed baseline.
+Risk version `v1` keeps the same radius and boundary ties. A neighbor at
+standardized distance `d` gets weight `1 / (1 + d²)`. The remaining
+development sources share a total weight of one. No source counts twice.
+
+In `--explain`, inspect `decisions[source_hash]["guard"]["candidates"]`.
+For each method, `rejection_cost` averages its positive gains and
+`expected_loss` averages its loss magnitudes, both including zeros.
+The weighted utility is `rejection_cost - 1.5 * expected_loss`. The
+`score` is the lowest utility after deleting any one source and
+renormalizing the remaining weights. Eligibility requires at least two
+neighbors, positive local utility and a score strictly above `min_gain`.
+The highest eligible score wins, favoring the pooled method on ties.
+Without an eligible method, keep the fixed baseline. `forgone_gain`
+estimates the positive gains missed by choosing the selected method over
+each alternative. The weights and loss penalty are preset assumptions.
+These development estimates cannot establish gains on new tasks.
 
 ### Audit the cost of rejecting a transfer
 
-Freeze two full snapshots at the **same** ARA commit and on the same tasks,
-one with the guard disabled and one with it enabled. Keep both protocol
-hashes separately. After scoring the frozen catalog once, compare decisions.
+Freeze two full snapshots at the **same** ARA commit with matching evidence,
+tasks, program versions and gain threshold. Compare the default policy
+with either option, or compare the transfer guard with the risk policy.
+For example, freeze the guard first and the risk policy second.
+
+```bash
+xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" --tasks tasks.json --guard-negative-transfer --explain > guard.json
+xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" --tasks tasks.json --risk-policy --explain > risk.json
+```
+
+Keep each snapshot's `protocol.protocol_hash` separately as `$GUARD_PIN`
+and `$RISK_PIN` before opening holdout scores. Measure the entire catalog
+once, then use a single paired score table.
+
+```bash
+xscientist research methods reuse-audit --plain guard.json --plain-hash "$GUARD_PIN" --guarded risk.json --guarded-hash "$RISK_PIN" --scores scores.json
+```
+
+The corresponding Python call accepts the first snapshot as `plain` and
+the second as `guarded`.
 
 ```python
 from xscientist.research_transfer_guard import audit_transfer_guard
@@ -361,18 +404,19 @@ audit = audit_transfer_guard(
 print(audit["vs_plain"], audit["losses_averted"], audit["wins_forgone"])
 ```
 
-Averted losses count cases where the unguarded choice lost to the fixed
-control and the guarded choice tied or beat it. Forgone wins count the
-opposite crossing. Check the actual mean gain, paired results and
-`by_reason` before interpreting a high rejection rate as an improvement.
-Do not tune the guard on these holdout outcomes.
+Positive `vs_plain` deltas favor the second policy. An averted loss means
+the first choice lost to the fixed baseline and the second tied or beat it.
+A forgone win means the first beat the baseline and the second tied or
+lost. Partial changes still affect the paired mean. Check `by_reason`
+alongside `changed_routes`, which counts switches regardless of benefit.
+The audit never promotes a method. Keep holdout results out of tuning.
 
 ### Does adding development evidence improve routing?
 
 Freeze two full snapshots (`snapshot_asset_reuse` or `reuse-lock --explain`)
 and keep each protocol hash independently before opening holdout scores.
-Use the same programs, baseline, features, metric, direction, policy and
-ordered input tasks. The later learning sources must strictly contain the
+Use the same programs, baseline, features, metric, direction, ordered tasks
+and policy version. The later learning sources must strictly contain the
 earlier set. Audit the underlying records for unchanged historical measurements
 and source independence. Snapshot hashes alone cannot establish either.
 

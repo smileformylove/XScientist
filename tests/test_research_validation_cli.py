@@ -6,6 +6,7 @@ import pytest
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
 from tests.test_research_asset_reuse import _close_rivals, _spec, _task
+from tests.test_research_reuse_risk import _trial
 from tests.test_research_workflow import _repo
 from xscientist.research_asset_reuse import record_reuse_evidence
 from xscientist.research_cli import main
@@ -125,6 +126,92 @@ def test_reuse_lock_guard_changes_route_and_audits_removals(run, tmp_path):
     audit = full["decisions"][digest(20)]["guard"]
     assert audit["reason"] == "vs_global_unstable_gain"
     assert audit["without"]["general"]["selected"] == "expert"
+
+
+def test_reuse_policy_flags_are_mutually_exclusive(capsys):
+    with pytest.raises(SystemExit) as error:
+        main(
+            [
+                "methods",
+                "reuse-lock",
+                "--tasks",
+                "tasks.json",
+                "--evidence-id",
+                "sample",
+                "--risk-policy",
+                "--guard-negative-transfer",
+            ]
+        )
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert "--guard-negative-transfer" in message and "--risk-policy" in message
+
+
+def test_risk_policy_cli_explains_scores_and_audits_matched_snapshots(run, tmp_path):
+    repo = _repo(tmp_path)
+    spec = _trial([6, 6, -1, -1, -1])
+    refs = [
+        record_reuse_evidence(repo, dict(spec, examples=rows))["evidence_id"]
+        for rows in (spec["examples"][:3], spec["examples"][3:])
+    ]
+    repo.commit(stage="experiment", subject="Record paired outcomes for a specialist")
+    lock = [
+        "reuse-lock",
+        "--repo",
+        str(repo.path),
+        "--tasks",
+        _file(tmp_path / "tasks.json", [_task(20)]),
+        "--evidence-id",
+        refs[0],
+        "--evidence-id",
+        refs[1],
+    ]
+    plain = run(*lock, "--explain")
+    guarded = run(*lock, "--guard-negative-transfer", "--explain")
+    risk = run(*lock, "--risk-policy", "--explain")
+    assert risk["policy"]["risk_version"] == "v1"
+    assert risk["protocol"] == run(*lock, "--risk-policy")
+    audit = risk["decisions"][digest(20)]["guard"]
+    assert audit["selected"] == "expert"
+    assert audit["candidates"]["expert"]["score"] == 0.375
+    assert audit["without"]["expert"]["selected"] == "control"
+    earlier = run(*lock[:-2], "--risk-policy", "--explain")
+    scores = [
+        dict(source_hash=digest(20), method=m, score=v)
+        for m, v in (("control", 10), ("expert", 8))
+    ]
+    common = ["--scores", _file(tmp_path / "scores.json", scores)]
+    for first, second in ((plain, guarded), (plain, risk), (guarded, risk)):
+        args = [
+            "reuse-audit",
+            *common,
+            "--plain",
+            _file(tmp_path / "plain.json", first),
+            "--plain-hash",
+            first["protocol"]["protocol_hash"],
+            "--guarded",
+            _file(tmp_path / "guarded.json", second),
+            "--guarded-hash",
+            second["protocol"]["protocol_hash"],
+        ]
+        result = run(*args)
+        assert result["vs_plain"]["macro_delta"] == (-2 if second is risk else 0)
+        assert result["scientific_promotion_allowed"] is False
+        assert result.pop("report_hash") == digest(result)
+    assert "pinned" in run(*args[:-1], digest(0), code=2)
+    comparison = run(
+        "reuse-growth",
+        *common,
+        "--earlier",
+        _file(tmp_path / "first.json", earlier),
+        "--earlier-hash",
+        earlier["protocol"]["protocol_hash"],
+        "--later",
+        _file(tmp_path / "last.json", risk),
+        "--later-hash",
+        risk["protocol"]["protocol_hash"],
+    )
+    assert comparison["later_learning_sources"] == 5
 
 
 def test_invalid_local_checkpoint_or_ambiguous_json(run, tmp_path):
