@@ -661,6 +661,12 @@ the coordinator can explore a challenger, repeat a comparison or retain the
 baseline. Compare conditional retrieval with global memory and the fixed
 baseline on the same unseen tasks. Lock choices before scoring.
 
+Use [open experiment designs](docs/RESEARCH_PROPOSALS.md) to generate a new
+formula, bind its prediction to the parent method and test one factor after
+repeated losses. [Measure contribution](docs/RESEARCH_TRIALS.md#measure-each-assets-contribution)
+by removing an asset and rerouting. For image reconstruction, [check required parts](docs/RESEARCH_TRIALS.md#check-visual-fidelity-and-required-parts)
+and local edits before accepting an improvement in PSNR.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or

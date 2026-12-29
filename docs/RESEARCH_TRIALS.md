@@ -239,6 +239,112 @@ and two-sided sign test p-values at most 0.05 against both controls.
 Other results return `insufficient_evidence`. Even `candidate_for_review`
 is advisory. No command rewrites history or promotes a scientific claim.
 
+## Measure each asset's contribution
+
+Freeze the routes before opening scores. With the study and held-out profiles
+above, the host takes one ARA history, chooses the global and conditional
+methods and reruns conditional selection without each challenger. The fixed
+baseline remains available even when the last challenger is removed.
+
+```bash
+xscientist research methods contribution-lock --repo ./study --profiles heldout.json \
+  --domain accuracy-lr-v1 --method trees --method rbf \
+  --metric accuracy --direction maximize > routes.json
+```
+
+Alternatively, supply an external plan with `--spec` alone. This self-contained
+example uses one synthetic source and a versioned challenger. Replace the
+fixture hash with the actual source identity in a study. List all learning
+source hashes separately. A held-out hash cannot occur there or appear twice.
+
+```bash
+S=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+cat > routes-spec.json <<EOF
+{"metric":"psnr_db","direction":"maximize","assets":["detail-v2"],
+ "learning_sources":[],"tasks":[{"source_hash":"$S","fixed":"base",
+ "global":"base","selected":"base","without":{"detail-v2":"base"}}]}
+EOF
+xscientist research methods contribution-lock --spec routes-spec.json > routes.json
+PIN=$(python -c 'import json; print(json.load(open("routes.json"))["protocol_hash"])')
+cat > scores.json <<EOF
+[{"source_hash":"$S","method":"base","score":22.5},
+ {"source_hash":"$S","method":"detail-v2","score":21.0}]
+EOF
+xscientist research methods contribution-evaluate --protocol routes.json \
+  --protocol-hash "$PIN" --scores scores.json > effects.json
+```
+
+For either route, keep the original pin separately. Supply one finite score per
+source for every asset and its fixed baseline, even for unselected assets.
+Use `maximize` for accuracy or PSNR and `minimize` for loss. Positive deltas
+always indicate improvement. The example shows a forced loss of 1.5 dB and
+zero realized contribution.
+
+| Field under `assets` | Paired comparison, averaged over sources |
+| --- | --- |
+| `forced_vs_fixed` | Always use the asset versus the fixed baseline. |
+| `removal` | Original selection versus selection after removing the asset, including indirect changes. |
+| `realized` | Same contrast only where originally selected, with zero elsewhere. `on_selected` averages over selected sources alone. |
+
+The external plan must name a replacement for every asset in `without`.
+Include the fixed method in `assets` to test removing it too. The caller
+vouches for those choices, independent scoring and unchanged implementations.
+An optional `context_hash` binds the plan to an external record. Replaying
+previously observed results checks the implementation and adds no independent
+holdout evidence.
+
+## Check visual fidelity and required parts
+
+Before scoring, pin the distinct source, baseline and candidate file hashes,
+required parts and edit limits. This example uses four same-size RGB8 PNGs
+at least 32 by 16 pixels. Adjust the boxes to fit the scene. Each pair must
+be disjoint and equal in area, with exclusive right and bottom coordinates.
+The edit changes just the handle on the candidate in the same view.
+
+```bash
+python - <<'PYTHON'
+import hashlib, json, pathlib
+spec = {name + "_hash": "sha256:" + hashlib.sha256(
+    pathlib.Path(name + ".png").read_bytes()).hexdigest()
+    for name in ("source", "baseline", "candidate")}
+spec.update(required_parts=["handle"], min_part_mae=8, max_control_mae=2,
+            regions={"handle":{"part_box":[0,0,16,16],"control_box":[16,0,32,16]}})
+pathlib.Path("review.json").write_text(json.dumps(spec))
+PYTHON
+xscientist research methods visual-lock --spec review.json > visual.json
+PIN=$(python -c 'import json; print(json.load(open("visual.json"))["protocol_hash"])')
+cat > images.json <<'EOF'
+{"source":"source.png","baseline":"baseline.png","candidate":"candidate.png",
+ "standalone":true,"parts":[{"part":"handle","present":true,"edit":"edited.png",
+ "part_box":[0,0,16,16],"control_box":[16,0,32,16]}]}
+EOF
+xscientist research methods visual-evaluate --protocol visual.json \
+  --protocol-hash "$PIN" --images images.json > review-result.json
+```
+
+Pillow measures source-to-render RGB PSNR and candidate-to-edit MAE in each
+box on a 0–255 scale. Local paths are relative to the working directory.
+Use single-frame RGB8 JPEG or PNG files. The host must independently check
+standalone execution and part presence. Set `standalone` to `null` if unknown.
+Omit uninspected parts. Report a missing part with just `part` and
+`present: false`, even if the pixel score improves.
+
+For trusted premeasured receipts, use `--observations` instead of `--images`.
+The report's `observations` object gives the exact schema, including image
+hashes, PSNR values, edit hashes, matching boxes and both MAEs.
+
+```bash
+python -c 'import json; print(json.dumps(json.load(open("review-result.json"))["observations"]))' > receipt.json
+xscientist research methods visual-evaluate --protocol visual.json \
+  --protocol-hash "$PIN" --observations receipt.json
+```
+
+A pin detects changed criteria. It cannot authenticate a host's receipt or
+prove object identity. Successful locks and contribution reports exit 0.
+Visual evaluation exits 0 for `candidate_for_review` and 3 for `reject`,
+`needs_evidence` or `retain_baseline`. Inspect `reasons` and
+`pixel_semantic_conflict` even on exit 3. Invalid inputs or pins exit 2.
+
 ## Bring a video observation into the same study
 
 Use a [pinned action search and second review](VIDEO_ACTIONS.md) over committed

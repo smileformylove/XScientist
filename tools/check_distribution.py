@@ -40,6 +40,12 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_transfer_evaluation.py",
     "xscientist/research_transfer_study.py",
     "xscientist/research_campaign.py",
+    "xscientist/research_asset_contribution.py",
+    "xscientist/research_proposals.py",
+    "xscientist/research_proposal_agent.py",
+    "xscientist/research_proposal_feedback.py",
+    "xscientist/research_visual_review.py",
+    "xscientist/research_visual_measurement.py",
     "xscientist/workflow_comparison.py",
     "xscientist/workflow_decoding.py",
     "xscientist/skill_evidence.py",
@@ -412,6 +418,18 @@ from xscientist.research_experiment_design import design_research_experiment
 from xscientist.research_transfer_evaluation import lock_transfer_protocol, evaluate_transfer
 from xscientist.research_transfer_study import snapshot_transfer, lock_transfer_snapshots
 from xscientist.research_campaign import run_research_campaign
+from xscientist.research_asset_contribution import lock_asset_contribution, evaluate_asset_contribution
+from xscientist.research_transfer_study import snapshot_asset_contribution
+from xscientist.research_proposal_agent import propose_intervention
+from xscientist.research_proposal_feedback import summarize_proposal_feedback
+from xscientist.research_proposals import validate_research_proposal
+from xscientist.research_visual_review import lock_visual_review, evaluate_visual_review
+from xscientist.research_visual_measurement import measure_visual_review
+assert all(callable(x) for x in (
+    lock_asset_contribution, evaluate_asset_contribution, snapshot_asset_contribution,
+    propose_intervention, summarize_proposal_feedback, validate_research_proposal,
+    lock_visual_review, evaluate_visual_review, measure_visual_review,
+))
 assert all(callable(x) for x in (snapshot_transfer, lock_transfer_snapshots, run_research_campaign))
 assert all(callable(x) for x in (build_task_profile, task_similarity, design_research_experiment, lock_transfer_protocol, evaluate_transfer))
 from xscientist.research_method_assets import method_history, record_action_evidence

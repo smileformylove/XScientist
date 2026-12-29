@@ -234,6 +234,19 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 `methods lock` 锁定各轮选择，再用 `methods evaluate` 分别检验初测、复测和分模态
 退化。回滚建议由研究者审查，系统不会改写研究历史。
 
+### 生成新实验并核对资产贡献
+
+[新实验提案](RESEARCH_PROPOSALS.md)支持主 Agent 用配对结果生成新的数学表达式。
+`methods proposal-check` 校验离线提案，`methods propose` 调用指定模型。
+父版本、基线、指标、分组和阈值由实验方固定。连续两轮组合改动都落后两项对照时，
+系统改为一次只测一个因素。生成公式不会自动执行或入选。
+
+[资产贡献评估](RESEARCH_TRIALS.md#measure-each-assets-contribution)分别统计强制使用、
+实际采用和移除后重选的收益。用 `methods contribution-lock` 锁定路由，
+再用 `methods contribution-evaluate` 评分。图像建模可用
+[`methods visual-lock` 和 `methods visual-evaluate`](RESEARCH_TRIALS.md#check-visual-fidelity-and-required-parts)
+核验对象和局部编辑。必需部件缺失时，即使 PSNR 提高也拒绝候选。
+
 ### 对照实验的结构化判断
 
 `--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。
