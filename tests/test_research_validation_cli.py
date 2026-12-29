@@ -393,7 +393,8 @@ def test_read_hidden_object_ownership(run, tmp_path):
     run("svg-inspect", "--file", str(f), code=2)
 
 
-def test_counterfactual_cli_requires_consistent_policy(run, tmp_path):
+@pytest.mark.parametrize("mode", ["--counterfactual", "--joint-cost"])
+def test_counterfactual_cli_requires_consistent_policy(run, tmp_path, mode):
     from tests.test_research_counterfactual_reuse import _row
     from tests.test_research_incremental_reuse import _prepare
 
@@ -402,7 +403,7 @@ def test_counterfactual_cli_requires_consistent_policy(run, tmp_path):
     obj = _file(tmp_path / "objective.json", ctx["obj"])
     plan = run(
         "increment-lock",
-        "--counterfactual",
+        mode,
         "--objective",
         obj,
         "--tasks",
@@ -425,15 +426,22 @@ def test_counterfactual_cli_requires_consistent_policy(run, tmp_path):
         "--holdouts",
         _file(tmp_path / "outcomes.json", [_row(20)]),
     ]
-    out = run(*args, "--counterfactual")
+    out = run(*args, mode)
+    if mode == "--joint-cost":
+        assert out["costs"]["selected"]["harm"] == 0
+        assert "counterfactual_hash" in out
     assert out["routing"]["selected"]["joint_wins"] == 1
     assert "leader" in out["by_source"][digest(20)]["alternatives"]
     run(*args, code=2)
 
 
-def test_global_vector_propose_and_allocate_cli(run, tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["--allocate", "--hierarchy"])
+def test_global_vector_propose_and_allocate_cli(run, tmp_path, monkeypatch, mode):
     pytest.importorskip("numpy")
-    from tests.test_research_vector_design import proposal
+    if mode == "--hierarchy":
+        from tests.test_research_vector_hierarchy import _spec as proposal
+    else:
+        from tests.test_research_vector_design import proposal
     from tests.test_research_vector_allocation import variant
     from xscientist import research_proposal_agent
 
@@ -448,7 +456,7 @@ def test_global_vector_propose_and_allocate_cli(run, tmp_path, monkeypatch):
     )
     plan = run(
         "representation-propose",
-        "--allocate",
+        mode,
         "--model",
         "stub",
         "--brief",
@@ -486,3 +494,30 @@ def test_inspect_masked_scene(run, tmp_path):
     result = run("svg-inspect", "--scene", "--file", str(f))
     assert result["objects"][0]["layer_pixels"] == 24
     assert result["background_pixels"] == 16 * 24 - 24
+
+
+def test_delivery_select_requires_external_pins(run, tmp_path):
+    from tests.test_research_delivery_budget import _case
+    from xscientist.research_delivery_budget import select_delivery
+
+    data = _case(tmp_path)
+    expected = select_delivery(**data)
+    policy, protocol = data.pop("expected_policy_hash"), data.pop(
+        "expected_protocol_hash"
+    )
+    args = [
+        "delivery-select",
+        "--policy-hash",
+        policy,
+        "--protocol-hash",
+        protocol,
+        "--evidence",
+    ]
+    path = _file(tmp_path / "delivery.json", data)
+    assert run(*args, path) == expected
+    run(*args[:4], digest("stale"), "--evidence", path, code=2)
+    run(
+        *args,
+        _file(tmp_path / "tainted.json", dict(data, expected_policy_hash=policy)),
+        code=2,
+    )

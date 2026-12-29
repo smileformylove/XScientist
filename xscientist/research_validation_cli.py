@@ -143,7 +143,13 @@ def add_validation_commands(commands):
         "--holdouts", required=True, help="Paired outcomes in task order."
     )
     for cmd in (increment, compare):
-        cmd.add_argument(
+        policy = cmd.add_mutually_exclusive_group()
+        policy.add_argument(
+            "--joint-cost",
+            action="store_true",
+            help="Learn missed opportunity and negative transfer costs together.",
+        )
+        policy.add_argument(
             "--counterfactual",
             action="store_true",
             help="Model all measured actions, including retaining the baseline. Use on both lock and audit.",
@@ -165,7 +171,13 @@ def add_validation_commands(commands):
         "--failures", required=True, help="JSON development diagnostics."
     )
     geometry.add_argument("--prior", help="JSON list of earlier program dictionaries.")
-    geometry.add_argument(
+    proposal = geometry.add_mutually_exclusive_group()
+    proposal.add_argument(
+        "--hierarchy",
+        action="store_true",
+        help="Propose nested residual shapes and a global budget formula together.",
+    )
+    proposal.add_argument(
         "--allocate",
         action="store_true",
         help="Propose geometry and a global path allocation formula together.",
@@ -176,7 +188,9 @@ def add_validation_commands(commands):
         "vector-allocate", help="Choose path variants under a shared drawing budget."
     )
     allocate.add_argument(
-        "--design", required=True, help="Result of representation-propose --allocate."
+        "--design",
+        required=True,
+        help="Result of representation-propose --allocate or --hierarchy.",
     )
     allocate.add_argument(
         "--design-hash", required=True, help="Independently trusted design hash."
@@ -188,6 +202,23 @@ def add_validation_commands(commands):
         "--budget", type=int, required=True, help="Bytes left after reserving overhead."
     )
     allocate.set_defaults(validation_handler=_allocate)
+
+    delivery = commands.add_parser(
+        "delivery-select",
+        help="Replay final serialized costs and compare verified repairs.",
+    )
+    delivery.add_argument(
+        "--evidence",
+        required=True,
+        help="JSON policy, protocol and measured alternatives.",
+    )
+    delivery.add_argument(
+        "--policy-hash", required=True, help="Trusted delivery policy hash."
+    )
+    delivery.add_argument(
+        "--protocol-hash", required=True, help="Trusted priced consensus hash."
+    )
+    delivery.set_defaults(validation_handler=_deliver)
 
     svg = commands.add_parser(
         "svg-inspect",
@@ -256,6 +287,7 @@ def add_validation_commands(commands):
         compare,
         geometry,
         allocate,
+        delivery,
         svg,
         lock,
         evaluate,
@@ -267,7 +299,11 @@ def _geometry(args, read):
     from .research_proposal_agent import proposal_responder
 
     design = invent_representation
-    if args.allocate:
+    if args.hierarchy:
+        from .research_vector_hierarchy import invent_vector_hierarchy
+
+        design = invent_vector_hierarchy
+    elif args.allocate:
         from .research_vector_design import invent_vector_design
 
         design = invent_vector_design
@@ -287,7 +323,12 @@ def _allocate(args, read):
     design = read(args.design, "vector design")
     if type(design) is not dict:
         raise ResearchGitError("expected vector design")
-    locked = lock_vector_design(design.get("program"))
+    if design.get("protocol_kind") == "xscientist.vector-hierarchy.v1":
+        from .research_vector_hierarchy import lock_vector_hierarchy
+
+        locked = lock_vector_hierarchy(design.get("program"))
+    else:
+        locked = lock_vector_design(design.get("program"))
     if locked["design_hash"] != args.design_hash or any(
         design.get(k) != v for k, v in locked.items()
     ):
@@ -300,6 +341,23 @@ def _allocate(args, read):
     )
 
 
+def _deliver(args, read):
+    from .research_delivery_budget import select_delivery
+
+    entry = read(args.evidence, "delivery alternatives")
+    required = {"policy", "protocol", "baseline", "draft"}
+    if type(entry) is not dict or not required <= set(entry) <= required | {
+        "micro",
+        "repair",
+    }:
+        raise ResearchGitError("invalid delivery evidence fields")
+    return select_delivery(
+        **entry,
+        expected_policy_hash=args.policy_hash,
+        expected_protocol_hash=args.protocol_hash,
+    )
+
+
 def _increment(args, read):
     from .research_incremental_reuse import (
         audit_incremental_reuse,
@@ -307,7 +365,11 @@ def _increment(args, read):
     )
 
     lock, audit = lock_incremental_reuse, audit_incremental_reuse
-    if args.counterfactual:
+    if args.joint_cost:
+        from .research_joint_reuse import lock_joint_reuse, audit_joint_reuse
+
+        lock, audit = lock_joint_reuse, audit_joint_reuse
+    elif args.counterfactual:
         from .research_counterfactual_reuse import (
             lock_counterfactual_reuse,
             audit_counterfactual_reuse,
