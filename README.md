@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/smileformylove/XScientist/main/docs/xscientist-evidence-mark.png" width="220" alt="XScientist evidence-path mark">
+  <img src="https://raw.githubusercontent.com/smileformylove/XScientist/v0.1.7/docs/xscientist-evidence-mark.png" width="220" alt="XScientist evidence-path mark">
 </p>
 
 <h1 align="center">XScientist</h1>
 
-<p align="center"><strong>From one idea to an inspectable research history for web, text, and video evidence.</strong></p>
+<p align="center"><strong>Design experiments, inspect the evidence and test whether past work helps on new tasks.</strong></p>
 
 <p align="center">
-  Bring one idea—even if you do not know models or API keys. XScientist helps
-  test it without hiding uncertainty, failed attempts, contrary evidence, or
-  the source and time interval behind a video observation.
+  XScientist is a local-first research system. Start with a question, compare
+  competing hypotheses and keep the evidence, failed attempts and decisions
+  in a versioned history that another researcher or agent can replay.
 </p>
 
 <p align="center">
@@ -22,46 +22,61 @@
 
 <p align="center">
   <a href="#start-in-three-commands">Quick start</a> ·
-  <a href="#search-the-web-and-use-video-evidence--published-016">Web and video evidence</a> ·
+  <a href="#release-017">What’s new</a> ·
+  <a href="#ara-reuse">ARA reuse</a> ·
+  <a href="#agent-contracts">Agent protocols</a> ·
+  <a href="#video-evidence">Web and video</a> ·
   <a href="#reuse-a-reviewed-procedure">Skill reuse</a> ·
   <a href="#run-an-autonomous-study">Autonomous study</a> ·
-  <a href="#far-inspired-opportunity-funnel">Opportunity funnel</a> ·
-  <a href="#belief-context-projection-bcg-inspired">Belief context</a> ·
   <a href="#inspect-and-reproduce">Audit</a> ·
   <a href="#installation">Install</a> ·
-  <a href="https://github.com/smileformylove/XScientist/tree/main/docs">Docs</a> ·
+  <a href="https://github.com/smileformylove/XScientist/tree/v0.1.7/docs">Docs</a> ·
   <a href="https://zhuanlan.zhihu.com/p/2027818800238666075">Build notes (中文)</a> ·
-  <a href="https://github.com/smileformylove/XScientist/blob/main/docs/README.zh.md">中文</a>
+  <a href="https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/README.zh.md">中文</a>
 </p>
 
 ## Start in three commands
 
-Published `0.1.6` needs Python 3.10+ and Git. This first path uses no model,
-API key, Docker, or paid service:
+Published `0.1.7` requires Python 3.10+ and Git. You can record a research
+question locally without a model, API key, Docker or paid service.
 
 ```bash
-python -m pip install "xscientist==0.1.6"
+python -m pip install "xscientist==0.1.7"
 xscientist explore ./my-study
 xscientist status ./my-study
 ```
 
-`explore` asks plain-language questions and saves only what you provide;
-`status` shows the single highest-priority next action.
+`explore` asks plain-language questions and saves only what you provide.
+`status` shows the next action. To upgrade an existing environment and
+verify that the active command reports `0.1.7`, run
 
-> **Version boundary:** Sections explicitly labeled **Published 0.1.6** use the
-> PyPI wheel. The rest of this `main` README also documents unreleased protocol
-> work and requires a source install:
-> `python -m pip install "xscientist @ git+https://github.com/smileformylove/XScientist.git@main"`.
-> Development builds identify as later development versions, so they cannot reuse a `0.1.6`
-> executor image by mistake. Pin a source commit instead of `main` for
-> repeatable research.
+```bash
+python -m pip install --upgrade "xscientist==0.1.7"
+xscientist --version
+```
 
-> **Important:** XScientist is alpha research software, not an oracle.
-> Autonomous runs may use paid models. Generated code requires the configured
-> isolated executor. Machine-generated claims remain unverified until their
-> evidence and independent review gates are complete.
+<a id="release-017"></a>
 
-## Choose the shortest path — Published 0.1.6
+## What’s new in 0.1.7
+
+| Research question | How to investigate it |
+| --- | --- |
+| Which assets helped on new tasks? | [Freeze ARA decisions](#ara-reuse) and measure missed gains and harmful transfers after repair and fallback. |
+| Why did the coordinator choose this step? | [Inspect role contracts](#agent-contracts), scoped handoffs, cited evidence and repair attempts. |
+| Can another agent reuse a procedure? | [Distill a skill](#reuse-a-reviewed-procedure), compare revisions on independent cases and track outcomes by version. |
+| Did a visual edit preserve the target? | [Render the edited SVG](#visual-verification), check the object mask and account for all delivered bytes. |
+| When did an event occur? | [Search indexed video](#video-evidence) across sources and replay the cited frames. |
+
+These features ship in the [0.1.7 package on PyPI](https://pypi.org/project/xscientist/0.1.7/).
+Some workflows need optional dependencies, external tools
+or model weights. See [Installation](#installation) for the Development main
+checkout and contributor setup.
+
+> **Research status.** XScientist is alpha software. Autonomous runs may
+> incur model charges. Generated code requires the configured isolated
+> executor. Scientific claims require evidence and independent review.
+
+## Choose the shortest path
 
 | Your starting point | Run first | Provider or cost | Immediate result |
 | --- | --- | --- | --- |
@@ -180,7 +195,9 @@ placeholders remain, `input_binding.required=true` and
 `executable_after_binding=false`; automation must not execute that template
 until those values have been supplied by a person.
 
-## Search the web and use video evidence — Published 0.1.6
+<a id="video-evidence"></a>
+
+## Search the web and use video evidence
 
 XScientist can search the public web and video indexes as a bounded discovery
 step, then turn selected sources and local media into auditable research inputs.
@@ -220,22 +237,49 @@ xscientist research video search "reaches marker" --repo ./my-study \
   --asset rso-SOURCE_ID --start 0 --end 10 --json
 ```
 
-Use the [multimodal video index](docs/VIDEO_EVIDENCE.md#search-a-multimodal-video-index)
+Use the [multimodal video index](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#search-a-multimodal-video-index)
 to find saved frames by color and brightness changes, aligned text and cited
 findings. The Python API can also rank frames with precomputed embeddings.
-The development build can [extract local frame vectors and search across videos](docs/VIDEO_EVIDENCE.md#search-across-videos-by-example)
+You can [extract local frame vectors and search across videos](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#search-across-videos-by-example)
 using an example image, a saved frame or a text query.
 
 Import and frame extraction require FFmpeg/ffprobe. Listing, indexing, search,
 planning, and existing-evidence retrieval do not. VLM inspection is bounded by
 explicit frame and token budgets; its response remains an unverified
 observation until the normal evidence and review gates pass. See
-[Auditable Web Search](docs/WEB_SEARCH.md) and
-[Video Assets and Evidence](docs/VIDEO_EVIDENCE.md) for provider configuration,
+[Auditable Web Search](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/WEB_SEARCH.md) and
+[Video Assets and Evidence](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md) for provider configuration,
 privacy boundaries, temporal sampling, and the Harness2-informed improvement
 roadmap.
 
-See [Research Action Ledger](docs/RESEARCH_ACTIONS.md) for the full receipt
+### Search across videos and verify events
+
+For sampled videos, [index frames with local CLIP](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#search-sampled-frames-with-local-clip)
+and [find ordered events across assets](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#find-events-in-sampled-video)
+using `research video search-events`. Each match retains its source, region
+and sample timestamps. For [aligned frame matching](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#locate-an-aligned-frame-across-videos),
+`search-deep --hybrid` combines CLIP similarity with color and local structure.
+Ordered deep event search now requires a 0.05 cosine lead by default.
+Use `--min-margin 0` to reproduce the previous behavior.
+[Refresh a deep index](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#refresh-a-deep-index-by-content)
+with `--previous-index` and its trusted hash to encode only new images.
+Try [`search-events --temporal`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#recover-weak-steps-with-temporal-scoring)
+to score adjacent steps together and inspect local peaks.
+For a more selective search, [`--high-precision`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#check-each-step-independently)
+checks each step separately. Inspect recall on continuous camera movement.
+For brief transitions, [`video observe --motion`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#sample-motion-under-a-frame-budget)
+uses an extra grayscale pass to adjust a limited number of sample times.
+Try [`search-events --continuous`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#detect-sustained-phase-changes)
+to find sustained changes in relative prompt scores. Review the two cited
+frames around each switch. Both options are experimental and opt-in.
+For a single change in a bounded window, [`video search-actions`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_ACTIONS.md)
+can use ordered X-CLIP windows, a blind visual review, or both. Check motion
+against a tracked target and calibrate using reverse and incomplete actions
+from separate sources before relying on the result.
+
+### Replay research actions and handoffs
+
+See [Research Action Ledger](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_ACTIONS.md) for the full receipt
 contract and recovery rules.
 
 Research-agent actions are also durable and resumable. The append-only
@@ -272,9 +316,16 @@ xscientist research run show video-followup-01 --repo ./my-study --goals
 
 This is the coordination layer for existing action, video, evidence, and
 experiment protocols; it does not bypass experiment admission or evidence
-verification. See [Research run index](docs/RESEARCH_RUNS.md).
+verification. See [Research run index](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md).
 
-## Agent handoffs — Published 0.1.6
+<a id="agent-contracts"></a>
+
+## Agent handoffs and review protocols
+
+With `research workflow run --autonomous`, the coordinator chooses the
+next step from the remaining budget, specialist findings and evidence gaps.
+A measured comparison can go directly to a judge. Conflicting claims can
+trigger another inspection or a pause for independent review.
 
 The evidence-review workflow gives each role a versioned input schema, output
 schema, system prompt, and asset context. Specialists can suggest a handoff
@@ -282,12 +333,12 @@ with `next_role`, `reason`, and `missing_inputs`. The coordinator can cite
 prior step IDs in `basis_step_refs`. The harness validates the citations and
 records the exact `handoff_step_refs` seen by each invocation.
 
-On the current main branch, `available_targets` lists delegation targets
+`available_targets` lists delegation targets
 and `available_step_refs` lists valid prior steps. Use
-[`workflow run --auto-repair`](docs/RESEARCH_RUNS.md#run-a-coordinator-led-asset-review)
+[`workflow run --auto-repair`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#run-a-coordinator-led-asset-review)
 to allow one additional call to correct a recoverable protocol error.
 The coordinator shares that allowance with the optional structured Judge.
-Both attempts remain in the ledger. Use [`--compare-accuracy`](docs/RESEARCH_RUNS.md#validate-an-accuracy-comparison)
+Both attempts remain in the ledger. Use [`--compare-accuracy`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#validate-an-accuracy-comparison)
 to require evidence-bound values, signed percentage points and direction.
 Add `--require-paired-test` to verify a recorded exact paired McNemar test.
 In this mode the host binds specialist assignments to the original question.
@@ -296,7 +347,7 @@ the host can move misplaced comparison fields without changing their values.
 Use `--structured-output` with Ollama or a schema-capable OpenAI Chat or
 `openai_compat` model. The host still validates each result. Measured
 reviews carry the original `task_scope` through delegation and repair.
-Inspect [`scope_check` and unresolved conflicts](docs/RESEARCH_RUNS.md#disagreements-in-a-measured-review)
+Inspect [`scope_check` and unresolved conflicts](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#disagreements-in-a-measured-review)
 to see which assertions were withheld pending an independent judgment.
 
 ```bash
@@ -304,14 +355,9 @@ xscientist research workflow contracts --role inspector
 xscientist research run show review-01 --goals --json
 ```
 
-[Role protocols and field definitions](https://github.com/smileformylove/XScientist/blob/v0.1.6/docs/RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
+[Role protocols and field definitions](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
 
-## Development main: structured research history
-
-This section describes unreleased protocol work on `main`; install the source
-build shown in the version note above before running its commands. From this
-heading onward, command examples target the source build unless a block is
-explicitly labeled **Published 0.1.6**.
+## Record a structured research history
 
 After you run the comparison proposed by `explore`, one guided command records
 what ran, its terminal status, the observed result, and any result file or
@@ -396,8 +442,7 @@ download and `ollama ls` to list local models:
 ollama pull gemma3
 ollama ls
 
-python -m pip install \
-  "xscientist[research,openai-compatible] @ git+https://github.com/smileformylove/XScientist.git@main"
+python -m pip install "xscientist[research,openai-compatible]==0.1.7"
 xscientist provider list
 xscientist start ./my-study --prepare-only
 xscientist start ./my-study
@@ -415,8 +460,7 @@ does not remove Docker isolation requirements for generated experiment code.
 Install the research runtime plus one provider client:
 
 ```bash
-python -m pip install \
-  "xscientist[research,openai] @ git+https://github.com/smileformylove/XScientist.git@main"
+python -m pip install "xscientist[research,openai]==0.1.7"
 export OPENAI_API_KEY="..."
 xscientist start ./hosted-study --prepare-only
 xscientist start ./hosted-study --max-cost-usd 10
@@ -433,8 +477,7 @@ the command never copies an exported secret into workspace files. The endpoint
 is stored in the workspace's permission-restricted, Git-ignored `.env` file:
 
 ```bash
-python -m pip install \
-  "xscientist[research,openai-compatible] @ git+https://github.com/smileformylove/XScientist.git@main"
+python -m pip install "xscientist[research,openai-compatible]==0.1.7"
 export OPENAI_COMPAT_API_KEY="..."
 xscientist init ./compatible-study \
   --provider custom \
@@ -645,38 +688,74 @@ Profiles expose one meaningful trade-off:
 
 Deep strategy commands remain available under `xscientist research`, but new
 users do not need to learn them before the first result. See the
-[deep-research protocol](https://github.com/smileformylove/XScientist/blob/main/docs/DEEP_RESEARCH_PROTOCOL.md)
-and [method-discovery protocol](https://github.com/smileformylove/XScientist/blob/main/docs/METHOD_DISCOVERY_PROTOCOL.md).
+[deep-research protocol](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/DEEP_RESEARCH_PROTOCOL.md)
+and [method-discovery protocol](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/METHOD_DISCOVERY_PROTOCOL.md).
+
+<a id="ara-reuse"></a>
+
+## Test ARA reuse on independent tasks
+
+An [Agent-Native Research Artifact (ARA)](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/ARA_STORAGE_LIFECYCLE.md)
+preserves the evidence and provenance behind a research decision. To test
+whether an asset helps, compare the **final delivered result** with the
+baseline on the same source, charging for attempted work and fallback.
+
+1. [Define the objective](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#measure-net-benefit-after-delivery)
+   and record paired outcomes for every method on each development source.
+   Keep these raw outcomes in `examples.json`. Save the full committed
+   `reuse-lock --explain` snapshot and its protocol hash separately.
+2. Derive `tasks.json` from unseen inputs alone. Freeze the choices and save
+   the returned `plan_hash` independently before collecting any test outcomes.
+3. Measure every method under the same budget. Add `outcomes` to each task
+   in the original order and audit the frozen decisions.
+
+```bash
+xscientist research methods increment-lock --semantic-risk \
+  --objective objective.json --snapshot snapshot.json --protocol-hash "$PROTOCOL_HASH" \
+  --examples examples.json --tasks tasks.json --json > routes.json
+
+# After independent measurement, use the plan hash saved at step 2.
+xscientist research methods increment-audit --semantic-risk \
+  --objective objective.json --plan routes.json --plan-hash "$PLAN_HASH" \
+  --holdouts holdouts.json --json
+```
+
+The [semantic risk policy](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#calibrate-semantic-risk-from-final-deliveries)
+uses only the selected development evidence. Inspect `semantic_audit.vs_strict`
+and `semantic_audit.vs_incremental` for recovered wins, newly introduced harm
+and mean net gain. A lower rejection count alone cannot establish improvement.
+Use `net-lock` and `net-audit` to [compare checkpoints](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#forecast-the-joint-benefit-of-reuse)
+on one independent panel. Reserve fresh sources after tuning on its results.
 
 ### Learn from replicated experiments
 
-The source build can [select and evaluate one research method](docs/RESEARCH_TRIALS.md)
+XScientist can [select and evaluate one research method](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md)
 using active evidence from earlier sources. Compare a candidate with the same
-baseline on two disjoint tests. Keep the choice, failures and gains in ARA.
+baseline on two disjoint tests. Keep the choice, failures and gains in the ARA.
 Use `research workflow run --autonomous` for evidence-based routing, and
 keep sampled video observations separate from verified conclusions.
 
-With [training profiles and transfer controls](docs/RESEARCH_TRIALS.md#choose-an-experiment-from-training-features),
+With [training profiles and transfer controls](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#choose-an-experiment-from-training-features),
 the coordinator can explore a challenger, repeat a comparison or retain the
 baseline. Compare conditional retrieval with global memory and the fixed
 baseline on the same unseen tasks. Lock choices before scoring.
 
-Use [open experiment designs](docs/RESEARCH_PROPOSALS.md) to generate a new
+Use [open experiment designs](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md) to generate a new
 formula, bind its prediction to the parent method and test one factor after
-repeated losses. [Measure contribution](docs/RESEARCH_TRIALS.md#measure-each-assets-contribution)
-by removing an asset and rerouting. For image reconstruction, [check required parts](docs/RESEARCH_TRIALS.md#check-visual-fidelity-and-required-parts)
+repeated losses. [Measure contribution](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#measure-each-assets-contribution)
+by removing an asset and rerouting. For image reconstruction, [check required parts](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#check-visual-fidelity-and-required-parts)
 and local edits before accepting an improvement in PSNR.
 
-The [development loop](docs/RESEARCH_PROPOSALS.md#run-a-development-loop)
+The [development loop](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#run-a-development-loop)
 asks for a fresh hypothesis after a setback and runs paired trials and
 ablations through a host evaluator. It reports progress against both the
 fixed control and the best earlier design. Use
-[`methods reuse-lock`](docs/RESEARCH_TRIALS.md#reuse-committed-development-scores)
+[`methods reuse-lock`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#reuse-committed-development-scores)
 to freeze per-task choices from committed ARA evidence before measuring
-new tasks. For photos, [check object retention](docs/RESEARCH_TRIALS.md#check-object-retention-automatically)
+new tasks. For photos, [check object retention](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#check-object-retention-automatically)
 with local detector weights. A missing or uncertain detection calls for review.
 
-With [visual operation search](docs/RESEARCH_PROPOSALS.md#compose-vector-operations-and-learn-from-visual-failures),
+With [visual operation search](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#compose-vector-operations-and-learn-from-visual-failures),
 the coordinator can compose several outputs from host-defined operations and
 revise the next experiment after a lost object match. Run
 `methods reuse-lock --guard-negative-transfer` to check local choices against
@@ -689,45 +768,48 @@ For a catalog with mixed transfer results, `methods reuse-lock --risk-policy
 --explain` estimates both potential gains and losses. Compare two frozen
 policies with `methods reuse-audit` on the same unseen tasks.
 
-[Continual search](docs/RESEARCH_PROPOSALS.md#continue-invention-across-development-batches)
+[Continual search](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#continue-invention-across-development-batches)
 can add one new program after retesting the catalog on each fresh batch.
-Reserve disjoint development sources for [adaptive risk calibration](docs/RESEARCH_TRIALS.md#reuse-committed-development-scores)
+Reserve disjoint development sources for [adaptive risk calibration](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#reuse-committed-development-scores)
 with `methods reuse-lock --adaptive-risk --explain`. Inspect the learned weights
 and their support before comparing frozen policies on unseen tasks.
 For a visible source photo, try `run_micro_repair` inside a lost object's box,
-then [fall back to a trusted render](docs/RESEARCH_PROPOSALS.md#fall-back-to-a-trusted-render)
+then [fall back to a trusted render](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#fall-back-to-a-trusted-render)
 if quality or object retention fails. Report results before and after fallback.
 
-For a compact image-to-code study, [invent a neighborhood operator](docs/RESEARCH_PROPOSALS.md#invent-a-neighborhood-operator)
-from development failures and [check the render with multiple detectors](docs/RESEARCH_PROPOSALS.md#check-a-render-with-multiple-detectors).
-[Named SVG views](docs/RESEARCH_TRIALS.md#read-object-labels-from-svg-code)
+<a id="visual-verification"></a>
+
+### Verify image reconstruction and object edits
+
+For an image-to-code study, budget the full SVG, including names and regions.
+Keep reconstruction quality, semantic retention and edit coverage separate.
+To propose a new representation, [invent a neighborhood operator](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#invent-a-neighborhood-operator)
+from development failures and [check the render with multiple detectors](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#check-a-render-with-multiple-detectors).
+[Named SVG views](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#read-object-labels-from-svg-code)
 make confirmed labels and regions readable from the file. Include their bytes
-when [measuring net benefit](docs/RESEARCH_TRIALS.md#measure-net-benefit-after-delivery).
-[Audit checkpoints](docs/RESEARCH_TRIALS.md#audit-learning-across-checkpoints)
+when [measuring net benefit](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#measure-net-benefit-after-delivery).
+[Audit checkpoints](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#audit-learning-across-checkpoints)
 against the same control with identical repair and fallback budgets.
-The agent can also [design polygon dictionaries](docs/RESEARCH_PROPOSALS.md#invent-a-vector-representation)
-from residual failures. Use [paired gain forecasts](docs/RESEARCH_TRIALS.md#reconsider-rejected-assets)
+The agent can also [design polygon dictionaries](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#invent-a-vector-representation)
+from residual failures. Use [paired gain forecasts](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#reconsider-rejected-assets)
 to test whether revisiting rejected assets helps. For editable artwork,
-[verify object edits](docs/RESEARCH_TRIALS.md#verify-an-object-edit) by rendering
+[verify object edits](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#verify-an-object-edit) by rendering
 the changed SVG and measuring which pixels moved.
 
-The investigator can also [design geometry and allocate bytes together](docs/RESEARCH_PROPOSALS.md#allocate-bytes-across-the-whole-drawing).
-Measure [independently editable layers](docs/RESEARCH_TRIALS.md#edit-a-visible-instance)
+The investigator can also [design geometry and allocate bytes together](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#allocate-bytes-across-the-whole-drawing).
+Measure [independently editable layers](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#edit-a-visible-instance)
 against a separate mask. To test whether experience improves delivery,
-[freeze counterfactual forecasts](docs/RESEARCH_TRIALS.md#forecast-the-joint-benefit-of-reuse)
+[freeze counterfactual forecasts](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#forecast-the-joint-benefit-of-reuse)
 and replay every checkpoint on the same unseen photos.
 
-The investigator can [nest residual shapes](docs/RESEARCH_PROPOSALS.md#invent-a-hierarchy-of-residual-shapes)
-and [check the final byte budget](docs/RESEARCH_PROPOSALS.md#enforce-the-budget-after-repair).
-[Learn the costs of missed gains and harmful transfers](docs/RESEARCH_TRIALS.md#learn-rejection-and-transfer-costs-together)
-from paired trials. [Calibrate semantic risk from final deliveries](docs/RESEARCH_TRIALS.md#calibrate-semantic-risk-from-final-deliveries)
-and audit which rejected assets would have helped on unseen tasks.
-[Moving an instance](docs/RESEARCH_TRIALS.md#move-an-instance-and-estimate-its-background)
+The investigator can [nest residual shapes](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#invent-a-hierarchy-of-residual-shapes)
+and [check the final byte budget](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROPOSALS.md#enforce-the-budget-after-repair).
+[Moving an instance](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_TRIALS.md#move-an-instance-and-estimate-its-background)
 also exposes which parts of the background had to be estimated.
 
-### Reuse a reviewed procedure
+## Reuse a reviewed procedure
 
-The source build can derive an advisory `SKILL.md` from one reviewed run or
+XScientist can derive an advisory `SKILL.md` from one reviewed run or
 the steps shared across two to eight independent runs. Compare a baseline
 and an isolated trial on historical and holdout tasks before selecting a
 version. Preview a composition locally, then opt into role-specific retrieval
@@ -741,69 +823,46 @@ xscientist research skill retrieve --domain measurement --task "Check calibratio
 xscientist research workflow contracts --auto-skills --role inspector
 ```
 
-See [the skill lifecycle and command examples](docs/RESEARCH_RUNS.md#distill-and-evaluate-a-reusable-skill)
+See [the skill lifecycle and command examples](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#distill-and-evaluate-a-reusable-skill)
 for induction, evaluation, automatic or explicit reuse, recovery and rollback.
-You can also [declare prerequisites and compare a composition with one member removed](docs/RESEARCH_RUNS.md#declare-prerequisites-and-measure-a-members-contribution),
-[derive candidate revisions from failed work](docs/RESEARCH_RUNS.md#generate-a-candidate-from-a-failed-activation)
-and [find saved video findings for replay](docs/VIDEO_EVIDENCE.md#find-and-replay-saved-findings).
-For sampled videos, [index frames with local CLIP](docs/VIDEO_EVIDENCE.md#search-sampled-frames-with-local-clip)
-and [find ordered events across assets](docs/VIDEO_EVIDENCE.md#find-events-in-sampled-video)
-using `research video search-events`. Each match retains its source, region
-and sample timestamps. For [aligned frame matching](docs/VIDEO_EVIDENCE.md#locate-an-aligned-frame-across-videos),
-`search-deep --hybrid` combines CLIP similarity with color and local structure.
-Ordered deep event search now requires a 0.05 cosine lead by default.
-Use `--min-margin 0` to reproduce the previous behavior.
-[Refresh a deep index](docs/VIDEO_EVIDENCE.md#refresh-a-deep-index-by-content)
-with `--previous-index` and its trusted hash to encode only new images.
-Try [`search-events --temporal`](docs/VIDEO_EVIDENCE.md#recover-weak-steps-with-temporal-scoring)
-to score adjacent steps together and inspect local peaks.
-For a more selective search, [`--high-precision`](docs/VIDEO_EVIDENCE.md#check-each-step-independently)
-checks each step separately. Inspect recall on continuous camera movement.
-For brief transitions, [`video observe --motion`](docs/VIDEO_EVIDENCE.md#sample-motion-under-a-frame-budget)
-uses an extra grayscale pass to adjust a limited number of sample times.
-Try [`search-events --continuous`](docs/VIDEO_EVIDENCE.md#detect-sustained-phase-changes)
-to find sustained changes in relative prompt scores. Review the two cited
-frames around each switch. Both options are experimental and opt-in.
-For a single change in a bounded window, [`video search-actions`](docs/VIDEO_ACTIONS.md)
-can use ordered X-CLIP windows, a blind visual review, or both. Check motion
-against a tracked target and calibrate using reverse and incomplete actions
-from separate sources before relying on the result.
-
-Use `research skill statistics` to [compare omissions across tasks](docs/RESEARCH_RUNS.md#compare-contributions-across-tasks).
-Preview [role-specific dependency suggestions](docs/RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)
+You can also [declare prerequisites and compare a composition with one member removed](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#declare-prerequisites-and-measure-a-members-contribution),
+[derive candidate revisions from failed work](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#generate-a-candidate-from-a-failed-activation)
+and [find saved video findings for replay](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md#find-and-replay-saved-findings).
+Use `research skill statistics` to [compare omissions across tasks](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#compare-contributions-across-tasks).
+Preview [role-specific dependency suggestions](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#learn-prerequisites-from-paired-omissions)
 with `research skill dependencies` before enabling `--learn-dependencies`.
-[Reflect on scientific outcomes](docs/RESEARCH_RUNS.md#reflect-on-scientific-outcomes)
+[Reflect on scientific outcomes](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#reflect-on-scientific-outcomes)
 with `research skill reflect` to distinguish valid negative results from
 missing evidence and workflow failures.
-[Evaluate longer-term scientific outcomes](docs/RESEARCH_RUNS.md#evaluate-long-term-scientific-outcomes)
+[Evaluate longer-term scientific outcomes](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#evaluate-long-term-scientific-outcomes)
 with `research skill outcomes --version "$VERSION"`. Add `--rank-by-outcomes`
 to adjust retrieval using comparable experiment results, independent
 replications and evidence quality. Use `--auto-revise-outcomes` to
-[propose a targeted candidate](docs/RESEARCH_RUNS.md#generate-a-candidate-from-research-outcomes)
+[propose a targeted candidate](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#generate-a-candidate-from-research-outcomes)
 when a new review contributes to a repeated concern. The selected version
 stays in service until a candidate passes evaluation and explicit selection.
 
-Use `research skill causal` to [randomize access to a Skill](docs/RESEARCH_RUNS.md#measure-the-effect-of-skill-access-on-prediction-choices)
+Use `research skill causal` to [randomize access to a Skill](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#measure-the-effect-of-skill-access-on-prediction-choices)
 and measure the effect on a model's choices between frozen predictions.
 The experiment sends numeric predictions and advisory text to the chosen
-model. To [test scientific result review](docs/RESEARCH_RUNS.md#measure-the-effect-of-a-skill-on-research-result-reviews),
+model. To [test scientific result review](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#measure-the-effect-of-a-skill-on-research-result-reviews),
 use `--task metric-audit`. The model receives aggregate measurements
 and drafts with controlled reporting errors. Compare correct reviews,
 missed errors and false alarms. Replay either pinned receipt locally with
-`skill causal-replay`. With [`--auto-revise-audit`](docs/RESEARCH_RUNS.md#revise-a-skill-from-audit-errors-and-test-it-on-a-separate-study),
+`skill causal-replay`. With [`--auto-revise-audit`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#revise-a-skill-from-audit-errors-and-test-it-on-a-separate-study),
 a completed metric audit can propose a child tailored to the observed
 errors. Use `skill audit-holdout` to compare it with the selected parent on
-another study. [`skill audit-rounds`](docs/SKILL_AUDIT_ROUNDS.md) replays
+another study. [`skill audit-rounds`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/SKILL_AUDIT_ROUNDS.md) replays
 multiple independent studies and reports per-study wins, ties, losses and
 equal-weight averages. Selection still requires explicit approval.
-Use [`skill audit-competition`](docs/SKILL_AUDIT_ROUNDS.md) to rank sibling
+Use [`skill audit-competition`](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/SKILL_AUDIT_ROUNDS.md) to rank sibling
 revisions on matched trials across domains. After repeated attributable
 worker failures, `skill auto-rollback --version "$CHILD"` previews recovery
 of a previously selected, verified parent. Add `--apply` to record it.
 To enable automatic recovery on a particular observation, use
 `skill observe --version "$CHILD" --run "$RUN" --auto-rollback`.
 
-### Offline evolution harness audit
+## Offline evolution harness audit
 
 An EvoTrainer-inspired, deterministic audit can compare a content-addressed
 version lineage before any candidate reaches the promotion gate:
@@ -827,13 +886,13 @@ pass in one domain, and need two validated domains for cross-domain status.
 `self_evolution` consumes the audit as advisory lessons,
 `evolution_program` proposes bounded later-epoch intents, and
 `evolution_gate` remains the sole promotion authority. See the
-[runtime contract](https://github.com/smileformylove/XScientist/blob/main/docs/EVOLUTION_RUNTIME.md).
+[runtime contract](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/EVOLUTION_RUNTIME.md).
 This is not online RL or automatic training.
 
-### FAR-inspired opportunity funnel
+## FAR-inspired opportunity funnel
 
 For literature-to-open-problem discovery, the [FAR-inspired opportunity
-funnel](https://github.com/smileformylove/XScientist/blob/main/docs/OPPORTUNITY_FUNNEL.md) records a complete, bounded path from
+funnel](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/OPPORTUNITY_FUNNEL.md) records a complete, bounded path from
 direction to candidate pool, attempt, independent judgment, importance grade,
 and resource allocation. Every candidate—including `known`, `none`, failed,
 and not-yet-attempted rows—remains auditable. Allocation is fail-closed until
@@ -1010,7 +1069,7 @@ Until that chain is complete, XScientist labels the output
 `submission_ready`. Result JSON also includes
 `scientific_evidence_failures` and short `scientific_evidence_next_actions`, so
 a blocked run tells you what to fix next instead of silently lowering a score.
-See the [research integrity contract](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_INTEGRITY.md) for the exact
+See the [research integrity contract](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_INTEGRITY.md) for the exact
 record fields and replay requirements.
 
 Save a meaningful manual change before trying a risky alternative. Rollback is
@@ -1066,7 +1125,7 @@ XScientist can prepare a metadata-only, hash-bound package for a public Exuvia
 discussion, but this repository does not include an Exuvia client or credentials
 and never publishes remotely by default. This post was published through an
 explicit, operator-authorized API action, not a built-in adapter or background
-publishing loop. See the full [Exuvia exchange guide](docs/EXUVIA.md)
+publishing loop. See the full [Exuvia exchange guide](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/EXUVIA.md)
 for the commands, review gate, and the claim/evidence correction workflow.
 
 The post invites discussion of claim-to-evidence provenance and the energy-cascade
@@ -1161,7 +1220,7 @@ rollouts; either missing input fails closed.
 The audit is payload-free and fail-closed. It reports blockers and warnings,
 never trusts the legacy `identity_verified` boolean by itself, never turns an
 LLM judge into ground truth, and keeps both quality and causal claims disabled.
-See the [rollout contract](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_ROLLOUTS.md)
+See the [rollout contract](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_ROLLOUTS.md)
 for the boundary and schema details.
 
 ### Belief-context projection (BCG-inspired)
@@ -1194,7 +1253,7 @@ xscientist research belief-audit belief.json --json
 
 These commands audit context integrity, not scientific truth, and never inherit
 BCG's self-reported benchmark numbers. See the full
-[belief-context boundary](https://github.com/smileformylove/XScientist/blob/main/docs/BELIEF_CONTEXT.md).
+[belief-context boundary](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/BELIEF_CONTEXT.md).
 
 ### Fast/slow evidence routing
 
@@ -1248,10 +1307,10 @@ The pilot never downloads data, reads gold conclusions, calls a provider, or
 executes a model rollout. It reports `official_comparable: false` and keeps
 three measurements separate: task-contract validity, A–F artifact coverage, and
 XScientist's `trace → replay → verify` plus metacognitive repair signals. See
-[the benchmark protocol](https://github.com/smileformylove/XScientist/blob/main/docs/BENCHMARKS.md) for the exact boundary and the
+[the benchmark protocol](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/BENCHMARKS.md) for the exact boundary and the
 [official task dataset](https://huggingface.co/datasets/PrentisAI/AutoResearchEval).
 The benchmark-driven completion status and explicit blockers are in the
-[optimization status](https://github.com/smileformylove/XScientist/blob/main/docs/OPTIMIZATION_ROADMAP.md); it contains no dated
+[optimization status](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/OPTIMIZATION_ROADMAP.md); it contains no dated
 delivery plan or unverified completion promise.
 
 The report also contains a bounded `diagnostics` backlog. `P0` means a fair
@@ -1416,8 +1475,8 @@ xscientist benchmark systems --json > system-comparison.json
 xscientist benchmark systems --workspace ./first-study --show-process
 ```
 
-See the [English comparison](https://github.com/smileformylove/XScientist/blob/main/docs/SYSTEM_COMPARISON.md) and
-[中文对比](https://github.com/smileformylove/XScientist/blob/main/docs/SYSTEM_COMPARISON.zh.md). Each row records its primary paper or
+See the [English comparison](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/SYSTEM_COMPARISON.md) and
+[中文对比](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/SYSTEM_COMPARISON.zh.md). Each row records its primary paper or
 official repository, the benchmark layer it actually measures, and an explicit
 status (`reported_primary`, `local_observed`, `scoped_component`, or
 `not_measured_here`). The report hard-codes
@@ -1456,7 +1515,7 @@ usability, not claim that XScientist beats or matches researchers.
 
 #### External human baselines (source-audited)
 
-We also maintain a [source-audited inventory of public human baselines](https://github.com/smileformylove/XScientist/blob/main/docs/HUMAN_BASELINES.md),
+We also maintain a [source-audited inventory of public human baselines](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/HUMAN_BASELINES.md),
 updated 2026-08-23. It separates real participant runs from leaderboard/SOTA
 references, expert validation, human judge calibration, and human+agent
 workflow studies. The strongest directly measured rows include RE-Bench (61
@@ -1736,7 +1795,7 @@ revert, blame, and audit possible. The approaches are complementary: Recuris
 strengthens long-horizon execution reliability, but it cannot replace novelty
 review, strong baselines, ablations, statistical robustness, reproducibility,
 independent review, or claim-evidence closure. See the full
-[research lineage](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_LINEAGE.md),
+[research lineage](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_LINEAGE.md),
 [third-party notices](https://github.com/smileformylove/XScientist/blob/main/THIRD_PARTY_NOTICES.md),
 and machine-readable [upstream provenance](https://github.com/smileformylove/XScientist/blob/main/provenance/upstream_sources.json).
 
@@ -1760,17 +1819,17 @@ new user needs.
 
 The public orchestration surface lives in `xscientist/`, the experiment
 workflow in `ai_scientist/`, and versioned schemas in
-`ai_scientist/protocol/`. See [Architecture](https://github.com/smileformylove/XScientist/blob/main/docs/ARCHITECTURE.md).
+`ai_scientist/protocol/`. See [Architecture](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/ARCHITECTURE.md).
 
 ## Installation
 
 | Channel | Command |
 | --- | --- |
-| Published 0.1.6 | `python -m pip install "xscientist==0.1.6"` |
+| Published 0.1.7 | `python -m pip install "xscientist==0.1.7"` |
 | Development `main` | `python -m pip install "xscientist @ git+https://github.com/smileformylove/XScientist.git@main"` |
 | Contributor | `python -m pip install -e ".[research,openai,dev]" -c requirements/constraints-ci.txt` |
 
-Pin a commit rather than `main` for an exactly repeatable experiment.
+For a repeatable source installation, replace `@main` with a commit hash.
 
 Install optional capabilities only when a study needs them:
 
@@ -1779,6 +1838,8 @@ Install optional capabilities only when a study needs them:
 | `research` | End-to-end autonomous research runtime |
 | provider extra | Exactly one model client or compatible route |
 | `plot`, `pdf`, `pdf-layout`, `ml` | Specialist experiment capabilities |
+| `video-tracking` | Foreground tracking and camera motion checks |
+| `video-deep` | Local CLIP and X-CLIP encoders with separately supplied weights |
 | `service` | FastAPI/Uvicorn service |
 | `trust` | Optional signing primitives |
 | `full` | Backward-compatible all-in-one environment |
@@ -1791,7 +1852,7 @@ study's experiment stack.
 
 An autonomous project keeps configuration, ideas, experiments, papers, logs,
 and ARA handoff artifacts separate. The exact layout is documented in
-[Output directories](https://github.com/smileformylove/XScientist/blob/main/docs/guides/OUTPUT_DIRECTORIES.md).
+[Output directories](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/guides/OUTPUT_DIRECTORIES.md).
 
 | Boundary | Default |
 | --- | --- |
@@ -1826,19 +1887,19 @@ print(result.returncode)
 
 | Need | Guide |
 | --- | --- |
-| First project and recovery | [Getting started](https://github.com/smileformylove/XScientist/blob/main/docs/GETTING_STARTED.md) · [Long-running guide](https://github.com/smileformylove/XScientist/blob/main/docs/LONG_RUNNING_GUIDE.md) |
-| Research history and protocol | [Local Research Git](https://github.com/smileformylove/XScientist/blob/main/docs/LOCAL_RESEARCH_GIT.md) · [Protocol v2](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_PROTOCOL_V2.md) |
-| Video assets and temporal evidence | [Video evidence commands, VLM integration and roadmap](https://github.com/smileformylove/XScientist/blob/main/docs/VIDEO_EVIDENCE.md) |
-| Literature opportunities | [Opportunity funnel](https://github.com/smileformylove/XScientist/blob/main/docs/OPPORTUNITY_FUNNEL.md) · [FAR paper](https://arxiv.org/abs/2608.16977) |
-| Research policy rollouts | [Rollout contract](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_ROLLOUTS.md) · [Faraday paper](https://arxiv.org/abs/2608.13331) |
-| Resumable cross-action runs | [Research run index](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_RUNS.md) |
-| Belief-aware decision context | [Belief-context projection](https://github.com/smileformylove/XScientist/blob/main/docs/BELIEF_CONTEXT.md) · [BCG project](https://github.com/bigai-nlco/belief-context-graph) |
-| Research/code lineage and licenses | [Research lineage](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_LINEAGE.md) · [Third-party notices](https://github.com/smileformylove/XScientist/blob/main/THIRD_PARTY_NOTICES.md) |
-| Integrity and scientific strategy | [Research integrity](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_INTEGRITY.md) · [Science constitution](https://github.com/smileformylove/XScientist/blob/main/docs/SCIENCE_CONSTITUTION.md) |
+| First project and recovery | [Getting started](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/GETTING_STARTED.md) · [Long-running guide](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/LONG_RUNNING_GUIDE.md) |
+| Research history and protocol | [Local Research Git](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/LOCAL_RESEARCH_GIT.md) · [Protocol v2](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_PROTOCOL_V2.md) |
+| Video assets and temporal evidence | [Video evidence commands, VLM integration and roadmap](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/VIDEO_EVIDENCE.md) |
+| Literature opportunities | [Opportunity funnel](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/OPPORTUNITY_FUNNEL.md) · [FAR paper](https://arxiv.org/abs/2608.16977) |
+| Research policy rollouts | [Rollout contract](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_ROLLOUTS.md) · [Faraday paper](https://arxiv.org/abs/2608.13331) |
+| Resumable cross-action runs | [Research run index](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md) |
+| Belief-aware decision context | [Belief-context projection](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/BELIEF_CONTEXT.md) · [BCG project](https://github.com/bigai-nlco/belief-context-graph) |
+| Research/code lineage and licenses | [Research lineage](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_LINEAGE.md) · [Third-party notices](https://github.com/smileformylove/XScientist/blob/main/THIRD_PARTY_NOTICES.md) |
+| Integrity and scientific strategy | [Research integrity](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_INTEGRITY.md) · [Science constitution](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/SCIENCE_CONSTITUTION.md) |
 | Review quality and issue closure | [Review guidance](https://github.com/smileformylove/XScientist/blob/main/REVIEW.md): evidence-backed findings, version-bound scoped closure, risk, and convergence |
-| Current limitations and audit | [2026 project audit](https://github.com/smileformylove/XScientist/blob/main/docs/PROJECT_AUDIT_2026-08.md) · [Onboarding audit](https://github.com/smileformylove/XScientist/blob/main/docs/ONBOARDING_AUDIT.md) |
-| SDK, HTTP API, and adapters | [SDK/API](https://github.com/smileformylove/XScientist/blob/main/docs/guides/SDK_AND_API.md) · [DAG/adapters](https://github.com/smileformylove/XScientist/blob/main/docs/RESEARCH_DAG_AND_ADAPTERS.md) |
-| Configuration and operations | [Configuration](https://github.com/smileformylove/XScientist/blob/main/docs/CONFIG_REFERENCE.md) · [Operations](https://github.com/smileformylove/XScientist/blob/main/docs/OPERATIONS_CHECKLIST.md) |
+| Current limitations and audit | [2026 project audit](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/PROJECT_AUDIT_2026-08.md) · [Onboarding audit](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/ONBOARDING_AUDIT.md) |
+| SDK, HTTP API, and adapters | [SDK/API](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/guides/SDK_AND_API.md) · [DAG/adapters](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_DAG_AND_ADAPTERS.md) |
+| Configuration and operations | [Configuration](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/CONFIG_REFERENCE.md) · [Operations](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/OPERATIONS_CHECKLIST.md) |
 
 Run `xscientist --help` for the small everyday command set and
 `xscientist research --help` for the complete scientific protocol surface.

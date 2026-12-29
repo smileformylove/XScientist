@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/smileformylove/XScientist/main/docs/xscientist-evidence-mark.png" width="220" alt="XScientist 证据路径标志">
+  <img src="https://raw.githubusercontent.com/smileformylove/XScientist/v0.1.7/docs/xscientist-evidence-mark.png" width="220" alt="XScientist 证据路径标志">
 </p>
 
 <h1 align="center">XScientist</h1>
 
-<p align="center"><strong>把一个想法变成面向网页、文本和视频证据的 Git 式科研历史。</strong></p>
+<p align="center"><strong>从一个问题开始，让研究代理设计实验、核对证据，积累可以复用的科研资产。</strong></p>
 
 <p align="center">
-  只带来一个想法也可以——不要求先懂模型或 API Key。XScientist 会帮助检验它，
-  但不会隐藏不确定性、失败尝试、相反证据，或视频观察背后的来源与时间区间。
+  XScientist 用 Git 式历史记录每次实验的输入、选择、失败和交付结果。
+  你可以追溯一项结论引用了哪段证据，也可以用独立任务检验复用历史经验是否真的有帮助。
 </p>
 
 <p align="center">
@@ -21,11 +21,12 @@
 
 <p align="center">
   <a href="#quick-start">快速开始</a> ·
-  <a href="#搜索网页并使用视频证据--pypi-016">网页与视频证据</a> ·
+  <a href="#release-017">0.1.7 新功能</a> ·
+  <a href="#ara-reuse">ARA 复用评估</a> ·
+  <a href="#video-evidence">网页与视频证据</a> ·
   <a href="#从任务对照中学习-skill-依赖">Skill 依赖</a> ·
   <a href="#运行自主研究">自主研究</a> ·
-  <a href="#far-启发的研究机会漏斗">研究机会漏斗</a> ·
-  <a href="#信念上下文投影受-bcg-启发">信念上下文</a> ·
+  <a href="#agent-contracts">Agent 协议</a> ·
   <a href="#检查审计与复现">审计复现</a> ·
   <a href="#安装方式">安装</a> ·
   <a href="https://zhuanlan.zhihu.com/p/2027818800238666075">项目随笔</a> ·
@@ -36,28 +37,43 @@
 
 ## 三条命令开始
 
-PyPI 正式版 `0.1.6` 需要 Python 3.10+ 和 Git。第一步不需要模型、API Key、Docker
+PyPI 正式版 `0.1.7` 需要 Python 3.10+ 和 Git。第一步不需要模型、API Key、Docker
 或付费服务：
 
 ```bash
-python -m pip install "xscientist==0.1.6"
+python -m pip install "xscientist==0.1.7"
 xscientist explore ./my-study --lang zh
 xscientist status ./my-study --lang zh
 ```
 
-`explore` 只保存你亲自提供的内容；`status` 只突出当前优先级最高的下一步。
+第一次运行时，`explore` 通过问答记录研究问题、可检验的假设和待补的证据。
+`status` 给出优先级最高的下一步。已有项目可直接升级并确认当前命令使用的版本。
 
-> **版本边界：** 明确标为 **PyPI 0.1.6** 的章节只使用正式版支持的命令。本页其余
-> 内容还会记录 `main` 分支尚未发布的协议能力；运行这些功能前需从源码安装：
-> `python -m pip install "xscientist @ git+https://github.com/smileformylove/XScientist.git@main"`。
-> 开发版会使用后续开发版本标识，避免误复用 `0.1.6` 的执行器镜像。需要严格复现时，
-> 请固定源码 commit，不要跟随变化中的 `main`。
+```bash
+python -m pip install --upgrade "xscientist==0.1.7"
+python -m xscientist --version
+```
 
-> **重要：** XScientist 目前是 Alpha 科研软件，不是科学事实机器。自主运行可能调用
-> 付费模型；生成代码必须经过配置好的隔离执行器；机器生成的结论在补齐证据和独立
-> 评审门禁前都不是已验证事实。
+<a id="release-017"></a>
 
-## 先选最短路径 — PyPI 0.1.6
+## 0.1.7 新功能
+
+| 想解决的问题 | 可以从这里开始 | 需要核对的结果 |
+| --- | --- | --- |
+| 主 Agent 如何选择下一步 | [查看角色协议](RESEARCH_RUNS.md#run-a-coordinator-led-asset-review)，用 `research workflow contracts` 核对输入输出 | 交接来源、任务边界、缺少的输入、修复记录和剩余预算 |
+| 旧方法在新任务上是否仍然有用 | [ARA 复用评估](#ara-reuse)，在锁定和审计阶段启用 `--semantic-risk` | 真实收益、误拒、负迁移，以及代码和视觉语义各自的变化 |
+| 怎样从失败中改进方法 | [持续设计新程序](RESEARCH_PROPOSALS.md#continue-invention-across-development-batches)，在独立任务上[比较 Skill 版本](#skill-evaluation) | 配对对照、新增损失和能否恢复旧版本 |
+| 视频里哪个时段支持结论 | [检索多模态索引](VIDEO_EVIDENCE.md#search-a-multimodal-video-index)，再[核查动作](VIDEO_ACTIONS.md) | 来源、时间区间、引用帧和反例 |
+| 图像转代码能否兼顾体积与语义 | [分层表示与预算](RESEARCH_PROPOSALS.md#invent-a-hierarchy-of-residual-shapes)，[独立编辑和重渲染](RESEARCH_TRIALS.md#move-an-instance-and-estimate-its-background) | 最终文件字节、画质、对象覆盖率、越界和估计的背景区域 |
+
+[版本记录](https://github.com/smileformylove/XScientist/blob/v0.1.7/CHANGELOG.md)列出了本次变更。本文的安装示例以 PyPI 0.1.7 为准。
+如需跟进开发版 main，请查看[安装方式](#安装方式)。复现实验时固定包版本或提交号，并记录
+模型、评估器、预算与资产版本。
+
+> XScientist 目前处于 Alpha 阶段。调用托管模型可能产生费用，生成代码需要隔离执行器。
+> 自动生成的结论要经过证据核对与独立评审，才能用于科研判断。
+
+## 先选最短路径
 
 | 你的起点 | 先运行 | Provider 或成本 | 立即得到什么 |
 | --- | --- | --- | --- |
@@ -156,7 +172,9 @@ CAS 绑定命令放在“下一步”的首位。
 则 `input_binding.required=true` 且 `executable_after_binding=false`；自动化程序
 在这些值由人提供之前不得执行该模板。
 
-## 搜索网页并使用视频证据 — PyPI 0.1.6
+<a id="video-evidence"></a>
+
+## 搜索网页并使用视频证据
 
 XScientist 可以把公开网页和视频搜索作为有界的发现步骤，再把选定的来源和本地媒体
 转成可审计的科研输入。搜索结果在被选择并绑定为来源或视频资产之前只是候选线索，
@@ -197,14 +215,16 @@ VLM 检查受明确的帧数和 Token 预算限制；返回结果在通过既有
 观察。详见[可审计网页搜索](WEB_SEARCH.md)和[视频资产与证据](VIDEO_EVIDENCE.md)，
 其中包括 Provider 配置、隐私边界、时间采样以及受 Harness2 启发的改进路线。
 
-## Agent 间交接协议 — PyPI 0.1.6
+<a id="agent-contracts"></a>
+
+## Agent 间交接协议
 
 证据审阅为每个角色提供有版本的输入、输出 Schema、系统 prompt 和资产上下文。
 子 Agent 可用 `next_role`、`reason` 和 `missing_inputs` 建议下一步。
 主 Agent 可用 `basis_step_refs` 引用决策所依据的前序步骤。
 Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_refs`。
 
-当前主分支将可委派的 `available_targets` 和可引用的 `available_step_refs` 分开。
+0.1.7 将可委派的 `available_targets` 和可引用的 `available_step_refs` 分开。
 后者为空时省略 `basis_step_refs`。在 `workflow run` 中加上 `--auto-repair` 后，
 主 Agent 和启用了结构化校验的评审员在整次运行中共享一次额外纠错机会。
 主 Agent 可纠正 JSON 格式、字段缺失或多余、步骤引用错误。
@@ -293,12 +313,45 @@ ARA 用同图配对的净分差[复查原策略拒绝的资产](RESEARCH_TRIALS.
 
 主研究代理可以[逐层表示剩余误差](RESEARCH_PROPOSALS.md#invent-a-hierarchy-of-residual-shapes)，
 并[在修复后核对全图字节预算](RESEARCH_PROPOSALS.md#enforce-the-budget-after-repair)。
-用配对试验[联合学习误拒和负迁移成本](RESEARCH_TRIALS.md#learn-rejection-and-transfer-costs-together)。
-在 `increment-lock` 和 `increment-audit` 同时加上 `--semantic-risk`，
-即可[根据最终交付收益校准语义风险](RESEARCH_TRIALS.md#calibrate-semantic-risk-from-final-deliveries)。
-只有指定快照中的配对证据参与学习。每项资产都要反复超过原先选中的方案，
-并在独立任务上核对实际挽回的收益和新增损失。
-[移动对象时](RESEARCH_TRIALS.md#move-an-instance-and-estimate-its-background)，可核对背景中哪些区域来自估计。
+[移动对象时](RESEARCH_TRIALS.md#move-an-instance-and-estimate-its-background)，系统会估计新露出的背景。
+原图被遮挡的区域通常没有真值，编辑范围通过检查也不能证明恢复的背景真实。
+
+<a id="ara-reuse"></a>
+
+### 用最终交付结果判断 ARA 是否值得复用
+
+例如，一次修复提高了局部得分，最终却超出预算而退回原方案。评估复用收益时，应记录
+实际交付的文件、失败状态和全部尝试成本。仅记录被选中的候选，无法判断被拒绝的资产本来能否获益。
+
+1. 按[最终交付协议](RESEARCH_TRIALS.md#measure-net-benefit-after-delivery)准备相同条件下每个来源的基线与候选结果，
+   将开发证据提交到研究库。用 `reuse-lock --explain` 保存完整快照，并独立保存其协议哈希。
+2. 在看到留出结果之前锁定选择。`tasks.json` 只含任务来源、领域和输入特征。
+3. 保存输出中的 `plan_hash`。在相同留出任务上测量每个方法，按原始顺序写入 `holdouts.json`，再执行审计。
+
+```bash
+xscientist research methods increment-lock --semantic-risk \
+  --objective objective.json --snapshot snapshot.json \
+  --protocol-hash "$PROTOCOL_HASH" --examples examples.json \
+  --tasks tasks.json --json > semantic-plan.json
+
+# PLAN_HASH 应在留出测量前独立保存。
+xscientist research methods increment-audit --semantic-risk \
+  --objective objective.json --plan semantic-plan.json \
+  --plan-hash "$PLAN_HASH" --holdouts holdouts.json --json
+```
+
+`--semantic-risk` 是可选策略。它用指定快照里的配对结果[校准语义风险](RESEARCH_TRIALS.md#calibrate-semantic-risk-from-final-deliveries)，
+分别估计代码和视觉语义下降的频率、幅度。放宽限制前，候选必须反复超过实际将被替换的方案。
+证据不足时沿用原有的[联合成本规则](RESEARCH_TRIALS.md#learn-rejection-and-transfer-costs-together)。
+
+| 报告字段 | 如何判断 |
+| --- | --- |
+| `semantic_audit.vs_strict` | 对比原联合策略，核对挽回的机会、失去的收益和新增损失 |
+| `semantic_audit.vs_incremental` | 与增量选择器比较平均净收益和负迁移 |
+| `semantic_audit.by_source` | 逐条追溯为什么换方案，以及实际交付发生了什么变化 |
+| `rounds[].semantic_policy` | 用 `net-lock` 和 `net-audit` 比较多个检查点。值为 `null` 表示该轮保留严格策略 |
+
+误拒减少时仍需检查损失是否上升。用评估结果调整策略后，要在新的独立任务上复核。
 
 ### 对照实验的结构化判断
 
@@ -336,13 +389,11 @@ xscientist research workflow contracts --role inspector
 xscientist research run show review-01 --goals --json
 ```
 
-[角色协议和字段说明](https://github.com/smileformylove/XScientist/blob/v0.1.6/docs/RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
+[角色协议和字段说明](https://github.com/smileformylove/XScientist/blob/v0.1.7/docs/RESEARCH_RUNS.md#inspect-the-role-to-role-handoff)
 
-## 开发版 main：结构化科研历史
+## 结构化科研历史
 
-本节描述 `main` 分支尚未发布的协议能力；运行其中命令前，请先按上方版本说明安装
-源码版。从这个标题开始，除非代码块明确标为 **PyPI 0.1.6**，命令示例都以源码版
-为准。
+可以用正式版记录研究决定、保存检查点、比较不同尝试，并把复现所需的上下文交给下一位研究者。
 
 执行完 `explore` 建议的比较后，用一条引导命令记录实际做了什么、终止状态、观察
 结果，以及你愿意提供的结果文件或复现命令：
@@ -402,9 +453,11 @@ xscientist research trajectory --repo ./my-study
 权限。分支内 `@latest:<kind>` 按 first-parent 引入顺序解析；如果同一个 checkpoint
 引入多个同类型的最新对象，系统会安全拒绝猜测，此时必须使用明确对象 ID。
 
+<a id="从任务对照中学习-skill-依赖"></a>
+
 ### 从任务对照中学习 Skill 依赖
 
-以下命令面向 `main` 开发版。准备两个不同任务，每个任务分别运行完整组合、去掉 A、去掉 B
+准备两个不同任务，每个任务分别运行完整组合、去掉 A、去掉 B
 三种配置。保持同一任务的目标、模型和预算一致，启用 `--record-clock`，通过
 `--omit-skill` 指定移除的版本。采集时不要预设依赖。
 
@@ -500,6 +553,8 @@ xscientist research skill causal --task metric-audit --version "$VERSION" \
 与 `audit.skill` 的 `false_alarms`、`missed_defects` 和 `wrong_field`，可以区分误报、
 漏报和定位错误。此实验衡量受控审阅能力，不能据此推断训练收益或自动升降级。
 可用上面的 `causal-replay` 复算，换成本次回执和对应的哈希。
+
+<a id="skill-evaluation"></a>
 
 ### 根据审阅错误改版并在独立数据上评估
 
@@ -615,6 +670,8 @@ xscientist research video search-events --step "a red screen" --step "a blue scr
 [目标跟踪](VIDEO_TRACKING.md) 检查转折附近的相对运动。可用独立来源的逆序和
 缺步样本校准阈值。该命令不会自动上传画面，需自行核验定位和漏报。
 
+<a id="运行自主研究"></a>
+
 ## 运行自主研究
 
 离线引导能够整理用户亲自给出的判断，但不能诚实地凭空产生领域知识、数据或科研
@@ -640,7 +697,7 @@ ollama pull gemma3
 ollama ls
 
 python -m pip install \
-  "xscientist[research,openai-compatible] @ git+https://github.com/smileformylove/XScientist.git@main"
+  "xscientist[research,openai-compatible]==0.1.7"
 xscientist provider list
 xscientist start ./my-study --prepare-only
 xscientist start ./my-study
@@ -657,7 +714,7 @@ xscientist start ./my-study
 
 ```bash
 python -m pip install \
-  "xscientist[research,openai] @ git+https://github.com/smileformylove/XScientist.git@main"
+  "xscientist[research,openai]==0.1.7"
 export OPENAI_API_KEY="..."
 xscientist start ./hosted-study --prepare-only
 xscientist start ./hosted-study --max-cost-usd 10
@@ -674,7 +731,7 @@ xscientist start ./hosted-study --max-cost-usd 10
 
 ```bash
 python -m pip install \
-  "xscientist[research,openai-compatible] @ git+https://github.com/smileformylove/XScientist.git@main"
+  "xscientist[research,openai-compatible]==0.1.7"
 export OPENAI_COMPAT_API_KEY="..."
 xscientist init ./compatible-study \
   --provider custom \
@@ -898,6 +955,8 @@ xscientist research opportunity inspect POOL_ID --repo ./first-study --json
 未完成本地 lineage。该协议受 [FAR 论文](https://arxiv.org/abs/2608.16977) 和
 [作者仓库](https://github.com/zeyu-zheng/FAR)启发，但不声称复现其全语料 importer、
 solver、三个 judge 全部通过规则或 pilot 数字，也不生成“人类性能分数”或全球新颖性证明。
+
+<a id="检查审计与复现"></a>
 
 ## 检查、审计与复现
 
@@ -1628,11 +1687,13 @@ flowchart TB
 公开编排层位于 `xscientist/`，实验工作流位于 `ai_scientist/`，版本化协议位于
 `ai_scientist/protocol/`。更多细节见[架构文档](ARCHITECTURE.md)。
 
+<a id="安装方式"></a>
+
 ## 安装方式
 
 | 渠道 | 命令 |
 | --- | --- |
-| PyPI 正式版 0.1.6 | `python -m pip install "xscientist==0.1.6"` |
+| PyPI 正式版 0.1.7 | `python -m pip install "xscientist==0.1.7"` |
 | 开发版 `main` | `python -m pip install "xscientist @ git+https://github.com/smileformylove/XScientist.git@main"` |
 | 贡献者 | `python -m pip install -e ".[research,openai,dev]" -c requirements/constraints-ci.txt` |
 
@@ -1643,6 +1704,8 @@ flowchart TB
 | `research` | 端到端自主科研运行时 |
 | Provider extra | 一个模型客户端或兼容路由 |
 | `plot`、`pdf`、`pdf-layout`、`ml` | 按需安装的专业实验能力 |
+| `video-tracking` | 目标跟踪与时序核查，使用 OpenCV |
+| `video-deep` | 深度视觉和视频编码，需另备[本地模型文件](VIDEO_NATIVE.md) |
 | `service` | FastAPI/Uvicorn 服务 |
 | `trust` | 可选签名能力 |
 | `full` | 向后兼容的全量环境 |

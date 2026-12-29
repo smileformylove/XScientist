@@ -7,6 +7,7 @@ import re
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import unquote
 
 from xscientist._version import PUBLISHED_VERSION
 from xscientist.cli import main as cli_main
@@ -297,17 +298,33 @@ class OpenSourceHygieneTests(unittest.TestCase):
             self.assertIn(heading, text)
 
     def test_readme_local_markdown_links_exist(self) -> None:
+        release = (
+            f"https://github.com/smileformylove/XScientist/blob/v{PUBLISHED_VERSION}/"
+        )
         for source in (self.readme_path, self.chinese_readme_path):
             text = source.read_text(encoding="utf-8")
             links = re.findall(r"\[[^\]]+\]\(([^)]+)\)", text)
+            links += re.findall(r'href="(#[^"]+)"', text)
             for link in links:
-                if not link or link.startswith(("http://", "https://", "#")):
+                if link.startswith(release):
+                    root, path = self.repo_root, link[len(release) :]
+                elif link.startswith(("http://", "https://", "mailto:")):
                     continue
-                target = (source.parent / link).resolve()
-                self.assertTrue(
-                    target.exists(),
-                    msg=f"Broken local link in {source.relative_to(self.repo_root)}: {link}",
-                )
+                else:
+                    root, path = source.parent, link
+                filename, _, fragment = path.partition("#")
+                target = (root / unquote(filename)).resolve() if filename else source
+                with self.subTest(source=source.name, link=link):
+                    self.assertTrue(target.exists(), msg=f"Broken local link: {link}")
+                    if fragment and target.suffix == ".md":
+                        page = target.read_text(encoding="utf-8")
+                        anchors = set(re.findall(r'<a (?:id|name)="([^"]+)"', page))
+                        for heading in re.findall(r"^#{1,6} (.+)$", page, re.MULTILINE):
+                            slug = re.sub(r"[^\w\s-]", "", heading.lower())
+                            anchors.add(slug.replace(" ", "-"))
+                        self.assertIn(
+                            unquote(fragment), anchors, msg=f"Broken anchor: {link}"
+                        )
 
     def test_community_documents_use_standard_locations(self) -> None:
         expected = {

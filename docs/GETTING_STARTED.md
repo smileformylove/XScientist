@@ -1,13 +1,26 @@
 # Getting started
 
-This guide follows the published `0.1.6` release. You need Python 3.10+ and Git.
+This guide covers XScientist 0.1.7 on PyPI. You need Python 3.10+ and Git.
+See [what changed in 0.1.7](https://github.com/smileformylove/XScientist/blob/v0.1.7/README.md#release-017).
+
+## Upgrading an existing installation
+
+Activate the Python environment where you installed XScientist.
+
+```bash
+python -m pip install --upgrade "xscientist==0.1.7"
+xscientist --version
+```
+
+Check that the command prints `0.1.7`. To inspect an existing study, run
+`xscientist status ./my-study` with the path to your workspace.
 
 ## 1. Install, save your idea, and inspect it
 
-No model, API key, Docker installation, or provider configuration is needed:
+For a first run, you can skip model setup, API keys, and Docker.
 
 ```bash
-python -m pip install "xscientist==0.1.6"
+python -m pip install "xscientist==0.1.7"
 xscientist explore ./my-study
 xscientist status ./my-study
 ```
@@ -16,24 +29,24 @@ xscientist status ./my-study
 mind, and a fair first test. Answer only what you know. `status` then shows one
 highest-priority next action without inventing evidence or conclusions.
 
-To inspect a complete provider-free example:
+Try the built-in demo to see a complete run without a model provider.
 
 ```bash
 xscientist demo ./first-study --autopilot
 xscientist status ./first-study
 ```
 
-The demo costs `$0.00` and intentionally ends with “more evidence needed.” Its
-held-out result challenges an over-broad claim; preserving that conflict is a
-successful scientific outcome, not a software failure.
+The demo costs `$0.00`. It ends with “more evidence needed” because a
+held-out result challenges the original claim. The study keeps both results
+for review.
 
 ## 2. Optionally add a model
 
-Install the research runtime plus exactly one provider client. This example uses
-OpenAI; choose the matching provider extra for another service:
+This example installs the research runtime and the OpenAI client. If you
+use a different provider, choose its matching extra.
 
 ```bash
-python -m pip install "xscientist[research,openai]==0.1.6"
+python -m pip install "xscientist[research,openai]==0.1.7"
 export OPENAI_API_KEY="..."
 xscientist start ./my-study --prepare-only
 ```
@@ -42,7 +55,7 @@ The question saved by `explore` is reused. `--prepare-only` creates or updates
 the workspace and validates local prerequisites without starting the study.
 Resolve the reported blocker before continuing.
 
-When the workspace is ready, set an explicit budget and start the run:
+When the workspace is ready, set a budget and start the run.
 
 ```bash
 xscientist start ./my-study --max-cost-usd 10
@@ -55,8 +68,7 @@ verification are separate states.
 
 ## 3. Publication-oriented workflow
 
-Use the same safe preparation step first. Then select publication autopilot
-with an explicit budget:
+Check the workspace first, then start publication autopilot with a budget.
 
 ```bash
 xscientist start ./my-study --prepare-only
@@ -70,16 +82,18 @@ or acceptance.
 
 ## 4. Search sources and inspect video evidence
 
-For web or video discovery, record a bounded search receipt first:
+Use an initialized [research repository](LOCAL_RESEARCH_GIT.md#start-a-standalone-research-repository)
+for this step. Replace `./my-study` with its path. After configuring a
+[search provider](WEB_SEARCH.md), run a search capped at 20 results.
 
 ```bash
 xscientist research web search "video evidence for intervention X" \
   --vertical video --provider auto --limit 20 --repo ./my-study
 ```
 
-Select a candidate before treating it as a source. For local media, import the
-video into the content-addressed store, create a timestamped observation, and
-retrieve only the frames needed by the question:
+Search results are leads. For a local video, import your file and use the
+source ID returned by `video add` in place of `rso-SOURCE_ID` when recording
+an observation. Replace the example result with what you saw.
 
 ```bash
 xscientist research video add ./input.mp4 --repo ./my-study --title "Run A"
@@ -88,24 +102,25 @@ xscientist research video observe --repo ./my-study \
   --result "Object motion changes" --max-frames 4
 ```
 
-Import and extraction need FFmpeg/ffprobe. Original media stays in CAS rather
-than source Git. See [Auditable Web Search](WEB_SEARCH.md) and
+Import and extraction need FFmpeg and ffprobe. The content-addressed
+store keeps the original media separate from source Git. See
+[Auditable Web Search](WEB_SEARCH.md) and
 [Video Assets and Evidence](VIDEO_EVIDENCE.md) for provider configuration,
 timed-text retrieval, VLM inspection budgets, and privacy boundaries.
 
 ## Continue only when needed
 
-- [Long-running guide](LONG_RUNNING_GUIDE.md): detach, watch, cancel, and resume.
-- [Local Research Git](LOCAL_RESEARCH_GIT.md): inspect, save, diff, and recover checkpoints.
-- [Research integrity](RESEARCH_INTEGRITY.md): traceability and independent review boundaries.
-- [Configuration reference](CONFIG_REFERENCE.md): providers, executors, and specialist capabilities.
+- [Monitor, cancel, or resume a long-running study](LONG_RUNNING_GUIDE.md)
+- [Save, compare, and recover Research Git checkpoints](LOCAL_RESEARCH_GIT.md)
+- [Trace evidence and arrange an independent review](RESEARCH_INTEGRITY.md)
+- [Configure providers, executors, and specialist capabilities](CONFIG_REFERENCE.md)
 
-The `main` branch also documents unreleased protocol work. Install it from
-source only when you need a feature explicitly labeled **Development main**:
+The commands above target `0.1.7`. To try changes added after this release,
+install **Development main** in a separate Python environment.
 
 ```bash
 python -m pip install \
   "xscientist @ git+https://github.com/smileformylove/XScientist.git@main"
 ```
 
-Pin a source commit instead of `main` for repeatable research.
+For repeatable research, replace `main` with the full commit hash you tested.

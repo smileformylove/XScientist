@@ -6,6 +6,33 @@ for its Python package; the ARA protocol has its own version in
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-29
+
+### Added
+
+- Calibrate ARA reuse decisions from paired final outcomes, including repair
+  costs and fallback. Use `--semantic-risk` with `research methods increment-lock`
+  and `increment-audit` to trace recovered gains and harmful transfers by source.
+  Compare decisions across pinned checkpoints with `net-lock` and `net-audit`.
+- Run autonomous research reviews within a budget. The coordinator chooses
+  the next evidence check or repair based on specialist findings. Investigators
+  can propose follow-up experiments from prior failures and compare
+  interventions against matched controls.
+- Distill reviewed runs into versioned skills in Research Git. Compose skills
+  by role, compare revisions on independent tasks and recover a verified parent
+  or retire a skill after repeated failures.
+- Search across video assets using frame citations, timed text and optional
+  offline encoders. Check ordered events against target motion and replay
+  authorized evidence offline.
+- Fit hierarchical SVG representations under a shared byte budget. Verify
+  edits to individual visible objects by rendering them again and estimate
+  exposed backgrounds from neighboring pixels.
+
+### Fixed
+
+- Reject previously exposed evaluation sources and conflicting visual evidence.
+  Flag contradictory role judgments and record repairs to structured outputs.
+
 ## [0.1.6] - 2026-12-13
 
 ### Added
@@ -721,7 +748,8 @@ for its Python package; the ARA protocol has its own version in
 - Dependency minimums and CI compatibility windows are explicit and checked.
 - Protocol documentation no longer duplicates a hand-maintained schema count.
 
-[Unreleased]: https://github.com/smileformylove/XScientist/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/smileformylove/XScientist/compare/v0.1.7...HEAD
+[0.1.7]: https://github.com/smileformylove/XScientist/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/smileformylove/XScientist/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/smileformylove/XScientist/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/smileformylove/XScientist/compare/v0.1.3...v0.1.4
