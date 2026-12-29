@@ -47,6 +47,7 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_operation_graph.py",
     "xscientist/research_operation_search.py",
     "xscientist/research_semantic_feedback.py",
+    "xscientist/research_transfer_guard.py",
     "xscientist/research_asset_contribution.py",
     "xscientist/research_proposals.py",
     "xscientist/research_proposal_agent.py",
@@ -429,6 +430,7 @@ from xscientist.research_intervention_loop import run_intervention_loop
 from xscientist.research_operation_graph import validate_operation_graph, execute_operation_graph
 from xscientist.research_operation_search import run_visual_operation_search
 from xscientist.research_semantic_feedback import summarize_semantic_failures
+from xscientist.research_transfer_guard import audit_transfer_guard
 from xscientist.research_asset_reuse import (
     design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse, compare_reuse_growth,
 )
@@ -445,7 +447,7 @@ from xscientist.research_visual_measurement import measure_visual_review
 assert all(callable(x) for x in (
     lock_asset_contribution, evaluate_asset_contribution, snapshot_asset_contribution,
     validate_operation_graph, execute_operation_graph, run_visual_operation_search,
-    summarize_semantic_failures,
+    summarize_semantic_failures, audit_transfer_guard,
     run_intervention_loop, design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse, compare_reuse_growth,
     lock_visual_semantics, evaluate_visual_semantics, measure_semantic_review, ssdlite_detector,
     propose_intervention, summarize_proposal_feedback, validate_research_proposal,

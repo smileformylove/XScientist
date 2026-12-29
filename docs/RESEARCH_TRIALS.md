@@ -346,6 +346,27 @@ checks, routing keeps it and records `harmful_global`. Inspect
 the original `proposal_reason` on a veto, folds and reruns without each
 asset. Growth comparisons require matching guard settings and versions.
 
+### Audit the cost of rejecting a transfer
+
+Freeze two full snapshots at the **same** ARA commit and on the same tasks,
+one with the guard disabled and one with it enabled. Keep both protocol
+hashes separately. After scoring the frozen catalog once, compare decisions.
+
+```python
+from xscientist.research_transfer_guard import audit_transfer_guard
+
+audit = audit_transfer_guard(
+    plain, guarded, scores, plain_hash=plain_pin, guarded_hash=guarded_pin
+)
+print(audit["vs_plain"], audit["losses_averted"], audit["wins_forgone"])
+```
+
+Averted losses count cases where the unguarded choice lost to the fixed
+control and the guarded choice tied or beat it. Forgone wins count the
+opposite crossing. Check the actual mean gain, paired results and
+`by_reason` before interpreting a high rejection rate as an improvement.
+Do not tune the guard on these holdout outcomes.
+
 ### Does adding development evidence improve routing?
 
 Freeze two full snapshots (`snapshot_asset_reuse` or `reuse-lock --explain`)
