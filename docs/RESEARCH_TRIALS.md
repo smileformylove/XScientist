@@ -531,6 +531,20 @@ and `edits` to the paths. Each edit supplies `part`, `edit`, `part_box`
 and `control_box`. The detector supplies presence. The edit region must
 overlap the matched candidate box. Verify standalone execution independently.
 
+If a float32 detector occasionally rounds the right or bottom edge past
+the image boundary, opt in before locking the plan.
+
+```python
+from xscientist.research_detector_adapter import float32_boundary_detector
+
+detector = float32_boundary_detector(detector)
+plan = vision.lock_visual_semantics(spec, detector=detector)
+```
+
+Only `x2` and `y2` overshoots of at most one float32 spacing are snapped to
+the boundary. Larger errors still fail validation. The adapter has its own
+detector hash. Pin the new plan and re-evaluate all images with the same adapter.
+
 For the CLI, serialize `spec` as `targets.json` and `paths` as `images.json`.
 Retain the trusted protocol hash as `$PIN` before evaluation.
 
