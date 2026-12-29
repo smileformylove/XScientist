@@ -682,6 +682,13 @@ revise the next experiment after a lost object match. Run
 `methods reuse-lock --guard-negative-transfer` to check local choices against
 pooled and fixed controls on development data before opening holdout scores.
 
+Set `program_steps` to let the coordinator design a sequence in which each
+stage can read the previous render. A host can use `run_local_repair` to
+recover missing objects and check that pixels outside the repair stay intact.
+For a catalog with mixed transfer results, `methods reuse-lock --risk-policy
+--explain` estimates both potential gains and losses. Compare two frozen
+policies with `methods reuse-audit` on the same unseen tasks.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or

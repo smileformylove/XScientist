@@ -263,6 +263,11 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 `methods reuse-lock --guard-negative-transfer` 会逐个留出历史来源，检验近邻建议能否稳定胜过
 全局策略和固定基线。全局策略在当前邻域持续有害时，系统保留固定基线。
 
+设置 `program_steps` 后，主 Agent 可设计多阶段程序，每一步都能读取上一次渲染的误差。
+宿主可用 `run_local_repair` 修复漏检的局部区域，并核对框外像素是否保持不变。
+当历史经验有得有失时，`methods reuse-lock --risk-policy --explain` 会同时估计复用损失和
+拒绝有效策略的代价。用 `methods reuse-audit` 在同一批留出任务上核对两种决策的实际收益。
+
 ### 对照实验的结构化判断
 
 `--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。

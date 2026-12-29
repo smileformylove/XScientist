@@ -213,6 +213,189 @@ presence remains uncertain. Inspect `trace` for individual score regression
 counts. A winning graph still needs independent evaluation. Keep private
 data and held-out observations out of the brief.
 
+## Run a bounded feedback program
+
+Set `program_steps` on `run_visual_operation_search` to request an ordered
+program. Omit it to search for a single graph. Each stage supplies a
+`graph`, a positive integer `repeat` and a boolean `stop_on_no_gain`.
+The sum of repeats must fit the step budget (1–32) before execution.
+All graphs share the host contract and each has its own `max_nodes` limit.
+
+Run the next three Python blocks in order with Pillow installed. This
+offline example renders a square from a JSON drawing and uses a simple
+red-channel detector to test the callbacks. The detector and scripted
+proposal are fixtures. Use independent measurements for real experiments.
+
+```python
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from PIL import Image
+
+box = [6, 6, 10, 10]
+
+def pin(path):
+    return "sha256:" + hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+def render(root, name, red, spill=False):
+    drawing, image = root / (name + ".json"), root / (name + ".png")
+    drawing.write_text(json.dumps(dict(red=red, spill=spill)))
+    spec = json.loads(drawing.read_text())
+    with Image.new("RGB", (16, 16), (12, 12, 12)) as canvas:
+        canvas.paste((spec["red"], 0, 0), tuple(box))
+        if spec["spill"]:
+            canvas.putpixel((0, 0), (13, 12, 12))
+        canvas.save(image)
+    return str(drawing), str(image)
+
+def detect(image):
+    if image.getpixel((7, 7))[0] < 50:
+        return []
+    return [dict(label="square", confidence=0.9, box=box)]
+
+detect.detector_hash = "sha256:" + hashlib.sha256(b"red-square-v1").hexdigest()
+```
+
+The search passes a validated plan to `evaluate(plan)`. For each source,
+the host starts from a fresh baseline and runs `execute_operation_program`.
+The executor calls `observe()` for current inputs, then `apply(outputs)` to
+advance state and return a finite score. Store each artifact by step.
+Step 0 represents the optional initial score. Ties keep the earlier best.
+A non-improving step can skip the rest of its stage. The next stage sees
+the latest state, even when an earlier artifact scored better.
+
+```python
+from operator import add
+from xscientist.research_operation_program import execute_operation_program
+from xscientist.research_operation_search import run_visual_operation_search
+from xscientist.research_visual_semantics import (
+    lock_visual_semantics, evaluate_visual_semantics,
+)
+
+def stage(delta, repeat):
+    node = dict(id="shift", op="add", args=["red", delta])
+    graph = dict(nodes=[node], outputs={"next_red": "shift"})
+    return dict(graph=graph, repeat=repeat, stop_on_no_gain=True)
+
+def respond(system, request, schema):
+    program = dict(stages=[stage(40, 3), stage(-65, 1)])
+    return json.dumps(dict(result=dict(
+        hypothesis="A coarse increase followed by a correction may reduce error.",
+        program=program,
+    )))
+
+def evaluate(plan):
+    levels, images = [70], [baseline]
+
+    def apply(outputs):
+        level = outputs["next_red"]
+        if type(level) is not int or not 0 <= level <= 255:
+            raise ValueError("invalid red level")
+        images.append(render(root, f"step-{len(images)}", level)[1])
+        levels.append(level)
+        return abs(130 - level)
+
+    run = execute_operation_program(
+        plan, expected_program_hash=plan["program_hash"], operations={"add": add},
+        observe=lambda: {"red": levels[-1]}, apply=apply,
+        initial_score=60, direction="minimize",
+    )
+    assert levels == [70, 110, 150, 85] and run["selected_step"] == 1
+    assert run["trace"][1]["skipped_repeats"] == 1
+    paths = dict(source=source, baseline=baseline, candidate=images[run["selected_step"]])
+    spec = dict(source_hash=pin(source), baseline_hash=pin(baseline),
+                candidate_hash=pin(paths["candidate"]), min_confidence=0.5,
+                min_iou=0.35, targets=[dict(part="patch", label="square", box=box)])
+    protocol = lock_visual_semantics(spec, detector=detect)
+    report = evaluate_visual_semantics(
+        protocol, paths, detector=detect, expected_protocol_hash=protocol["protocol_hash"]
+    )
+    return {pin(source): dict(score=run["best_score"], protocol=protocol, report=report)}
+
+with TemporaryDirectory() as folder:
+    root = Path(folder)
+    source = render(root, "source", 130)[1]
+    baseline = render(root, "baseline", 70)[1]
+    search = run_visual_operation_search(
+        brief="Reduce absolute error in square intensity.", program_steps=4,
+        rounds=1, inputs=["red"], outputs=["next_red"], arities={"add": 2},
+        controls={pin(source): 60}, direction="minimize", respond=respond,
+        evaluate=evaluate,
+    )
+    assert search["status"] == "completed" and search["selected"]
+```
+
+Search `spent` counts cohort evaluations. Executor `spent` counts executed
+steps per source. The host must bound rendering time, memory and output
+size separately. Store the validated `program_hash` independently for
+replay and pin operation implementations, input data and scoring rules.
+A callback exception aborts execution. The host owns cleanup and recovery
+of any side effects.
+
+## Repair a lost visual match
+
+`run_local_repair` takes equal-size RGB8 JPEG or PNG paths for `source`,
+`baseline` and `candidate`, independent SHA-256 pins for their encoded bytes,
+an identified detector and a trusted `repair(request)` callback. It looks for
+source objects matched by the baseline but missed by the candidate.
+A miss is evidence for investigation. It cannot establish object absence.
+
+The default confidence floor is 0.5 and the minimum intersection over union
+is 0.35. The verifier requires 1–32 source anchors. It requests at most
+three targets, pads their boxes by two pixels, clips them to the image and
+limits their combined area to 75% of all pixels. The callback runs at most
+once. Each target's `box` is a half-open rectangle with exclusive right and
+bottom edges. Preserve every RGB channel outside the union of those boxes.
+With `max_outside_fraction=0.0`, even one changed pixel outside fails.
+
+```python
+from xscientist.research_local_repair import run_local_repair
+
+def trial(root, spill):
+    paths = {role: render(root, role, red)[1] for role, red in
+             (("source", 130), ("baseline", 70), ("candidate", 20))}
+    pins = {role: pin(path) for role, path in paths.items()}
+
+    def repair(request):
+        if request["targets"][0]["box"] != [4, 4, 12, 12]:
+            return None
+        artifact, image = render(root, "repair", 120, spill)
+        return dict(request_hash=request["request_hash"],
+                    artifact=artifact, artifact_hash=pin(artifact),
+                    image=image, image_hash=pin(image))
+
+    result = run_local_repair(
+        paths, expected_hashes=pins, detector=detect, repair=repair
+    )
+    if spill:
+        assert "outside_region" in result["reasons"]
+        assert result["selected"] == "candidate"
+        assert result["selected_hash"] == pins["candidate"]
+    else:
+        assert result["accepted"] and result["selected"] == "repair"
+        assert result["recovered"] == 1 and result["lost"] == 0
+        assert result["metrics"]["outside_pixels"] == 0
+
+for spill in (False, True):
+    with TemporaryDirectory() as folder:
+        trial(Path(folder), spill)
+```
+
+Write a new artifact and render it to a separate file without changing the
+inputs. The host must verify that the image actually came from that artifact.
+The verifier checks file hashes, caps the artifact at 98,304 bytes by
+default, rejects a pixel copy of the source and allows at most 0.05 dB
+PSNR loss relative to the candidate. Every requested region must change,
+each requested match must recover and all earlier candidate matches must
+survive. Unrequested misses can remain. Inspect `before` and `after`.
+
+A skipped repair (`None`), callback failure or failed acceptance check
+selects the original candidate. Use `selected_hash` to identify the chosen
+image and retain `request`, `reasons`, `metrics` and `report_hash` for review.
+Changed input identities or a changed detector abort verification. Selection
+does not restore files, prove standalone execution or promote a scientific claim.
+
 ## Execution and evidence boundaries
 
 Expressions are bounded syntax trees over numbers, symbols, arithmetic and
