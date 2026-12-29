@@ -47,6 +47,11 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_operation_graph.py",
     "xscientist/research_operation_search.py",
     "xscientist/research_operation_program.py",
+    "xscientist/research_continual_search.py",
+    "xscientist/research_adaptive_risk.py",
+    "xscientist/research_reuse_evolution.py",
+    "xscientist/research_micro_repair.py",
+    "xscientist/research_visual_fallback.py",
     "xscientist/research_local_repair.py",
     "xscientist/research_detector_adapter.py",
     "xscientist/research_reuse_risk.py",
@@ -435,6 +440,10 @@ from xscientist.research_operation_graph import validate_operation_graph, execut
 from xscientist.research_operation_search import run_visual_operation_search
 from xscientist.research_operation_program import validate_operation_program, execute_operation_program
 from xscientist.research_local_repair import run_local_repair
+from xscientist.research_continual_search import start_continual_search, advance_continual_search
+from xscientist.research_micro_repair import run_micro_repair
+from xscientist.research_reuse_evolution import compare_reuse_evolution
+from xscientist.research_visual_fallback import lock_visual_fallback, evaluate_visual_fallback
 from xscientist.research_detector_adapter import float32_boundary_detector
 from xscientist.research_semantic_feedback import summarize_semantic_failures
 from xscientist.research_transfer_guard import audit_transfer_guard
@@ -455,6 +464,8 @@ assert all(callable(x) for x in (
     lock_asset_contribution, evaluate_asset_contribution, snapshot_asset_contribution,
     validate_operation_graph, execute_operation_graph, run_visual_operation_search,
     validate_operation_program, execute_operation_program, run_local_repair,
+    start_continual_search, advance_continual_search, run_micro_repair, compare_reuse_evolution,
+    lock_visual_fallback, evaluate_visual_fallback,
     float32_boundary_detector, summarize_semantic_failures, audit_transfer_guard,
     run_intervention_loop, design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse, compare_reuse_growth,
     lock_visual_semantics, evaluate_visual_semantics, measure_semantic_review, ssdlite_detector,

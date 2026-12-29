@@ -268,6 +268,12 @@ Harness 校验这些引用，并记录每次调用实际收到的 `handoff_step_
 当历史经验有得有失时，`methods reuse-lock --risk-policy --explain` 会同时估计复用损失和
 拒绝有效策略的代价。用 `methods reuse-audit` 在同一批留出任务上核对两种决策的实际收益。
 
+[持续搜索](RESEARCH_PROPOSALS.md#continue-invention-across-development-batches)会在每批新样本上复测旧程序，
+按失败原因生成新程序。另留独立样本给 `methods reuse-lock --adaptive-risk --explain`，
+根据相似任务的预测误差校准收益和损失权重。对于可见原图的任务，`run_micro_repair`
+可在漏检目标内部逐步尝试更小的区域。随后[复核是否需要回退](RESEARCH_PROPOSALS.md#fall-back-to-a-trusted-render)，
+并分别报告回退前后的质量，避免把保底效果当作持续学习的收益。
+
 ### 对照实验的结构化判断
 
 `--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。

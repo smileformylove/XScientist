@@ -689,6 +689,15 @@ For a catalog with mixed transfer results, `methods reuse-lock --risk-policy
 --explain` estimates both potential gains and losses. Compare two frozen
 policies with `methods reuse-audit` on the same unseen tasks.
 
+[Continual search](docs/RESEARCH_PROPOSALS.md#continue-invention-across-development-batches)
+can add one new program after retesting the catalog on each fresh batch.
+Reserve disjoint development sources for [adaptive risk calibration](docs/RESEARCH_TRIALS.md#reuse-committed-development-scores)
+with `methods reuse-lock --adaptive-risk --explain`. Inspect the learned weights
+and their support before comparing frozen policies on unseen tasks.
+For a visible source photo, try `run_micro_repair` inside a lost object's box,
+then [fall back to a trusted render](docs/RESEARCH_PROPOSALS.md#fall-back-to-a-trusted-render)
+if quality or object retention fails. Report results before and after fallback.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or
