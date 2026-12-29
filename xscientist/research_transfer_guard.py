@@ -12,12 +12,27 @@ from .research_git import ResearchGitError
 from .research_transfer_evaluation import _NAME, _POLICY, _paired, _valid
 
 
+def _matched_policy(first, second):
+    # _growth_routes already verified the policy version and exact field set.
+    # Permit plain -> guarded, plain -> risk, or guarded -> risk only.
+    left, right = first.copy(), second.copy()
+    if right.pop("risk_policy", False):
+        right.pop("risk_version")
+        if left.pop("guard_negative_transfer", False):
+            left.pop("guard_version", None)
+    elif right.pop("guard_negative_transfer", False):
+        right.pop("guard_version", None)
+    else:
+        return False
+    return left == right
+
+
 def _reason(plain, guarded, source, before, after):
     old = plain["decisions"][source]
     new = guarded["decisions"][source]
     guard = new.get("guard")
     if (
-        "guard" in old
+        ("guard" in old) != bool(plain["policy"].get("guard_negative_transfer"))
         or not _valid(old.get("domain"), _NAME)
         or old["domain"] != new.get("domain")
         or any(before[k] != after[k] for k in ("fixed", "global"))
@@ -45,20 +60,18 @@ def _summary(rows):
 def audit_transfer_guard(plain, guarded, scores, *, plain_hash, guarded_hash):
     """Contrast independently pinned ARA snapshots using one held-out score table.
 
-    Positive deltas favor the guard. An averted loss or forgone win requires
+    The second snapshot may enable risk-sensitive selection, in which case
+    the first can also be a guarded incumbent. Positive deltas favor the
+    second snapshot. An averted loss or forgone win requires
     reaching or crossing the fixed baseline. Partial changes appear only in
     the paired contrast. Reasons group all tasks, including unchanged choices.
     """
     off = _growth_routes(plain, plain_hash)
     on = _growth_routes(guarded, guarded_hash)
-    policy = guarded["policy"].copy()
-    policy.pop("guard_version", None)
     shared = ("settings", "provenance", "examples_hash", "tasks_hash", "global_rows")
     plan = guarded["protocol"]
     if (
-        "guard_negative_transfer" in plain["policy"]
-        or policy.pop("guard_negative_transfer", None) is not True
-        or policy != plain["policy"]
+        not _matched_policy(plain["policy"], guarded["policy"])
         or any(plain[k] != guarded[k] for k in shared)
         or plain["protocol"]["learning_sources"] != plan["learning_sources"]
         or off.keys() != on.keys()

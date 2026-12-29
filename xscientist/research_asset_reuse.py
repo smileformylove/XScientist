@@ -17,6 +17,7 @@ from ai_scientist.protocol.canonical_json import canonical_content_hash as diges
 from .research_asset_contribution import _score_table, lock_asset_contribution
 from .research_git import ResearchGitError, _repository_lock, _repository_read_lock
 from .research_method_assets import _Graph, _REF
+from .research_reuse_risk import RISK_VERSION, risk_selector
 from .research_transfer_evaluation import (
     _HASH,
     _NAME,
@@ -248,9 +249,15 @@ def _local_override(spec, local, folds, threshold, proposed, pooled, removed):
     return audit
 
 
-def _design(spec, tasks, min_gain, provenance, guard_negative_transfer):
+def _design(spec, tasks, min_gain, provenance, guard_negative_transfer, risk_policy):
+    if type(risk_policy) is not bool:
+        raise ResearchGitError("expected boolean risk_policy")
     if type(guard_negative_transfer) is not bool:
         raise ResearchGitError("expected boolean guard_negative_transfer")
+    if guard_negative_transfer and risk_policy:
+        raise ResearchGitError(
+            "guard_negative_transfer and risk_policy are mutually exclusive"
+        )
     seen = _validate(spec)
     _validate_rows(tasks, spec, training=False, seen=seen)
     if not _number(min_gain) or min_gain < 0:
@@ -259,16 +266,29 @@ def _design(spec, tasks, min_gain, provenance, guard_negative_transfer):
     baseline = spec["baseline"]
     global_rows = _assess(spec, rows, min_gain)
     pooled = _select(global_rows, baseline)
-    find = _neighborhood(rows, include_ties=guard_negative_transfer)
+    find = _neighborhood(rows, include_ties=guard_negative_transfer or risk_policy)
+    if risk_policy:
+        gains = {
+            r["source_hash"]: {m: _gain(spec, r, m, baseline) for m in spec["programs"]}
+            for r in rows
+        }
     folds = _cross_validate(spec, rows, min_gain) if guard_negative_transfer else None
     decisions, routes = {}, []
     for query in tasks:
         source = query["source_hash"]
         local = find(query)
         stats = _assess(spec, [r for _, r in local], min_gain)
-        if guard_negative_transfer:
+        if guard_negative_transfer or risk_policy:
+            if risk_policy:
+                select = risk_selector(gains, local, baseline, min_gain)
 
             def check(removed=None):
+                if risk_policy:
+                    return select(
+                        _select(stats, baseline, removed),
+                        _select(global_rows, baseline, removed),
+                        removed,
+                    )
                 return _guard(spec, local, stats, global_rows, folds, min_gain, removed)
 
             audit = check()
@@ -302,11 +322,13 @@ def _design(spec, tasks, min_gain, provenance, guard_negative_transfer):
                 for d, r in local
             ],
         }
-        if guard_negative_transfer:
+        if guard_negative_transfer or risk_policy:
             decisions[source]["guard"] = audit
     policy = dict(_POLICY, min_gain=min_gain)
     if guard_negative_transfer:
         policy.update(guard_negative_transfer=True, guard_version=_GUARD_VERSION)
+    if risk_policy:
+        policy.update(risk_policy=True, risk_version=RISK_VERSION)
     context = {
         "protocol_kind": _KIND,
         "policy": policy,
@@ -330,7 +352,9 @@ def _design(spec, tasks, min_gain, provenance, guard_negative_transfer):
     return {**context, "protocol": protocol}
 
 
-def design_asset_reuse(spec, tasks, *, min_gain=0.0, guard_negative_transfer=False):
+def design_asset_reuse(
+    spec, tasks, *, min_gain=0.0, guard_negative_transfer=False, risk_policy=False
+):
     """Lock routes from caller-supplied development measurements.
 
     spec binds a metric, direction, baseline, programs (name to code digest),
@@ -339,8 +363,10 @@ def design_asset_reuse(spec, tasks, *, min_gain=0.0, guard_negative_transfer=Fal
     Save the returned protocol and pin its hash before evaluating any task
     with evaluate_asset_contribution. Optionally guard local overrides by
     checking both controls in development-only leave-one-source-out folds.
+    Alternatively use risk_policy for loss-sensitive paired selection with
+    distance-weighted neighbors and shrinkage toward other development data.
     """
-    return _design(spec, tasks, min_gain, None, guard_negative_transfer)
+    return _design(spec, tasks, min_gain, None, guard_negative_transfer, risk_policy)
 
 
 def _records(spec):
@@ -393,7 +419,13 @@ def _read(graph, ref):
 
 
 def snapshot_asset_reuse(
-    repo, *, evidence_ids, tasks, min_gain=0.0, guard_negative_transfer=False
+    repo,
+    *,
+    evidence_ids,
+    tasks,
+    min_gain=0.0,
+    guard_negative_transfer=False,
+    risk_policy=False,
 ):
     """Replay active committed batches, rejecting even secondary source exposure."""
     if not _distinct(evidence_ids, _REF) or not evidence_ids:
@@ -419,6 +451,7 @@ def snapshot_asset_reuse(
         min_gain,
         {"head": head, "evidence_ids": sorted(evidence_ids)},
         guard_negative_transfer,
+        risk_policy,
     )
 
 
@@ -471,6 +504,8 @@ def _growth_routes(snapshot, pin):
         # Unversioned guarded snapshots remain comparable only to each other.
         if "guard_version" in policy:
             expected["guard_version"] = _GUARD_VERSION
+    elif policy.get("risk_policy") is True:
+        expected.update(risk_policy=True, risk_version=RISK_VERSION)
     if not (
         _valid(provenance["head"], re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}"))
         and provenance["evidence_ids"]
