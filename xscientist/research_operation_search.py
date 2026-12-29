@@ -14,6 +14,7 @@ from ai_scientist.protocol.canonical_json import canonical_content_hash as diges
 
 from .research_git import ResearchGitError
 from .research_operation_graph import _contract, validate_operation_graph
+from .research_operation_program import validate_operation_program
 from .research_proposal_agent import _object
 from .research_proposals import _fields, _number
 from .research_semantic_feedback import summarize_semantic_failures
@@ -31,7 +32,7 @@ a node, never an input directly. All nodes must contribute to an output.
 Do not include executable code. Do not claim a result in advance."""
 
 
-def _format(contract):
+def _format(contract, *, program_steps=None):
     string = {"type": "string"}
     node = _object(
         {
@@ -46,7 +47,18 @@ def _format(contract):
             "outputs": _object(dict.fromkeys(contract["outputs"], string)),
         }
     )
-    result = _object({"hypothesis": string, "graph": graph})
+    if program_steps is None:
+        result = _object({"hypothesis": string, "graph": graph})
+    else:
+        stage = _object(
+            dict(
+                graph=graph,
+                repeat={"type": "integer"},
+                stop_on_no_gain={"type": "boolean"},
+            )
+        )
+        program = _object({"stages": {"type": "array", "items": stage}})
+        result = _object(dict(hypothesis=string, program=program))
     return {
         "type": "json_schema",
         "json_schema": dict(
@@ -56,20 +68,42 @@ def _format(contract):
 
 
 def _propose(request, respond, attempts, seen, entry, feasible):
-    grammar = _format(request["contract"])
+    limit = request.get("program_steps")
+    grammar = _format(request["contract"], program_steps=limit)
+    system = _SYSTEM
+    if limit is not None:
+        system = system.replace(
+            "one complete, new operation graph", "one complete, new operation program"
+        )
+        system += (
+            " Return the complete program as an ordered list of stages, each with "
+            "graph, positive repeat and stop_on_no_gain. Sum of repeats may not "
+            "exceed program_steps. Each step observes the latest result. "
+            "A stage can skip its remaining repetitions after no improvement. "
+            "Design complementary mechanisms that use this feedback."
+        )
     for attempt in range(1, attempts + 1):
         request["attempt"] = attempt
-        entry["dispatches"].append(digest([_SYSTEM, request, grammar]))
-        raw = respond(_SYSTEM, deepcopy(request), deepcopy(grammar))
+        entry["dispatches"].append(digest([system, request, grammar]))
+        raw = respond(system, deepcopy(request), deepcopy(grammar))
         try:
             proposal = decode_workflow_response(raw, grammar)
             hypothesis = proposal["hypothesis"].strip()
             if not 1 <= len(hypothesis) <= 1024:
                 raise ResearchGitError("expected 1 to 1024 characters of hypothesis")
             hypothesis.encode("utf-8")
-            plan = validate_operation_graph(proposal["graph"], **request["contract"])
-            if plan["graph_hash"] in seen:
-                raise ResearchGitError("duplicate operation graph")
+            if limit is None:
+                plan = validate_operation_graph(
+                    proposal["graph"], **request["contract"]
+                )
+                key = plan["graph_hash"]
+            else:
+                plan = validate_operation_program(
+                    proposal["program"], max_steps=limit, **request["contract"]
+                )
+                key = plan["program_hash"]
+            if key in seen:
+                raise ResearchGitError("duplicate operation graph or program")
             if feasible is not None:
                 try:
                     accepted = feasible(deepcopy(plan))
@@ -81,7 +115,7 @@ def _propose(request, respond, attempts, seen, entry, feasible):
                         "and propose a nontrivial mechanism distinct from the control."
                     )
             entry.update(plan=plan, hypothesis=hypothesis)
-            seen.add(plan["graph_hash"])
+            seen.add(key)
             return plan
         except ResearchGitError as exc:
             request["correction"] = str(exc)
@@ -141,6 +175,7 @@ def run_visual_operation_search(
     metric="score",
     min_gain=0.0,
     feasible=None,
+    program_steps=None,
 ):
     """Propose and execute at most one validated graph per round.
 
@@ -150,6 +185,10 @@ def run_visual_operation_search(
     proposal_responder. The brief must exclude private or holdout information.
     An optional, side-effect-free feasible(plan) can reject proposals on fixed
     probes before dispatch. It must not access scores or held-out inputs.
+    Set program_steps to request an ordered multi-stage program instead of
+    a single graph. The evaluator must run the pinned plan through the matching
+    executor. spent counts cohort evaluations. The product of rounds and
+    program_steps bounds the number of operation stages per source.
     """
     contract = _contract(inputs, arities, outputs, max_nodes)
     if not (
@@ -167,6 +206,11 @@ def run_visual_operation_search(
         and _valid(metric, _NAME)
         and _number(min_gain)
         and min_gain >= 0
+        and (
+            program_steps is None
+            or type(program_steps) is int
+            and 1 <= program_steps <= 32
+        )
         and callable(respond)
         and callable(evaluate)
         and (feasible is None or callable(feasible))
@@ -187,6 +231,10 @@ def run_visual_operation_search(
         raise ResearchGitError("invalid visual search brief") from None
     if feasible is not None:
         settings["preflight"] = True
+    mode = "graph" if program_steps is None else "program"
+    plan_key = mode + "_hash"
+    if program_steps is not None:
+        settings["program_steps"] = program_steps
     controls = controls.copy()
     sign = 1 if direction == "maximize" else -1
     seen, trace = set(), []
@@ -204,7 +252,7 @@ def run_visual_operation_search(
             previous=previous,
             incumbent=incumbent,
             recent=[
-                dict(hypothesis=r["hypothesis"], graph=r["plan"]["graph"])
+                {"hypothesis": r["hypothesis"], mode: r["plan"][mode]}
                 for r in trace[-3:]
             ],
         )
@@ -269,11 +317,15 @@ def run_visual_operation_search(
         if not reasons:
             best, incumbent, protected = gain, plan, matches
         entry.update(
-            diagnosis=previous, selected=incumbent["graph_hash"] if incumbent else None
+            diagnosis=previous, selected=incumbent[plan_key] if incumbent else None
         )
         completed += 1
     report = dict(
-        protocol_kind="xscientist.visual-operation-search.v1",
+        protocol_kind=(
+            "xscientist.visual-operation-search.v1"
+            if program_steps is None
+            else "xscientist.visual-program-search.v1"
+        ),
         settings=settings,
         controls_hash=digest(controls),
         reference_hash=reference,
@@ -281,7 +333,7 @@ def run_visual_operation_search(
         spent=spent,
         status=status,
         trace=trace,
-        selected=incumbent["graph_hash"] if incumbent else None,
+        selected=incumbent[plan_key] if incumbent else None,
         scientific_promotion_allowed=False,
     )
     return {**report, "search_hash": digest(report)}

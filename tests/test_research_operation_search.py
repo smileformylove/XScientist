@@ -220,3 +220,45 @@ def test_same_candidate_cannot_change_its_observed_matches(tmp_path):
         obj[key] = digest({k: v for k, v in obj.items() if k != key})
         r["report"]["protocol_hash"] = r["protocol"]["protocol_hash"]
     assert _search(trial, changed)["status"] == "invalid_measurement"
+
+
+def test_program_mode_repairs_budget_then_reuses_the_best_measured_program(tmp_path):
+    requests = []
+
+    def respond(system, request, fmt):
+        requests.append(request)
+        assert "complete, new operation program" in system
+        graph = json.loads(_wire("abs" if request["round"] == 1 else "neg"))["result"][
+            "graph"
+        ]
+        stage = dict(
+            graph=graph, repeat=3 if len(requests) == 1 else 2, stop_on_no_gain=True
+        )
+        return json.dumps(
+            dict(
+                result=dict(
+                    hypothesis="Test residual changes across iterations",
+                    program=dict(stages=[stage]),
+                )
+            )
+        )
+
+    result = _search(
+        _receipt(tmp_path, 11),
+        _receipt(tmp_path, 10, candidate=4),
+        respond=respond,
+        program_steps=2,
+    )
+    assert result["completed"] == result["spent"] == 2
+    assert requests[1]["correction"]
+    plan = result["trace"][0]["plan"]
+    assert requests[2]["incumbent"] == plan
+    assert requests[2]["recent"][0]["program"] == plan["program"]
+    assert result["selected"] == plan["program_hash"]
+    assert result["protocol_kind"] == "xscientist.visual-program-search.v1"
+
+
+@pytest.mark.parametrize("limit", [False, 0, 33, 2.0])
+def test_program_search_rejects_invalid_budget(tmp_path, limit):
+    with pytest.raises(RuntimeError):
+        _search(_receipt(tmp_path, 11), program_steps=limit)
