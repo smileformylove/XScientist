@@ -40,6 +40,10 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_transfer_evaluation.py",
     "xscientist/research_transfer_study.py",
     "xscientist/research_campaign.py",
+    "xscientist/research_intervention_loop.py",
+    "xscientist/research_asset_reuse.py",
+    "xscientist/research_validation_cli.py",
+    "xscientist/research_visual_semantics.py",
     "xscientist/research_asset_contribution.py",
     "xscientist/research_proposals.py",
     "xscientist/research_proposal_agent.py",
@@ -418,6 +422,11 @@ from xscientist.research_experiment_design import design_research_experiment
 from xscientist.research_transfer_evaluation import lock_transfer_protocol, evaluate_transfer
 from xscientist.research_transfer_study import snapshot_transfer, lock_transfer_snapshots
 from xscientist.research_campaign import run_research_campaign
+from xscientist.research_intervention_loop import run_intervention_loop
+from xscientist.research_asset_reuse import design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse
+from xscientist.research_visual_semantics import (
+    lock_visual_semantics, evaluate_visual_semantics, measure_semantic_review, ssdlite_detector,
+)
 from xscientist.research_asset_contribution import lock_asset_contribution, evaluate_asset_contribution
 from xscientist.research_transfer_study import snapshot_asset_contribution
 from xscientist.research_proposal_agent import propose_intervention
@@ -427,6 +436,8 @@ from xscientist.research_visual_review import lock_visual_review, evaluate_visua
 from xscientist.research_visual_measurement import measure_visual_review
 assert all(callable(x) for x in (
     lock_asset_contribution, evaluate_asset_contribution, snapshot_asset_contribution,
+    run_intervention_loop, design_asset_reuse, record_reuse_evidence, snapshot_asset_reuse,
+    lock_visual_semantics, evaluate_visual_semantics, measure_semantic_review, ssdlite_detector,
     propose_intervention, summarize_proposal_feedback, validate_research_proposal,
     lock_visual_review, evaluate_visual_review, measure_visual_review,
 ))

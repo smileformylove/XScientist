@@ -1,0 +1,158 @@
+"""Exercise route locking and semantic checks through the research CLI."""
+
+import json
+
+import pytest
+
+from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
+from tests.test_research_asset_reuse import _spec, _task
+from tests.test_research_workflow import _repo
+from xscientist.research_asset_reuse import record_reuse_evidence
+from xscientist.research_cli import main
+
+
+def _file(path, value):
+    path.write_text(json.dumps(value))
+    return str(path)
+
+
+@pytest.fixture
+def run(capsys):
+    def invoke(*args, code=0):
+        capsys.readouterr()
+        actual = main(["methods", *args, "--json"])
+        output = capsys.readouterr()
+        assert actual == code, output
+        if code == 2:
+            assert not output.out and output.err
+            return output.err
+        return json.loads(output.out)
+
+    return invoke
+
+
+def test_committed_reuse_lock_feeds_contribution_evaluate(run, tmp_path):
+    repo = _repo(tmp_path)
+    spec = _spec()
+    evidence = [
+        record_reuse_evidence(repo, dict(spec, examples=examples))["evidence_id"]
+        for examples in (spec["examples"][:5], spec["examples"][5:])
+    ]
+    tasks = _file(tmp_path / "tasks.json", [_task(20)])
+    args = [
+        "reuse-lock",
+        "--repo",
+        str(repo.path),
+        "--tasks",
+        tasks,
+        "--evidence-id",
+        evidence[0],
+        "--evidence-id",
+        evidence[1],
+    ]
+    assert "committed" in run(*args, code=2)
+    repo.commit(stage="experiment", subject="Independent paired trials")
+    plan = run(*args)
+    detail = run(*args, "--explain")
+    assert detail["protocol"] == plan
+    assert detail["provenance"]["head"] == repo.status()["head"]
+    assert detail["decisions"][digest(20)]["selected"] == "expert"
+    assert run(*args, "--min-gain", "5")["tasks"][0]["selected"] == "control"
+    scores = [
+        dict(method=name, score=score, source_hash=digest(20))
+        for name, score in (("control", 21), ("general", 22), ("expert", 24))
+    ]
+    report = run(
+        "contribution-evaluate",
+        "--protocol",
+        _file(tmp_path / "plan.json", plan),
+        "--protocol-hash",
+        plan["protocol_hash"],
+        "--scores",
+        _file(tmp_path / "scores.json", scores),
+    )
+    assert report["vs_global"]["macro_delta"] == 2
+    assert report["assets"]["expert"]["realized"]["macro_delta"] == 2
+    _file(tmp_path / "tasks.json", [dict(_task(20), scores={})])
+    run(*args, code=2)
+    assert repo.status()["worktree_clean"]
+
+
+def test_invalid_local_checkpoint_or_ambiguous_json(run, tmp_path):
+    path = tmp_path / "target.json"
+    path.write_text('{"targets":0,"targets":1}')
+    flags = ["semantic-lock", "--spec", str(path), "--weights"]
+    assert "semantic criteria" in run(*flags, "no.pth", code=2)
+    path.write_text("{}")
+    assert "local" in run(*flags, "https://example.invalid/model", code=2)
+    weights = tmp_path / "bad.pth"
+    weights.write_bytes(b"wrong")
+    assert "COCO V1" in run(*flags, str(weights), code=2)
+
+
+def test_semantic_and_joint_review_require_independent_pins(run, tmp_path, monkeypatch):
+    from tests.test_research_visual_measurement import _case
+    from xscientist import research_visual_semantics
+
+    review_spec, images = _case(tmp_path)
+    spec = {k: v for k, v in review_spec.items() if k.endswith("_hash")}
+    spec.update(
+        targets=[dict(part="spoon", label="spoon")], min_confidence=0.5, min_iou=0.4
+    )
+    coords = review_spec["regions"]["spoon"]
+    hits = [dict(label="spoon", confidence=0.9, box=coords["part_box"])]
+
+    def detect(image):
+        return hits
+
+    detect.detector_hash = digest("test detector")
+
+    def load(path):
+        assert path == "verified.pth"
+        return detect
+
+    monkeypatch.setattr(research_visual_semantics, "ssdlite_detector", load)
+    weights = ["--weights", "verified.pth"]
+    plan = run(
+        "semantic-lock", "--spec", _file(tmp_path / "targets.json", spec), *weights
+    )
+    assert plan["detector_hash"] == detect.detector_hash
+    manifest = tmp_path / "images.json"
+    _file(
+        manifest, {name: images[name] for name in ("source", "baseline", "candidate")}
+    )
+    flags = [
+        "semantic-evaluate",
+        *weights,
+        "--images",
+        str(manifest),
+        "--protocol",
+        _file(tmp_path / "protocol.json", plan),
+        "--protocol-hash",
+    ]
+    assert "hash" in run(*flags, digest("wrong"), code=2)
+    flags.append(plan["protocol_hash"])
+    report = run(*flags)
+    assert report["decision"] == "matched"
+    assert report.pop("report_hash") == digest(report)
+    assert "together" in run(*flags, "--review-hash", digest("unused"), code=2)
+    review = run("visual-lock", "--spec", _file(tmp_path / "review.json", review_spec))
+    edit = images.pop("parts")[0]
+    edit.pop("present")
+    images["edits"] = [edit]
+    _file(manifest, images)
+    joint = [
+        *flags,
+        "--review-protocol",
+        _file(tmp_path / "visual.json", review),
+        "--review-hash",
+    ]
+    assert "hash" in run(*joint, digest("wrong"), code=2)
+    joint.append(review["protocol_hash"])
+    assert run(*joint)["decision"] == "candidate_for_review"
+    hits.clear()
+    assert run(*joint, code=3)["decision"] == "needs_evidence"
+    _file(
+        manifest, {name: images[name] for name in ("source", "baseline", "candidate")}
+    )
+    assert run(*flags, code=3)["decision"] == "needs_evidence"

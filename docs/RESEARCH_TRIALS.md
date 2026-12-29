@@ -293,6 +293,43 @@ An optional `context_hash` binds the plan to an external record. Replaying
 previously observed results checks the implementation and adds no independent
 holdout evidence.
 
+### Reuse committed development scores
+
+To compare new programs from a [development loop](RESEARCH_PROPOSALS.md#run-a-development-loop),
+prepare `batch` with `metric`, `direction`, `baseline`, `programs` (name to
+code hash), ordered `feature_names` and `examples`. Each example has
+`source_hash`, `domain`, numeric `features` in that order and `scores` keyed
+by every program, including the baseline. Supply new `tasks` in the same
+format without scores. Derive features from inputs alone.
+
+```python
+from xscientist.research_asset_reuse import record_reuse_evidence, snapshot_asset_reuse
+
+ids = record_reuse_evidence(repo, batch)
+repo.commit(stage="experiment", subject="Record paired development scores")
+routes = snapshot_asset_reuse(repo, evidence_ids=[ids["evidence_id"]], tasks=tasks)
+plan = routes["protocol"]
+pin = plan["protocol_hash"]
+```
+
+Save the plan and pin separately before measuring contributions as above.
+The snapshot checks committed evidence and rejects task hashes exposed in
+experiment provenance. The host must still check related sources and code
+versions. Selection uses up to five nearest sources within a standardized
+RMS distance of 2.5. Domains support auditing only. A challenger needs at
+least two sources, wins on at least two thirds and a mean gain strictly
+above `min_gain` after dropping any one source. Otherwise it is ineligible.
+With no eligible challenger the baseline wins. Inspect `decisions` for local
+support and compare against the pooled choice to isolate the value of routing.
+
+The CLI writes a plan accepted by `methods contribution-evaluate`.
+Repeat `--evidence-id` to pool disjoint batches with the same catalog.
+Use `--explain` for details and extract its `protocol` field for evaluation.
+
+```bash
+xscientist research methods reuse-lock --repo ./study --evidence-id "$EVIDENCE" --tasks tasks.json > routes.json
+```
+
 ## Check visual fidelity and required parts
 
 Before scoring, pin the distinct source, baseline and candidate file hashes,
@@ -344,6 +381,48 @@ prove object identity. Successful locks and contribution reports exit 0.
 Visual evaluation exits 0 for `candidate_for_review` and 3 for `reject`,
 `needs_evidence` or `retain_baseline`. Inspect `reasons` and
 `pixel_semantic_conflict` even on exit 3. Invalid inputs or pins exit 2.
+
+### Check object retention automatically
+
+With Pillow, CPU PyTorch and Torchvision, supply a local SSDLite320 MobileNet
+V3 Large COCO V1 checkpoint. The loader checks its digest. For a photo of a
+cup, set `paths` to the three image paths keyed by `source`, `baseline` and
+`candidate`. Use their three `*_hash` fields from the example above as
+`hashes`. Adjust the source box and fix thresholds before inference.
+
+```python
+from xscientist import research_visual_semantics as vision
+
+detector = vision.ssdlite_detector(weights_path)
+target = dict(part="vessel", label="cup", box=[12, 8, 90, 116])
+spec = dict(hashes, targets=[target], min_confidence=0.5, min_iou=0.35)
+plan = vision.lock_visual_semantics(spec, detector=detector)
+pin = plan["protocol_hash"]  # Store independently before evaluation.
+report = vision.evaluate_visual_semantics(
+    plan, paths, detector=detector, expected_protocol_hash=pin)
+```
+
+The source detection anchors both renders. A candidate spatial mismatch
+causes `reject`. Missing, ambiguous or weak detections require more evidence.
+`matched` confirms class and location for all targets. Check `rows` for
+baseline results. Object identity and editability need separate tests.
+For a combined check, `measure_semantic_review` also takes `review_protocol`
+and `expected_review_hash` for the same images and parts. Add `standalone`
+and `edits` to the paths. Each edit supplies `part`, `edit`, `part_box`
+and `control_box`. The detector supplies presence. The edit region must
+overlap the matched candidate box. Verify standalone execution independently.
+
+For the CLI, serialize `spec` as `targets.json` and `paths` as `images.json`.
+Retain the trusted protocol hash as `$PIN` before evaluation.
+
+```bash
+xscientist research methods semantic-lock --spec targets.json --weights "$WEIGHTS" > semantics.json
+xscientist research methods semantic-evaluate --protocol semantics.json --protocol-hash "$PIN" --weights "$WEIGHTS" --images images.json
+```
+
+Add `--review-protocol` and `--review-hash` together for the combined check.
+Exit 0 indicates a match or a candidate for review, 3 means the candidate
+did not pass, and 2 signals an input or validation error.
 
 ## Bring a video observation into the same study
 

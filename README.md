@@ -667,6 +667,15 @@ repeated losses. [Measure contribution](docs/RESEARCH_TRIALS.md#measure-each-ass
 by removing an asset and rerouting. For image reconstruction, [check required parts](docs/RESEARCH_TRIALS.md#check-visual-fidelity-and-required-parts)
 and local edits before accepting an improvement in PSNR.
 
+The [development loop](docs/RESEARCH_PROPOSALS.md#run-a-development-loop)
+asks for a fresh hypothesis after a setback and runs paired trials and
+ablations through a host evaluator. It reports progress against both the
+fixed control and the best earlier design. Use
+[`methods reuse-lock`](docs/RESEARCH_TRIALS.md#reuse-committed-development-scores)
+to freeze per-task choices from committed ARA evidence before measuring
+new tasks. For photos, [check object retention](docs/RESEARCH_TRIALS.md#check-object-retention-automatically)
+with local detector weights. A missing or uncertain detection calls for review.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or

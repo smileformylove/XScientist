@@ -6,6 +6,7 @@ import json
 
 from ai_scientist.utils.safe_files import read_bounded_regular_file
 from .research_git import ResearchGitError
+from .research_validation_cli import add_validation_commands
 
 
 def add_method_commands(subparsers):
@@ -176,6 +177,7 @@ def add_method_commands(subparsers):
         effects,
         visual_lock,
         visual,
+        *add_validation_commands(commands),
     ):
         cmd.add_argument(
             "--json", action="store_true", help="JSON is the default output."
@@ -193,6 +195,8 @@ def _read_pairs(path, label="research trial observations"):
 
 
 def run_method_command(args):
+    if hasattr(args, "validation_handler"):
+        return args.validation_handler(args, _read_pairs)
     if args.method_command in ("proposal-check", "propose"):
         from .research_proposals import validate_research_proposal
 
