@@ -171,3 +171,38 @@ def test_failure_records_attempts_without_leaking_error_or_promoting_partial():
 def test_invalid_inputs(opts):
     with pytest.raises(ResearchGitError):
         _run(**opts)
+
+
+@pytest.mark.parametrize("direction,sign", [("minimize", -1), ("maximize", 1)])
+def test_fixed_gain_can_still_lose_to_incumbent_and_inform_next_round(direction, sign):
+    requests = []
+    improvements = [(3, 2), (1, 3), (3, 2), (4, 3)]
+
+    def respond(_, request, schema):
+        requests.append(request)
+        return _wire("x" + str(len(requests)))
+
+    def score(arm):
+        a, b = improvements[arm["round"] - 1]
+        return {A: 10 + sign * a, B: 10 + sign * b}
+
+    result = _run(
+        context=_context(direction=direction),
+        rounds=4,
+        budget=4,
+        respond=respond,
+        evaluate=score,
+    )
+    first, loss, tie, win = result["trace"]
+    assert first["diagnosis"]["incumbent"] == "error"
+    assert first["selected"] == loss["selected"] == tie["selected"]
+    diagnosis = requests[2]["diagnosis"]
+    assert diagnosis["incumbent"] == first["selected"]
+    assert diagnosis["mean_gain_vs_baseline"] == 2
+    assert diagnosis["mean_gain_vs_incumbent"] == -0.5
+    assert diagnosis["regressions_vs_incumbent"] == 1
+    assert diagnosis["reasons"] == ["no_incumbent_gain"]
+    assert requests[3]["diagnosis"]["reasons"] == ["no_incumbent_gain"]
+    assert win["diagnosis"]["mean_gain_vs_incumbent"] == 1
+    assert win["selected"] != first["selected"]
+    assert A not in json.dumps(requests)

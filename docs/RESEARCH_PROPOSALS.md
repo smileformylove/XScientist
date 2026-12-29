@@ -97,6 +97,43 @@ returns a design for review, 3 means no valid proposal within budget and
 field of a successful round to the ordered history. Use its `proposal_hash`
 in the next observations. Each proposal and source pair is unique.
 
+## Run a development loop
+
+Load `context.json` above. Supply `controls` keyed by development source hash,
+each with `parent_score` and `baseline_score`. The host's reviewed
+`score_photo` implements the allowed operations with fixed rendering and
+scoring settings. Keep the same parent, controls and cohort across rounds.
+
+```python
+from xscientist.research_intervention_loop import run_intervention_loop
+from xscientist.research_proposal_agent import proposal_responder
+
+def evaluate(arm):
+    return {h: score_photo(h, arm["components"]) for h in controls}
+
+run = run_intervention_loop(
+    context, controls=controls, respond=proposal_responder(model),
+    evaluate=evaluate, rounds=4, budget=12, attempts=3,
+)
+print(run["status"], run["spent"], run["selected"])
+```
+
+Each evaluation costs one unit, including failures. The loop reserves enough
+budget for the main design and all uncached single changes before starting.
+An exception or incomplete score table stops execution. Inspect `trace` for
+each comparison. The next model request receives aggregate gains, missed
+targets, regression counts, ablation results and the remaining budget.
+The comparison with the incumbent uses the same sources as the fixed
+baseline. A tie or loss to an earlier winner produces `no_incumbent_gain`,
+even if the fixed control was beaten. The model can propose a new
+expression to address that failure.
+
+Only a completed main design can replace the baseline for review. It must
+improve on the parent, reach the target, beat the best mean gain over the
+baseline so far and avoid any source regression against that baseline.
+Keep the [held-out comparison](RESEARCH_TRIALS.md#reuse-committed-development-scores)
+separate from this selection.
+
 ## Execution and evidence boundaries
 
 Expressions are bounded syntax trees over numbers, symbols, arithmetic and
@@ -111,5 +148,5 @@ baseline identity and the accuracy of measurements. Save the original
 comparison, design and evaluation receipts with the study. Check object
 retention with [visual review](RESEARCH_TRIALS.md#check-visual-fidelity-and-required-parts)
 and freeze [asset replacements](RESEARCH_TRIALS.md#measure-each-assets-contribution)
-before scoring new tasks. No generated proposal automatically modifies the
-method catalog, runs an experiment or promotes a scientific claim.
+before scoring new tasks. Only the trusted host callback runs experiments.
+Generated proposals cannot update the catalog or promote a scientific claim.

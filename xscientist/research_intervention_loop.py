@@ -8,6 +8,7 @@ not a holdout test, scientific promotion or permission to deploy a method.
 from __future__ import annotations
 
 from copy import deepcopy
+from fractions import Fraction
 
 from ai_scientist.protocol.canonical_json import canonical_content_hash as digest
 
@@ -64,6 +65,20 @@ def _diagnose(context, controls, scores, key):
     }
 
 
+def _progress(context, scores, champion, incumbent):
+    sign = 1 if context["direction"] == "maximize" else -1
+    deltas = [
+        sign * (Fraction(str(scores[source])) - Fraction(str(value)))
+        for source, value in champion.items()
+    ]
+    return dict(
+        incumbent=incumbent,
+        mean_gain_vs_incumbent=float(sum(deltas) / len(deltas)),
+        regressions_vs_incumbent=sum(d < 0 for d in deltas),
+        improved_incumbent=sum(deltas) > 0,
+    )
+
+
 def _arms(design, step):
     changes = design["proposal"]["changes"]
     main = dict(intervention_hash=design["intervention_hash"], changes=changes)
@@ -112,7 +127,7 @@ def run_intervention_loop(
     history, observations, trace = [], [], []
     cache = {}
     selected = context["baseline"]
-    best_gain = 0
+    champion = {k: v["baseline_score"] for k, v in controls.items()}
     spent = 0
     status = "completed"
     diagnosis = None
@@ -123,6 +138,8 @@ def run_intervention_loop(
         guidance = (
             " Use diagnosis to address the specific failed comparison. "
             "Inspect measured single changes before combining factors. "
+            "If the main design failed to beat the incumbent, retain the "
+            "effective factors and reconsider the extra changes. "
             "When budget is tight, propose a single fresh change."
         )
         system += guidance
@@ -196,6 +213,11 @@ def run_intervention_loop(
                 for a in arms[1:]
             ],
         )
+        # Compare the very same tasks against the best eligible *prior* arm.
+        # A fixed-baseline win can still be a step backwards.
+        diagnosis.update(_progress(context, main["scores"], champion, selected))
+        if selected != context["baseline"] and not diagnosis["improved_incumbent"]:
+            diagnosis["reasons"].append("no_incumbent_gain")
         entry["diagnosis"] = diagnosis
         history.append(design)
         observations.extend(
@@ -207,9 +229,9 @@ def run_intervention_loop(
             )
             for s, row in controls.items()
         )
-        gain = diagnosis["mean_gain_vs_baseline"]
-        if not diagnosis["reasons"] and gain > best_gain:
-            selected, best_gain = main["intervention_hash"], gain
+        if not diagnosis["reasons"] and diagnosis["improved_incumbent"]:
+            selected = main["intervention_hash"]
+            champion = main["scores"]
         entry["selected"] = selected
 
     if trace and trace[-1]["diagnosis"] is None:
