@@ -247,3 +247,38 @@ def test_no_annotations_and_no_geometry_for_subpixel_detection(tmp_path):
     tiny.detector_hash = digest("tiny")
     r = run_micro_repair(**dict(args, detector=tiny))
     assert not r["attempts"] and r["reasons"] == ["no_editable_tiles"]
+
+
+def test_no_targets_does_not_skip_candidate_revalidation(tmp_path):
+    args = _trial(tmp_path, threshold=0)
+
+    def replace(image):
+        if image.getpixel((5, 5))[0] == 10:
+            Path(args["images"]["candidate"]).write_bytes(b"replacement")
+        return args["detector"](image)
+
+    replace.detector_hash = args["detector"].detector_hash
+    with pytest.raises(ResearchGitError, match="hash mismatch"):
+        run_micro_repair(**dict(args, detector=replace))
+
+
+@pytest.mark.parametrize("filename", ["1.json", "1.png"])
+def test_replaced_output_never_wins_or_pollutes_next_attempt(tmp_path, filename):
+    args = _trial(tmp_path, threshold=5)
+    output = tmp_path / filename
+
+    def replace(image):
+        if output.exists():
+            output.write_bytes(b"replacement")
+        return args["detector"](image)
+
+    replace.detector_hash = args["detector"].detector_hash
+    report = run_micro_repair(**dict(args, detector=replace), max_attempts=2)
+    assert report["accepted"] and report["selected_attempt"] == 2
+    first, second = report["attempts"]
+    assert not first["accepted"] and first["selected"] == "candidate"
+    assert not {"artifact_hash", "repair_hash"}.intersection(first)
+    assert first["after"] is None and first["metrics"] == {}
+    assert second["request"]["previous_report_hash"] == first["report_hash"]
+    assert report["selected_hash"] == _pin(tmp_path / "2.png")
+    assert report["artifact_hash"] == _pin(tmp_path / "2.json")

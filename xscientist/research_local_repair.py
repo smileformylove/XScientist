@@ -139,6 +139,8 @@ def _pixel_checks(paths, pins, receipt, request, metrics):
 
 def _verify(receipt, paths, pins, request, detect, report):
     _fields(receipt, "request_hash", "image", "image_hash", "artifact", "artifact_hash")
+    # Detach the manifest before any detector callback can change its pins.
+    receipt = receipt.copy()
     if not (
         receipt["request_hash"] == request["request_hash"]
         and _valid(receipt["artifact_hash"], _HASH)
@@ -156,11 +158,8 @@ def _verify(receipt, paths, pins, request, detect, report):
         or "sha256:" + hashlib.sha256(payload).hexdigest() != receipt["artifact_hash"]
     ):
         return ["invalid_artifact"]
-    report.update(
-        artifact_hash=receipt["artifact_hash"], repair_hash=receipt["image_hash"]
-    )
-    report["metrics"]["bytes"] = len(payload)
-    reasons = _pixel_checks(paths, pins, receipt, request, report["metrics"])
+    metrics = {"bytes": len(payload)}
+    reasons = _pixel_checks(paths, pins, receipt, request, metrics)
     after = _measure(
         dict(paths, candidate=receipt["image"]),
         dict(pins, candidate=receipt["image_hash"]),
@@ -168,7 +167,23 @@ def _verify(receipt, paths, pins, request, detect, report):
         detect,
         policy,
     )
-    report["after"] = after
+    # A detector may have replaced either output after it was first read.
+    # Only publish measurements and identities for a still-verifiable pair.
+    if payload != read_bounded_regular_file(
+        receipt["artifact"], maximum=policy["byte_budget"], label="repair"
+    ):
+        return ["invalid_artifact"]
+    _read_rgb(
+        receipt["image"],
+        expected_hash=receipt["image_hash"],
+        size=tuple(request["size"]),
+    )[0].close()
+    report.update(
+        artifact_hash=receipt["artifact_hash"],
+        repair_hash=receipt["image_hash"],
+        metrics=metrics,
+        after=after,
+    )
 
     def matched(result, role):
         return {r["part"] for r in result["rows"] if r[role]["status"] == "matched"}
@@ -354,11 +369,12 @@ def _attempt_repair(paths, detector, detect, repair, request, before, reasons, *
                     ]
                 except (ResearchGitError, TypeError, ValueError, OSError):
                     reasons = ["invalid_receipt"]
-        # Never report a successful rollback to an input replaced by the host.
-        for role in _ROLES:
-            _read_rgb(
-                paths[role], expected_hash=pins[role], size=tuple(request["size"])
-            )[0].close()
+    # Detectors run even when there are no repair targets. A fallback to a
+    # replaced input cannot be presented as a verified render choice.
+    for role in _ROLES:
+        _read_rgb(paths[role], expected_hash=pins[role], size=tuple(request["size"]))[
+            0
+        ].close()
     if getattr(detector, "detector_hash", None) != detect.detector_hash:
         raise ResearchGitError("repair detector changed")
     report.update(

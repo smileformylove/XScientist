@@ -222,3 +222,50 @@ def test_host_failure_and_pinned_inputs(tmp_path):
         run_local_repair(**dict(args, repair=swap))
     with pytest.raises(ResearchGitError):
         run_local_repair(**args)
+
+
+@pytest.mark.parametrize("role", ["source", "baseline", "candidate"])
+@pytest.mark.parametrize("candidate", [202, 0])
+def test_detector_cannot_replace_input_on_skip_or_recovery(tmp_path, role, candidate):
+    args = _fixture(tmp_path, candidate=candidate)
+    detect = args["detector"]
+
+    def replace(image):
+        if image.getpixel((0, 0))[0] == (candidate or 190):
+            Path(args["images"][role]).write_bytes(b"replacement")
+        return detect(image)
+
+    replace.detector_hash = detect.detector_hash
+    with pytest.raises(ResearchGitError, match="hash mismatch"):
+        run_local_repair(**dict(args, detector=replace))
+
+
+@pytest.mark.parametrize(
+    "key, reason", [("artifact", "invalid_artifact"), ("image", "invalid_receipt")]
+)
+def test_detector_cannot_rewrite_the_receipt_and_outputs(tmp_path, key, reason):
+    args = _fixture(tmp_path)
+    receipt = {}
+
+    def repair(request):
+        receipt.update(args["repair"](request))
+        return receipt
+
+    def replace(image):
+        if image.getpixel((0, 0))[0] == 190:
+            p = Path(receipt[key])
+            if key == "image":
+                args_image = Path(args["images"]["candidate"])
+                p.write_bytes(args_image.read_bytes())
+            else:
+                p.write_bytes(b"<replacement/>")
+            receipt[key + "_hash"] = _hash(p)
+        return args["detector"](image)
+
+    replace.detector_hash = args["detector"].detector_hash
+    result = run_local_repair(**dict(args, detector=replace, repair=repair))
+    assert result["reasons"] == [reason]
+    assert not result["accepted"] and result["selected"] == "candidate"
+    assert result["selected_hash"] == args["expected_hashes"]["candidate"]
+    assert result["after"] is None and result["metrics"] == {}
+    assert not {"artifact_hash", "repair_hash"}.intersection(result)
