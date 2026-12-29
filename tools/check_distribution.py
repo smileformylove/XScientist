@@ -63,6 +63,8 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_scene_restore.py",
     "xscientist/research_delivery_budget.py",
     "xscientist/research_joint_reuse.py",
+    "xscientist/research_semantic_reuse.py",
+    "xscientist/research_semantic_audit.py",
     "xscientist/research_vector_hierarchy.py",
     "xscientist/research_vector_design.py",
     "xscientist/research_vector_allocation.py",
@@ -176,6 +178,8 @@ for key, value in learned.items():
 for command, options in (
     (("methods", "rank"), ("--domain", "--method", "--source-hash", "--transfer")),
     (("methods", "trial"), ("--decision-hash", "--observations", "--quality")),
+    (("methods", "increment-lock"), ("--semantic-risk", "--joint-cost", "--counterfactual")),
+    (("methods", "increment-audit"), ("--semantic-risk", "--joint-cost", "--counterfactual")),
     (("methods", "cite-action"), ("--asset", "--step", "--search-hash", "--confirmation-hash")),
     (("workflow", "run"), (
         "--autonomous", "--reference-paired-test", "--sampled-observations-only",
@@ -481,6 +485,7 @@ from xscientist.research_scene_restore import (
 )
 from xscientist.research_delivery_budget import lock_delivery_budget, select_delivery
 from xscientist.research_joint_reuse import lock_joint_reuse, audit_joint_reuse
+from xscientist.research_semantic_reuse import lock_semantic_reuse, audit_semantic_reuse
 from xscientist.research_vector_hierarchy import (
     lock_vector_hierarchy, invent_vector_hierarchy, execute_vector_hierarchy,
 )
@@ -529,6 +534,7 @@ assert all(callable(x) for x in (
     build_scene_graph, read_scene_svg, lock_scene_edit, apply_scene_edit,
     resolve_scene_masks, prepare_scene_views, lock_scene_restore, apply_scene_restore,
     lock_delivery_budget, select_delivery, lock_joint_reuse, audit_joint_reuse,
+    lock_semantic_reuse, audit_semantic_reuse,
     lock_vector_hierarchy, invent_vector_hierarchy, execute_vector_hierarchy,
     invent_vector_design, lock_vector_design, invent_allocation, lock_allocation, execute_allocation,
     measure_vector_paths,

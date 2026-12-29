@@ -294,6 +294,10 @@ ARA 用同图配对的净分差[复查原策略拒绝的资产](RESEARCH_TRIALS.
 主研究代理可以[逐层表示剩余误差](RESEARCH_PROPOSALS.md#invent-a-hierarchy-of-residual-shapes)，
 并[在修复后核对全图字节预算](RESEARCH_PROPOSALS.md#enforce-the-budget-after-repair)。
 用配对试验[联合学习误拒和负迁移成本](RESEARCH_TRIALS.md#learn-rejection-and-transfer-costs-together)。
+在 `increment-lock` 和 `increment-audit` 同时加上 `--semantic-risk`，
+即可[根据最终交付收益校准语义风险](RESEARCH_TRIALS.md#calibrate-semantic-risk-from-final-deliveries)。
+只有指定快照中的配对证据参与学习。每项资产都要反复超过原先选中的方案，
+并在独立任务上核对实际挽回的收益和新增损失。
 [移动对象时](RESEARCH_TRIALS.md#move-an-instance-and-estimate-its-background)，可核对背景中哪些区域来自估计。
 
 ### 对照实验的结构化判断

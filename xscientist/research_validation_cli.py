@@ -150,6 +150,11 @@ def add_validation_commands(commands):
             help="Learn missed opportunity and negative transfer costs together.",
         )
         policy.add_argument(
+            "--semantic-risk",
+            action="store_true",
+            help="Calibrate semantic risk from paired final deliveries. Use on both lock and audit.",
+        )
+        policy.add_argument(
             "--counterfactual",
             action="store_true",
             help="Model all measured actions, including retaining the baseline. Use on both lock and audit.",
@@ -365,7 +370,11 @@ def _increment(args, read):
     )
 
     lock, audit = lock_incremental_reuse, audit_incremental_reuse
-    if args.joint_cost:
+    if args.semantic_risk:
+        from .research_semantic_reuse import lock_semantic_reuse, audit_semantic_reuse
+
+        lock, audit = lock_semantic_reuse, audit_semantic_reuse
+    elif args.joint_cost:
         from .research_joint_reuse import lock_joint_reuse, audit_joint_reuse
 
         lock, audit = lock_joint_reuse, audit_joint_reuse

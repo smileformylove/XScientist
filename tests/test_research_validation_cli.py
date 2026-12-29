@@ -393,7 +393,19 @@ def test_read_hidden_object_ownership(run, tmp_path):
     run("svg-inspect", "--file", str(f), code=2)
 
 
-@pytest.mark.parametrize("mode", ["--counterfactual", "--joint-cost"])
+@pytest.mark.parametrize("command", ["increment-lock", "increment-audit"])
+@pytest.mark.parametrize("other", ["--counterfactual", "--joint-cost"])
+def test_semantic_risk_has_one_policy_per_command(capsys, command, other):
+    with pytest.raises(SystemExit) as error:
+        main(["methods", command, other, "--semantic-risk"])
+    assert error.value.code == 2
+    message = capsys.readouterr().err.strip().splitlines()[-1]
+    assert "--semantic-risk" in message and other in message
+
+
+@pytest.mark.parametrize(
+    "mode", ["--counterfactual", "--joint-cost", "--semantic-risk"]
+)
 def test_counterfactual_cli_requires_consistent_policy(run, tmp_path, mode):
     from tests.test_research_counterfactual_reuse import _row
     from tests.test_research_incremental_reuse import _prepare
@@ -421,17 +433,31 @@ def test_counterfactual_cli_requires_consistent_policy(run, tmp_path, mode):
         obj,
         "--plan",
         _file(tmp_path / "pin.json", plan),
-        "--plan-hash",
-        plan["plan_hash"],
         "--holdouts",
         _file(tmp_path / "outcomes.json", [_row(20)]),
+        "--plan-hash",
+        plan["plan_hash"],
     ]
     out = run(*args, mode)
+    assert out["plan_hash"] == plan["plan_hash"]
+    assert not out["scientific_promotion_allowed"]
     if mode == "--joint-cost":
         assert out["costs"]["selected"]["harm"] == 0
         assert "counterfactual_hash" in out
+    if mode == "--semantic-risk":
+        assert plan["calibration"]["policy_kind"] == "xscientist.semantic-reuse-cost.v1"
+        assert out["policy_kind"] == plan["calibration"]["policy_kind"]
+        assert out["semantic_audit"]["sources"] == 1
+        assert (
+            out["semantic_audit"]["by_source"][digest(20)]["strict"]["method"]
+            == "compact"
+        )
+        run(*args, "--joint-cost", code=2)
+    else:
+        run(*args, "--semantic-risk", code=2)
     assert out["routing"]["selected"]["joint_wins"] == 1
     assert "leader" in out["by_source"][digest(20)]["alternatives"]
+    assert "hash" in run(*args[:-1], digest("untrusted"), mode, code=2)
     run(*args, code=2)
 
 

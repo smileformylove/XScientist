@@ -777,6 +777,61 @@ the measured net and semantic outcomes. Preserve each plan and its hash
 for the same `net-lock` and `net-audit` workflow. The trajectory uses the
 underlying `counterfactual_hash`, while the joint report adds cost totals.
 
+## Calibrate semantic risk from final deliveries
+
+Choose `--semantic-risk` on both commands to compare the calibrated route
+with the strict joint-cost rule. The default route and the other policy
+flags are unchanged. The Python entry points are `lock_semantic_reuse`
+and `audit_semantic_reuse` in `xscientist.research_semantic_reuse`.
+
+```bash
+xscientist research methods increment-lock --semantic-risk \
+  --objective objective.json --snapshot snapshot.json \
+  --protocol-hash "$PROTOCOL_HASH" --examples examples.json \
+  --tasks tasks.json --json > semantic-plan.json
+# Store plan_hash independently before measuring the unseen tasks.
+xscientist research methods increment-audit --semantic-risk \
+  --objective objective.json --plan semantic-plan.json \
+  --plan-hash "$PLAN_HASH" --holdouts holdouts.json --json
+```
+
+Use one committed snapshot with a fixed evaluator context, program
+versions and budget. Supply paired **final** outcomes for every method
+on each development source, including attempted work and fallback.
+Keep the original component measurements. The net score alone cannot
+distinguish a loss of code semantics from an equal gain in visual score.
+An unselected evidence batch cannot teach the policy. Previously exposed
+sources still cannot become evaluation tasks. Each new checkpoint
+recomputes its calibration from the supplied history.
+
+For each source, fit the feature scales, neighbors and optional pooled
+prior without that source. The strict route vetoes a negative forecast
+on either semantic channel. The calibrated route estimates the frequency
+and magnitude of local drops in `code` and `visual` separately. A risky
+candidate needs at least two local wins without a semantic drop, over
+half the neighbor weight in those wins and a local gain above the margin
+after removing any one neighbor. The fitted premium also applies to an
+apparently safe average that hides individual losses.
+
+Each released asset must repeatedly beat both the margin and the route it
+displaced. Removing the largest improvement must leave a positive surplus.
+Unsupported assets lose their exception and the remaining methods compete
+again. Across the full development panel the route must reduce joint loss,
+improve net return after dropping its best change, and avoid increasing
+false rejections, harmful transfers, total harm or the frequency and size
+of losses in either channel. Without a supported strict fit or a qualifying
+adjustment, `calibration.chosen` is null and the strict decisions stand.
+
+Read `semantic_audit.vs_strict` and `semantic_audit.vs_incremental` on a
+fresh holdout. Check `recovered`, `lost_wins`, `introduced_harm` and
+`prevented_harm` alongside `mean_net_delta`. The narrower
+`semantic_audit.semantic_veto` counts a recovery only when the strict
+policy abstained and the selected asset was itself vetoed. Inspect
+`semantic_audit.by_source` to trace an individual switch. Fit diagnostics
+are development estimates. They cannot authorize promotion. Use the
+[trajectory workflow](#forecast-the-joint-benefit-of-reuse) with independent
+plan pins to evaluate a growing history.
+
 ## Check visual fidelity and required parts
 
 Before scoring, pin the distinct source, baseline and candidate file hashes,
