@@ -830,7 +830,10 @@ policy abstained and the selected asset was itself vetoed. Inspect
 `semantic_audit.by_source` to trace an individual switch. Fit diagnostics
 are development estimates. They cannot authorize promotion. Use the
 [trajectory workflow](#forecast-the-joint-benefit-of-reuse) with independent
-plan pins to evaluate a growing history.
+plan pins to evaluate a growing history. Each calibrated round adds
+`semantic_policy`, a compact `semantic_audit` and the paired `vs_strict`
+comparison. A null policy means the round retained the strict decisions.
+Use the single-plan audit for the individual source records.
 
 ## Check visual fidelity and required parts
 

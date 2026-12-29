@@ -131,6 +131,14 @@ def test_trajectory_replays_realized_gains_including_fallback_cost(history):
         )
         assert checkpoint["audit_hash"] == result["counterfactual_hash"]
         assert checkpoint["routing"] == result["routing"]
+        assert checkpoint["semantic_policy"] == p["calibration"]["chosen"]
+        semantic = result["semantic_audit"]
+        assert checkpoint["semantic_audit"] == {
+            k: v for k, v in semantic.items() if k != "by_source"
+        }
+        assert checkpoint["vs_strict"]["macro_delta"] == pytest.approx(
+            semantic["vs_strict"]["mean_net_delta"]
+        )
         assert not result["scientific_promotion_allowed"]
     assert not evaluation["scientific_promotion_allowed"]
 

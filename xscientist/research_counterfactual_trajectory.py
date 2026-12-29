@@ -28,6 +28,7 @@ from .research_net_reuse import (
     _tasks,
     lock_net_trajectory,
 )
+from .research_semantic_audit import SEMANTIC_POLICY, semantic_audit
 from .research_transfer_evaluation import _HASH, _fields, _sign_p, _valid
 
 _KIND = "xscientist.counterfactual-trajectory.v1"
@@ -266,6 +267,23 @@ def evaluate_counterfactual_trajectory(
                 ),
             )
         )
+        # Reuse the already verified full-outcome audit. Keep the generic
+        # audit pin and avoid copying every source into every round.
+        calibration = plan["calibration"]
+        if (
+            isinstance(calibration, dict)
+            and calibration.get("policy_kind") == SEMANTIC_POLICY
+        ):
+            semantic = semantic_audit(plan, audit)
+            del semantic["by_source"]
+            strict = {
+                s: row[plan["decisions"][s]["strict"]] for s, row in table.items()
+            }
+            rounds[-1].update(
+                semantic_policy=deepcopy(calibration["chosen"]),
+                semantic_audit=semantic,
+                vs_strict=_directional(_paired_net(selected, strict)),
+            )
         previous = selected
 
     final = rounds[-1]

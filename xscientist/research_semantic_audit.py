@@ -8,6 +8,7 @@ from .research_asset_reuse import _number
 from .research_git import ResearchGitError
 from .research_transfer_evaluation import _fields
 
+SEMANTIC_POLICY = "xscientist.semantic-reuse-cost.v1"
 _ARMS = ("strict", "incremental", "selected")
 _SEMANTICS = ("code", "visual")
 

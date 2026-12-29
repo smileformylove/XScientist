@@ -15,9 +15,8 @@ from ai_scientist.protocol.canonical_json import canonical_content_hash as diges
 
 from . import research_joint_reuse as joint
 from .research_incremental_reuse import _forecast
-from .research_semantic_audit import semantic_audit
+from .research_semantic_audit import SEMANTIC_POLICY, semantic_audit
 
-_POLICY = "xscientist.semantic-reuse-cost.v1"
 _CHANNELS = ("code", "visual")
 
 
@@ -164,7 +163,7 @@ def _fit_premium(obj, strict, folds, effects, gains, costs):
         estimates[s] = _annotate(candidates, local, effects, obj["weights"], margin)
     control = _performance(reference, effects, gains, costs, baseline, threshold)
     fit = dict(
-        policy_kind=_POLICY,
+        policy_kind=SEMANTIC_POLICY,
         sources=len(folds),
         strict_plan_hash=strict["plan_hash"],
         strict_policy=policy,
@@ -259,7 +258,9 @@ def lock_semantic_reuse(obj, snapshot, *, expected_hash, examples, tasks):
 
 def audit_semantic_reuse(obj, plan, *, expected_plan_hash, holdouts):
     """Score locked routes and attribute gains and losses without refitting."""
-    report, costs = joint._audit_costs(obj, plan, expected_plan_hash, holdouts, _POLICY)
+    report, costs = joint._audit_costs(
+        obj, plan, expected_plan_hash, holdouts, SEMANTIC_POLICY
+    )
     report["semantic_audit"] = semantic_audit(plan, report)
     report["costs"]["strict"] = joint._loss(
         costs,

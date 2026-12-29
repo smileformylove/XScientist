@@ -150,3 +150,29 @@ def test_control_and_calibrated_pins_cannot_be_swapped(history):
     ctx["obj"] = _objective(context_hash=digest("other experiment"))
     with pytest.raises(ResearchGitError):
         lock_semantic_reuse(**ctx)
+
+
+def test_price_responds_to_paired_delivery_returns(tmp_path):
+    def fit(name, gain):
+        stable = [_row(i, 0, 1, 0.75) for i in range(6)]
+        noisy = [_row(i, 1, gain, 0.35 if i == 6 else 0.75) for i in range(6, 12)]
+        ctx = _prepare(tmp_path / name, stable + noisy, [_task(99, 1)])
+        return lock_semantic_reuse(**ctx)
+
+    small = fit("small", 0.4)
+    large = fit("large", 1.0)
+    small_risk = small["decisions"][digest(99)]["candidates"]["expert"]
+    large_risk = large["decisions"][digest(99)]["candidates"]["expert"]
+    # Identical features and semantic drops. The useful price depends on
+    # the measured surplus after accounting for those drops.
+    assert (
+        small_risk["semantic_risk"]["visual"] == large_risk["semantic_risk"]["visual"]
+    )
+    assert (
+        small["calibration"]["chosen"]["premium"]
+        < large["calibration"]["chosen"]["premium"]
+    )
+    assert (
+        small["calibration"]["strict_plan_hash"]
+        != large["calibration"]["strict_plan_hash"]
+    )
