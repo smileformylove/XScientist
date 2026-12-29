@@ -1831,6 +1831,10 @@ workflow in `ai_scientist/`, and versioned schemas in
 
 For a repeatable source installation, replace `@main` with a commit hash.
 
+Run `xscientist completion zsh` to print a completion script for Zsh. For Bash or
+Fish, replace `zsh` with `bash` or `fish`. Regenerate saved scripts after upgrading
+to include the new `research methods`, `research skill` and `research video` commands.
+
 Install optional capabilities only when a study needs them:
 
 | Extra | Purpose |

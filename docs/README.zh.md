@@ -1699,6 +1699,10 @@ flowchart TB
 
 需要实验严格复现时，请固定 commit，不要跟随变化中的 `main`。
 
+运行 `xscientist completion zsh` 可输出 Zsh 补全脚本。Bash 和 Fish 用户可将 `zsh`
+替换为 `bash` 或 `fish`。升级后请重新生成已保存的脚本，以便补全 `research methods`、
+`research skill` 和 `research video` 的新增命令。
+
 | Extra | 用途 |
 | --- | --- |
 | `research` | 端到端自主科研运行时 |

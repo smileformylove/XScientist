@@ -501,6 +501,9 @@ class PublicSdkTests(unittest.TestCase):
                         )
                     finally:
                         release.set()
+                        # JobStore shuts down without waiting for final state writes.
+                        for future in app.state.job_store.futures.values():
+                            future.result(timeout=5)
 
         self.assertEqual(second.status_code, 409)
         detail = second.json()["detail"]
@@ -557,11 +560,9 @@ class PublicSdkTests(unittest.TestCase):
                         )
                         self.assertEqual(failed.status_code, 202, failed.text)
                         failed_id = failed.json()["id"]
-                        for _ in range(100):
-                            status = client.get(f"/v1/jobs/{failed_id}").json()
-                            if status["status"] == "failed":
-                                break
-                            time.sleep(0.01)
+                        # The workspace is released after the failed status is saved.
+                        app.state.job_store.futures[failed_id].result(timeout=5)
+                        status = client.get(f"/v1/jobs/{failed_id}").json()
                         self.assertEqual(status["status"], "failed")
 
                         active = client.post(
@@ -573,6 +574,9 @@ class PublicSdkTests(unittest.TestCase):
                         resumed = client.post(f"/v1/jobs/{failed_id}/resume")
                     finally:
                         release.set()
+                        # JobStore shuts down without waiting for final state writes.
+                        for future in app.state.job_store.futures.values():
+                            future.result(timeout=5)
 
         self.assertEqual(resumed.status_code, 409)
         detail = resumed.json()["detail"]

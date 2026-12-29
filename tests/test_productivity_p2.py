@@ -400,6 +400,14 @@ class ProductivityP2Tests(unittest.TestCase):
         research_parser = build_research_parser()
         research_choices = self._subparser_choices(research_parser)
         self.assertEqual(set(RESEARCH_COMMANDS.split()), set(research_choices))
+        for frontend in ("research", "git"):
+            self.assertEqual(set(SUBCOMMANDS[frontend].split()), set(research_choices))
+        nested_commands = {
+            command
+            for command, parser in research_choices.items()
+            if self._subparser_choices(parser)
+        }
+        self.assertEqual(set(RESEARCH_SUBCOMMANDS), nested_commands | {"bundle"})
         for command, expected in RESEARCH_SUBCOMMANDS.items():
             parser = research_choices[command]
             if command == "bundle":
@@ -421,6 +429,25 @@ class ProductivityP2Tests(unittest.TestCase):
         self.assertIn("__xscientist_word_is 3 literature", fish)
         self.assertIn("__xscientist_word_is 4 plan", fish)
         self.assertIn("__xscientist_word_is 3 hypothesis", fish)
+        for command, nested, option in (
+            ("skill", "audit-holdout", "training-receipt"),
+            ("methods", "increment-lock", "semantic-risk"),
+            ("video", "search-events", "max-visual-drift"),
+        ):
+            with self.subTest(command=command, nested=nested):
+                path = f"research::{command}::{nested})"
+                for script in (bash, zsh):
+                    self.assertTrue(
+                        any(
+                            line.strip().startswith(path) and f"--{option}" in line
+                            for line in script.splitlines()
+                        )
+                    )
+                self.assertIn(
+                    f"__xscientist_research_frontend; and __xscientist_word_is 3 {command}; "
+                    f"and __xscientist_word_is 4 {nested}' -l {option}",
+                    fish,
+                )
         literature_plan = [
             line
             for line in fish.splitlines()

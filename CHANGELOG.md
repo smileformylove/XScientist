@@ -32,6 +32,8 @@ for its Python package; the ARA protocol has its own version in
 
 - Reject previously exposed evaluation sources and conflicting visual evidence.
   Flag contradictory role judgments and record repairs to structured outputs.
+- Refresh Bash, Zsh and Fish completions for research methods, skills and video
+  operations, including their command-specific options.
 
 ## [0.1.6] - 2026-12-13
 

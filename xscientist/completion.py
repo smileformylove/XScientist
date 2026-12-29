@@ -9,57 +9,6 @@ COMMANDS = (
     "doctor capability provider privacy evolution-gate help"
 )
 
-RESEARCH_COMMANDS = (
-    "doctor start guide hypothesis plan discovery program opportunity rollout "
-    "rollout-audit verifier-authority experiment-admission belief belief-audit literature "
-    "preregister confirm "
-    "trajectory-bind attempt-disposition "
-    "experiment action evidence estimand effect infer ingest review claim init status audit "
-    "context decide tree dag adapter fsck checkpoint record objects stage add unstage "
-    "commit branch switch restore revert tag blame merge log trajectory show diff object bundle "
-    "export reproduce video web run workflow"
-)
-
-RESEARCH_SUBCOMMANDS = {
-    "discovery": "template plan assess",
-    "program": (
-        "template portfolio prediction prioritize posterior mechanism quality "
-        "boundary review followup claim"
-    ),
-    "opportunity": "direction pool attempt judge grade allocate inspect",
-    "verifier-authority": "prepare finalize verify",
-    "experiment-admission": "prepare ingest",
-    "literature": "plan receipt source update passage",
-    "web": "search",
-    "video": "add list observe context index-text search plan inspect feedback run",
-    "action": "begin finish list",
-    "run": "step list show",
-    "workflow": "contracts run",
-    "adapter": "list doctor sync",
-    "object": "add",
-    "bundle": "create verify restore",
-}
-RESEARCH_NESTED_PARSERS = tuple(
-    command for command in RESEARCH_SUBCOMMANDS if command != "bundle"
-)
-
-SUBCOMMANDS = {
-    "runs": "list show watch logs cancel resume",
-    "auth": "login status logout",
-    "provider": "list check add activate remove test",
-    "executor": "check build prepare update",
-    "upgrade": "check",
-    "conformance": "init check",
-    "benchmark": "first-run autoresearch systems verify",
-    "metrics": "status enable disable export",
-    "capability": "list check",
-    "privacy": "audit",
-    "history": "list show diff save rollback",
-    "evolution": "candidate benchmark canary refine harness-audit attest deploy rollback",
-    "research": RESEARCH_COMMANDS,
-    "git": RESEARCH_COMMANDS,
-}
-
 
 def _bash_case(values: dict[str, str]) -> str:
     return "\n".join(
@@ -171,24 +120,50 @@ def _delegate_parsers(delegates: set[str]) -> dict[str, object]:
     }
 
 
-def _research_option_tables() -> dict[str, str]:
-    """Derive exact option candidates from the real nested research parser."""
+def _research_tables() -> tuple[str, dict[str, str], dict[str, str]]:
+    """Read command names and their exact options from the same research parser."""
 
     from .research_cli import _build_parser
 
-    result: dict[str, str] = {}
-    for command, parser in _subparser_choices(_build_parser()).items():
-        result[f"research::{command}"] = _parser_options(parser)
-        if command not in RESEARCH_NESTED_PARSERS:
-            continue
-        for nested, nested_parser in _subparser_choices(parser).items():
-            result[f"research::{command}::{nested}"] = _parser_options(nested_parser)
-    return result
+    commands = _subparser_choices(_build_parser())
+    subcommands: dict[str, str] = {}
+    options: dict[str, str] = {}
+    for command, parser in commands.items():
+        options.update(_parser_option_tables(f"research::{command}", parser))
+        nested = _subparser_choices(parser)
+        if nested:
+            subcommands[command] = " ".join(nested)
+        elif command == "bundle":
+            # Bundle takes a positional action with shared options.
+            action = next(item for item in parser._actions if item.dest == "action")
+            subcommands[command] = " ".join(action.choices)
+    return " ".join(commands), subcommands, options
 
 
 # Public for compatibility, but generated from argparse rather than maintained as
 # a second command schema that can silently drift from the executable CLI.
 OPTIONS = _root_option_tables()
+RESEARCH_COMMANDS, RESEARCH_SUBCOMMANDS, _RESEARCH_OPTIONS = _research_tables()
+RESEARCH_NESTED_PARSERS = tuple(
+    command for command in RESEARCH_SUBCOMMANDS if command != "bundle"
+)
+
+SUBCOMMANDS = {
+    "runs": "list show watch logs cancel resume",
+    "auth": "login status logout",
+    "provider": "list check add activate remove test",
+    "executor": "check build prepare update",
+    "upgrade": "check",
+    "conformance": "init check",
+    "benchmark": "first-run autoresearch systems verify",
+    "metrics": "status enable disable export",
+    "capability": "list check",
+    "privacy": "audit",
+    "history": "list show diff save rollback",
+    "evolution": "candidate benchmark canary refine harness-audit attest deploy rollback",
+    "research": RESEARCH_COMMANDS,
+    "git": RESEARCH_COMMANDS,
+}
 
 
 def _nested_option_path_selection(shell: str) -> str:
@@ -249,8 +224,7 @@ def _fish_option_condition(key: str) -> str:
 def completion_script(shell: str) -> str:
     """Return a useful completion script without modifying shell files."""
 
-    research_option_tables = _research_option_tables()
-    option_tables = {**OPTIONS, **research_option_tables}
+    option_tables = {**OPTIONS, **_RESEARCH_OPTIONS}
     nested_parser_pattern = "|".join(RESEARCH_NESTED_PARSERS)
     research_subcommand_pattern = "|".join(RESEARCH_SUBCOMMANDS)
     subcommand_pattern = "|".join(SUBCOMMANDS)
@@ -401,7 +375,7 @@ compdef _xscientist xscientist
                         f"-n '{condition}' "
                         f"-l {option[2:]}"
                     )
-        for key, candidates in research_option_tables.items():
+        for key, candidates in _RESEARCH_OPTIONS.items():
             _prefix, command, *nested = key.split("::")
             condition = (
                 "__xscientist_research_frontend; and "
