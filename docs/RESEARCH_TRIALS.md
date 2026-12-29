@@ -755,6 +755,28 @@ file. Use the resulting counterfactual `trajectory_hash` for the audit.
 Dropping a plan, changing its order or using the original net trajectory
 hash fails verification.
 
+## Learn rejection and transfer costs together
+
+Use `--joint-cost` on both `increment-lock` and `increment-audit` with
+the same paired inputs as the counterfactual study. The Python functions
+are `lock_joint_reuse` and `audit_joint_reuse` in
+`xscientist.research_joint_reuse`. Keep the incremental selection as an
+explicit comparator on the same catalog and evaluation budget.
+
+Each development source is held out once. Candidate policies change the
+price of abstaining, the price of a harmful transfer and whether local
+observations borrow one neighbor's worth of global evidence. All policies
+face the same loss on the withheld source. It charges missed opportunities,
+choosing a weaker asset, net harm, margin shortfall and component losses.
+A joint win earns extra credit during calibration. The raw evaluation
+objective stays fixed. Both avoided cost and excess net benefit must remain
+positive after dropping the strongest activation. The policy can abstain.
+
+Compare `costs.selected`, `costs.incremental` and `costs.baseline` with
+the measured net and semantic outcomes. Preserve each plan and its hash
+for the same `net-lock` and `net-audit` workflow. The trajectory uses the
+underlying `counterfactual_hash`, while the joint report adds cost totals.
+
 ## Check visual fidelity and required parts
 
 Before scoring, pin the distinct source, baseline and candidate file hashes,
@@ -1045,6 +1067,42 @@ annotations, counting missed instances in the denominator.
 The base render must remain pixel-identical. A recolor verifies the target
 RGBA on the entire layer and unchanged pixels outside it. Use `color=None`
 to make the layer transparent. Hidden background content stays unknown.
+
+## Move an instance and estimate its background
+
+The functions below live in `xscientist.research_scene_restore`. First
+measure the original delivery. For a separate editing copy, optionally
+use `prepare_scene_views` with native masks, predictions in mask order,
+independent detections on the rendering, model hashes and existing view
+assignments. The returned receipt contains updated assignments. Keep both
+versions so added labels cannot inflate the original measurement.
+
+```python
+selected, protected, evidence = resolve_scene_masks(
+    editing_svg, masks, assignments=assignments, segmenter_hash=model_hash,
+)
+scene = build_scene_graph(
+    editing_svg, selected, segmenter_hash=evidence["report_hash"],
+    render=render, byte_cap=65536,
+)
+op = lock_scene_restore(
+    scene, view_id, expected_scene_hash=scene_pin,
+    protected=protected, offset=[16, 0],
+)
+moved = apply_scene_restore(
+    scene, op, masks=selected, protected=protected, render=render,
+    expected_edit_hash=edit_pin,
+)
+```
+
+Pass `offset=None` for removal. A uniquely matched duplicate mask with
+at least 90% IoU can be treated as an alias. Keep ambiguous overlaps
+protected. Movement and removal are checked on the rendered scene, with
+the original graph retained for further edits. The exposed background
+is an estimate made from neighboring colors. A local edit check cannot
+verify the hidden content. Measure reconstruction separately by adding
+known occlusions to clean examples, then comparing against their original
+pixels and a simple fill baseline.
 
 ## Bring a video observation into the same study
 

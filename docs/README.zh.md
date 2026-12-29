@@ -291,6 +291,11 @@ ARA 用同图配对的净分差[复查原策略拒绝的资产](RESEARCH_TRIALS.
 再用同一组未参与学习的照片逐轮比较基线和各候选的交付结果。
 命名、可编辑面积和实际越界率应分别报告。
 
+主研究代理可以[逐层表示剩余误差](RESEARCH_PROPOSALS.md#invent-a-hierarchy-of-residual-shapes)，
+并[在修复后核对全图字节预算](RESEARCH_PROPOSALS.md#enforce-the-budget-after-repair)。
+用配对试验[联合学习误拒和负迁移成本](RESEARCH_TRIALS.md#learn-rejection-and-transfer-costs-together)。
+[移动对象时](RESEARCH_TRIALS.md#move-an-instance-and-estimate-its-background)，可核对背景中哪些区域来自估计。
+
 ### 对照实验的结构化判断
 
 `--compare-accuracy` 指定一份作为目标的证据和两个以 `_accuracy` 结尾的指标。

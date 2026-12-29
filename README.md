@@ -717,6 +717,12 @@ against a separate mask. To test whether experience improves delivery,
 [freeze counterfactual forecasts](docs/RESEARCH_TRIALS.md#forecast-the-joint-benefit-of-reuse)
 and replay every checkpoint on the same unseen photos.
 
+The investigator can [nest residual shapes](docs/RESEARCH_PROPOSALS.md#invent-a-hierarchy-of-residual-shapes)
+and [check the final byte budget](docs/RESEARCH_PROPOSALS.md#enforce-the-budget-after-repair).
+[Learn the costs of missed gains and harmful transfers](docs/RESEARCH_TRIALS.md#learn-rejection-and-transfer-costs-together)
+from paired trials. [Moving an instance](docs/RESEARCH_TRIALS.md#move-an-instance-and-estimate-its-background)
+also exposes which parts of the background had to be estimated.
+
 ### Reuse a reviewed procedure
 
 The source build can derive an advisory `SKILL.md` from one reviewed run or

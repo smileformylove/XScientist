@@ -60,6 +60,10 @@ RESEARCH_SMOKE_FILES = (
     "xscientist/research_object_compaction.py",
     "xscientist/research_object_measurement.py",
     "xscientist/research_scene_graph.py",
+    "xscientist/research_scene_restore.py",
+    "xscientist/research_delivery_budget.py",
+    "xscientist/research_joint_reuse.py",
+    "xscientist/research_vector_hierarchy.py",
     "xscientist/research_vector_design.py",
     "xscientist/research_vector_allocation.py",
     "xscientist/research_vector_measurement.py",
@@ -472,6 +476,14 @@ from xscientist.research_semantic_svg import encode_semantic_svg, read_semantic_
 from xscientist.research_svg_compaction import compact_semantic_svg
 from xscientist.research_object_compaction import compact_object_variants
 from xscientist.research_object_measurement import object_reference_hash, measure_object_edit
+from xscientist.research_scene_restore import (
+    resolve_scene_masks, prepare_scene_views, lock_scene_restore, apply_scene_restore,
+)
+from xscientist.research_delivery_budget import lock_delivery_budget, select_delivery
+from xscientist.research_joint_reuse import lock_joint_reuse, audit_joint_reuse
+from xscientist.research_vector_hierarchy import (
+    lock_vector_hierarchy, invent_vector_hierarchy, execute_vector_hierarchy,
+)
 from xscientist.research_scene_graph import (
     build_scene_graph, read_scene_svg, lock_scene_edit, apply_scene_edit,
 )
@@ -515,6 +527,9 @@ assert all(callable(x) for x in (
     compact_object_variants,
     object_reference_hash, measure_object_edit,
     build_scene_graph, read_scene_svg, lock_scene_edit, apply_scene_edit,
+    resolve_scene_masks, prepare_scene_views, lock_scene_restore, apply_scene_restore,
+    lock_delivery_budget, select_delivery, lock_joint_reuse, audit_joint_reuse,
+    lock_vector_hierarchy, invent_vector_hierarchy, execute_vector_hierarchy,
     invent_vector_design, lock_vector_design, invent_allocation, lock_allocation, execute_allocation,
     measure_vector_paths,
     lock_counterfactual_reuse, audit_counterfactual_reuse,

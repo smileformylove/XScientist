@@ -818,3 +818,62 @@ that group. Pin the actual path data and paint order alongside the table.
 Overlapping paths can interact, and the solver can use an approximation.
 Render and score the assembled SVG again, including the final byte count
 and independent checks of object retention.
+
+## Invent a hierarchy of residual shapes
+
+Run `representation-propose --hierarchy` with the model, brief, development
+failures and chronological prior arguments above. The investigator proposes
+a tiling and a whole-path utility together. At least two different cell
+sizes are required. For example, a 24 × 16 cell can divide into two
+12 × 16 cells and then four 6 × 8 cells per child. The offsets must agree
+modulo the finer cell dimensions. Several motifs can compete at one scale.
+
+The Python entry points are in `xscientist.research_vector_hierarchy`.
+Pass the same arguments used by `invent_vector_design` to
+`invent_vector_hierarchy`. Save its `design_hash` independently. A flat
+design has a different identity even for identical polygons.
+
+```python
+from xscientist.research_vector_hierarchy import execute_vector_hierarchy
+
+fit = execute_vector_hierarchy(
+    proposal, expected_design_hash=design_pin,
+    source=photo_rgb, draft=draft_rgb, interest=source_attention,
+    byte_budget=12500,
+)
+```
+
+The search compares one parent paint, a collection of descendants and
+omission. It searches for a shared byte price, then fills remaining space
+with disjoint alternatives. This is an approximate allocation. Use
+`fit["levels"]` and each selection's level, x and y to locate its cell.
+The standalone SVG path fragments in `fit["paths"]` follow selection order.
+Reserve six-digit IDs starting at r900000. Measure each proposed paint and
+the existing paths before running `vector-allocate` with the same design.
+Save the hierarchy separately when the final serializer flattens paths.
+Always verify the assembled rendering and its labels.
+
+## Enforce the budget after repair
+
+A repair can fit the scratch budget and still expand its final file.
+Use `lock_delivery_budget` and `select_delivery` from
+`xscientist.research_delivery_budget`. Render the fully labeled, serialized
+baseline and draft and any accepted repair. Bind each SVG to its rendered
+image hash and measure SSIM against the same source. For the draft and
+accepted repair, supply the full visual consensus report from the same
+priced protocol. The host must verify the source files and measurements.
+
+```bash
+xscientist research methods delivery-select --evidence delivery.json \
+  --policy-hash "$POLICY_HASH" --protocol-hash "$PROTOCOL_HASH" --json
+```
+
+The JSON fields are `policy`, `protocol`, `baseline`, `draft` and optionally
+`micro` and `repair`. Each alternative contains `svg`, `image_hash` and
+`ssim`. Add `gate` for the draft and repair. Pass the original micro-repair
+report whenever repair was attempted. A rejected attempt has no repair
+entry. The repair cap is the lesser of the absolute cap and the larger
+of the baseline and draft sizes plus the allowed growth (zero by default).
+Consensus vetoes and lost labels disqualify candidates before ranking by
+priced PSNR change plus the weighted SSIM change. Inspect `choices` for
+the full byte counts and vetoes. Record actual compute separately.
