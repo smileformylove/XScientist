@@ -141,6 +141,16 @@ def _estimates(local, rows, pool, effects, gains, threshold, costs):
     return forecasts
 
 
+def _price(policy, f):
+    return (
+        policy["rejection_weight"] * f["expected_rejection_cost"]
+        - policy["transfer_weight"] * f["expected_loss"]
+        - f["expected_shortfall"]
+        - f["expected_degradation"]
+        - f["uncertainty"]
+    )
+
+
 def _pick(estimates, policy, baseline):
     candidates, eligible = {}, {}
     for m, f in estimates.items():
@@ -149,13 +159,7 @@ def _pick(estimates, policy, baseline):
             if policy is None:
                 reason = "unsupported_calibration"
             else:
-                score = (
-                    policy["rejection_weight"] * f["expected_rejection_cost"]
-                    - policy["transfer_weight"] * f["expected_loss"]
-                    - f["expected_shortfall"]
-                    - f["expected_degradation"]
-                    - f["uncertainty"]
-                )
+                score = _price(policy, f)
                 if score > 0:
                     eligible[m] = (score, f["joint_probability"], f["mean_gain"])
                 else:
@@ -164,10 +168,9 @@ def _pick(estimates, policy, baseline):
     return max(eligible, key=eligible.get, default=baseline), candidates
 
 
-def _calibrate(rows, effects, gains, baseline, threshold, costs):
+def _forecasts(rows, effects, gains, threshold, costs):
     # Exclude the held source from the local kernel, scales and any pooled
     # prior. Its labels enter only after each policy has selected one route.
-    folds = {}
     for j, row in enumerate(rows):
         training = rows[:j] + rows[j + 1 :]
         nearby = _neighborhood(training, include_ties=True)(row) if training else []
@@ -178,7 +181,13 @@ def _calibrate(rows, effects, gains, baseline, threshold, costs):
             if 2 <= len(local) < len(training)
             else plain
         )
-        folds[row["source_hash"]] = {False: plain, True: pooled}
+        yield row["source_hash"], (local, {False: plain, True: pooled})
+
+
+def _calibrate(rows, effects, gains, baseline, threshold, costs, *, forecasts=None):
+    if forecasts is None:
+        forecasts = dict(_forecasts(rows, effects, gains, threshold, costs))
+    folds = {s: pair for s, (_, pair) in forecasts.items()}
     trials, best, chosen = [], None, None
     for reject, transfer, pool in product((0.5, 1.0, 2.0), (1.0, 2.0), (False, True)):
         policy = dict(rejection_weight=reject, transfer_weight=transfer, pool=pool)
@@ -239,6 +248,13 @@ def lock_joint_reuse(obj, snapshot, *, expected_hash, examples, tasks):
     its delivery policy. Save plan_hash independently before observing test
     outcomes. Calibration trials are development diagnostics only.
     """
+    return _fit_joint(
+        obj, snapshot, expected_hash=expected_hash, examples=examples, tasks=tasks
+    )[0]
+
+
+def _fit_joint(obj, snapshot, *, expected_hash, examples, tasks):
+    """Share held-source-out forecasts without replaying the ARA fit twice."""
     prior = lock_incremental_reuse(
         obj, snapshot, expected_hash=expected_hash, examples=examples, tasks=tasks
     )
@@ -249,7 +265,10 @@ def lock_joint_reuse(obj, snapshot, *, expected_hash, examples, tasks):
     rows = sorted(batch["examples"], key=lambda r: r["source_hash"])
     effects, gains = _effects(batch, examples, threshold)
     costs = _costs(obj, effects, float(threshold))
-    calibration = _calibrate(rows, effects, gains, baseline, threshold, costs)
+    folds = dict(_forecasts(rows, effects, gains, threshold, costs))
+    calibration = _calibrate(
+        rows, effects, gains, baseline, threshold, costs, forecasts=folds
+    )
     policy = calibration["chosen"]
     pool = policy["pool"] if policy else False
     find = _neighborhood(rows, include_ties=True)
@@ -281,7 +300,7 @@ def lock_joint_reuse(obj, snapshot, *, expected_hash, examples, tasks):
         calibration=calibration,
         decisions=decisions,
     )
-    return dict(plan, plan_hash=digest(plan))
+    return dict(plan, plan_hash=digest(plan)), folds, effects, gains, costs
 
 
 def audit_joint_reuse(obj, plan, *, expected_plan_hash, holdouts):
@@ -291,14 +310,20 @@ def audit_joint_reuse(obj, plan, *, expected_plan_hash, holdouts):
     original hash is retained separately. Cost totals use the common loss
     scale applied in development, never the selected prediction coefficients.
     """
+    report, _ = _audit_costs(obj, plan, expected_plan_hash, holdouts, _POLICY)
+    return dict(report, report_hash=digest(report))
+
+
+def _audit_costs(obj, plan, expected_plan_hash, holdouts, policy_kind):
     report = audit_counterfactual_reuse(
         obj, plan, expected_plan_hash=expected_plan_hash, holdouts=holdouts
     )
     if (
         type(plan["calibration"]) is not dict
-        or plan["calibration"].get("policy_kind") != _POLICY
+        or plan["calibration"].get("policy_kind") != policy_kind
     ):
-        raise ResearchGitError("expected a joint reuse cost plan")
+        name = "joint" if policy_kind == _POLICY else "semantic"
+        raise ResearchGitError(f"expected a {name} reuse cost plan")
     rows = report["by_source"]
     costs = _costs(
         obj, {s: r["alternatives"] for s, r in rows.items()}, plan["min_gain"]
@@ -311,5 +336,5 @@ def audit_joint_reuse(obj, plan, *, expected_plan_hash, holdouts):
     report["costs"]["baseline"] = _loss(
         costs, dict.fromkeys(rows, report["baseline"]), report["baseline"]
     )
-    report["policy_kind"] = _POLICY
-    return dict(report, report_hash=digest(report))
+    report["policy_kind"] = policy_kind
+    return report, costs
