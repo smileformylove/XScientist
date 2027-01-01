@@ -49,12 +49,12 @@ dependencies = [
 video-tracking = [
   "pillow>=10",
   "numpy>=1.26",
-  "opencv-python-headless>=4.9,<5",
+  "opencv-python-headless>=4.9,<6",
 ]
 video-deep = [
   "pillow>=10",
   "torch>=2.1",
-  "transformers>=4.45,<5",
+  "transformers>=4.45,<6",
   "safetensors>=0.4",
   "tokenizers>=0.20",
 ]
